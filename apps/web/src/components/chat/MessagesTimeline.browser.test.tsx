@@ -2443,6 +2443,48 @@ describe("MessagesTimeline automation prompts", () => {
     await click(screen.button(/^Automation/));
     expect(screen.buttons("Edit from here")).toHaveLength(1);
   });
+
+  it.each(["steer", "promoted_queued_to_steer"] as const)(
+    "edits a delivered %s as a follow-up without reverting its original prompt",
+    async (inputIntent) => {
+      setup();
+      const runId = RunId.make("shared-turn");
+      const onRevertToTurnCount = vi.fn();
+      const onEditSteer = vi.fn();
+      const steer = (id: string, status: string): Entry =>
+        ({
+          ...message(id, { runId, inputIntent }, id),
+          kind: "message",
+          projectedItem: v2Item("user_message", { id, messageId: id, runId, status }),
+        }) as Entry;
+      await using screen = await renderTimeline(
+        [
+          message("Original prompt", { runId, inputIntent: "turn_start" }, "original"),
+          steer("delivered", "completed"),
+          steer("pending", "pending"),
+          message("Response", { runId, role: "assistant" }, "response"),
+        ],
+        {
+          supportsConversationRollback: true,
+          threadStartCheckpointAvailable: true,
+          canOperateThread: true,
+          onRevertToTurnCount,
+          onEditSteer,
+        },
+      );
+      const edits = screen.buttons("Edit as follow-up");
+      expect(edits.length).toBeGreaterThan(0);
+      for (const edit of edits) await click(edit);
+      expect(onEditSteer.mock.calls).toEqual(edits.map(() => [MessageId.make("delivered")]));
+      expect(onRevertToTurnCount).not.toHaveBeenCalled();
+      const rewinds = [...screen.buttons("Edit from here"), ...screen.buttons("Undo")];
+      expect(rewinds.length).toBeGreaterThan(0);
+      for (const rewind of rewinds) await click(rewind);
+      expect(onRevertToTurnCount.mock.calls).toEqual(
+        rewinds.map(() => [0, MessageId.make("original")]),
+      );
+    },
+  );
 });
 
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");

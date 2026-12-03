@@ -949,6 +949,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
+        {ctx.onEditSteer &&
+          userMessage.attribution === null &&
+          row.projectedItem?.visibility === "local" &&
+          row.projectedItem.item.status === "completed" &&
+          (row.message.inputIntent === "steer" ||
+            row.message.inputIntent === "promoted_queued_to_steer") && (
+            <EditSteerButton messageId={row.message.id} />
+          )}
         {copyText && (
           <MessageCopyButton
             text={contextClipboardFragment ? copyText : plainText}
@@ -1239,6 +1247,23 @@ function UserMessageIntentMarker({
         ? gt`Steer · waiting to be read`
         : gt({ context: "noun, a message that steers the running turn" })`Steer`}
     </SharedTooltipTrigger>
+  );
+}
+
+function EditSteerButton({ messageId }: { messageId: MessageId }) {
+  const ctx = use(TimelineRowCtx);
+  const activity = use(TimelineRowActivityCtx);
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost"
+      disabled={!ctx.canOperateThread || activity.isRevertingCheckpoint || activity.isWorking}
+      onClick={() => ctx.onEditSteer?.(messageId)}
+    >
+      <PencilIcon className="size-3" />
+      <T>Edit as follow-up</T>
+    </Button>
   );
 }
 

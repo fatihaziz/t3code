@@ -1,4 +1,4 @@
-import { rewindToMessage } from "./chat/chatViewSend";
+import { restoreMessageToDraft, rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   environmentContextRecord,
@@ -993,56 +993,28 @@ describe("waitForRevertedMessage", () => {
     });
   });
 
-  it("restores the rewound message's inline image chip pointing at the restored image", async () => {
-    const { state, projection } = projectionAtom();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
-      httpBaseUrl: "http://localhost",
-    } as never);
-    using _fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
-    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-    const record = {
-      version: 1 as const,
-      kind: "image" as const,
-      contextId: toKindScopedComposerContextId("image", "draft-image"),
-      label: "red.png",
-      attachmentId: "sent-image",
-      name: "red.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-    };
-    const result = await rewindToMessage({
-      message: {
-        id: messageId,
-        role: "user",
-        runId: projection.messages[0]!.runId,
-        streaming: false,
-        createdAt: "2026-03-29T00:00:10.000Z",
-        updatedAt: "2026-03-29T00:00:10.000Z",
-        text: `Look at this image ${formatComposerContextReference(record)} and describe it`,
-        attachments: [
-          {
-            type: "image",
-            id: "sent-image",
-            name: "red.png",
-            mimeType: "image/png",
-            sizeBytes: 3,
-          },
-        ],
-        context: { version: 1, records: [record] },
-      },
-      environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
-      threadId: threadRef.threadId,
-      turnCount: 1,
-      restoreFiles: false,
-      checkpoint: undefined,
-      draftTarget: threadRef,
-      composerHasPendingAttachments: false,
-      createAssetUrl: async () =>
-        AsyncResult.success({ relativeUrl: "/attachment/red.png", expiresAt: 0 }),
-      revertThreadCheckpoint: async () => {
+  it.each(["rewind", "follow-up"] as const)(
+    "restores the inline image chip during %s",
+    async (action) => {
+      const { state, projection } = projectionAtom();
+      vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+        httpBaseUrl: "http://localhost",
+      } as never);
+      using _fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+      useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+      const record = {
+        version: 1 as const,
+        kind: "image" as const,
+        contextId: toKindScopedComposerContextId("image", "draft-image"),
+        label: "red.png",
+        attachmentId: "sent-image",
+        name: "red.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      const revert = vi.fn(async () => {
         appAtomRegistry.set(state, {
           data: Option.some({
             ...projection,
@@ -1056,18 +1028,85 @@ describe("waitForRevertedMessage", () => {
           }),
         });
         return AsyncResult.success(undefined);
-      },
-    });
+      });
+      const restore = action === "rewind" ? rewindToMessage : restoreMessageToDraft;
+      const result = await restore({
+        message: {
+          id: messageId,
+          role: "user",
+          runId: projection.messages[0]!.runId,
+          streaming: false,
+          createdAt: "2026-03-29T00:00:10.000Z",
+          updatedAt: "2026-03-29T00:00:10.000Z",
+          text: `Look at this image ${formatComposerContextReference(record)} and describe it`,
+          attachments: [
+            {
+              type: "image",
+              id: "sent-image",
+              name: "red.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+            },
+          ],
+          context: { version: 1, records: [record] },
+        },
+        environmentId: threadRef.environmentId,
+        routeThreadRef: threadRef,
+        threadId: threadRef.threadId,
+        turnCount: 1,
+        restoreFiles: false,
+        checkpoint: undefined,
+        draftTarget: threadRef,
+        composerHasPendingAttachments: false,
+        createAssetUrl: async () =>
+          AsyncResult.success({ relativeUrl: "/attachment/red.png", expiresAt: 0 }),
+        revertThreadCheckpoint: revert,
+      });
+      expect(revert).toHaveBeenCalledTimes(action === "rewind" ? 1 : 0);
+      const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
+      const [image] = draft.images;
+      const prompt = `Look at this image ${formatComposerContextReference({
+        kind: "image",
+        contextId: toKindScopedComposerContextId("image", image!.id),
+        label: "red.png",
+      })} and describe it`;
+      expect(result).toEqual({ error: null, prompt });
+      expect(draft.prompt).toBe(prompt);
+    },
+  );
 
-    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
-    const [image] = draft.images;
-    const prompt = `Look at this image ${formatComposerContextReference({
-      kind: "image",
-      contextId: toKindScopedComposerContextId("image", image!.id),
-      label: "red.png",
-    })} and describe it`;
-    expect(result).toEqual({ error: null, prompt });
-    expect(draft.prompt).toBe(prompt);
+  it("preserves the draft when a delivered steer's attachment cannot be fetched", async () => {
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "Keep this draft");
+    const original = store.getComposerDraft(threadRef);
+    const result = await restoreMessageToDraft({
+      message: {
+        id: messageId,
+        role: "user",
+        inputIntent: "steer",
+        runId: RunId.make("delivered"),
+        streaming: false,
+        createdAt: "2026-03-29T00:00:10.000Z",
+        updatedAt: "2026-03-29T00:00:10.000Z",
+        text: "Review the trace",
+        attachments: [
+          { type: "file", id: "trace", name: "trace.txt", mimeType: "text/plain", sizeBytes: 3 },
+        ],
+      },
+      environmentId: threadRef.environmentId,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl: async () =>
+        AsyncResult.success({ relativeUrl: "/attachment/trace.txt", expiresAt: 0 }),
+    });
+    expect(result.error).toContain("trace.txt");
+    expect(store.getComposerDraft(threadRef)).toBe(original);
   });
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
