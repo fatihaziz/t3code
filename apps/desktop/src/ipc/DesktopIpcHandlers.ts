@@ -52,6 +52,7 @@ import {
   getWindowFullscreenState,
   openExternal,
   readMedia,
+  restartApp,
   restartAudioService,
   openSystemSettings,
   checkSystemPermission,
@@ -121,6 +122,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getLocalEnvironmentBearerToken);
 
   yield* ipc.handle(startFileDrag);
+  yield* ipc.handle(restartApp);
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);

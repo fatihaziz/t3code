@@ -1,7 +1,11 @@
+import "~/index.css";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../test/render";
+import { render, stubGlobal } from "../../test/render";
+import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
@@ -16,6 +20,38 @@ vi.mock(import("../state/server"), async (original) => {
 vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
+
+it("only restarts the desktop after confirmation", async () => {
+  await page.viewport(1280, 800);
+  const restartApp = vi.fn(async () => {});
+  using _bridge = stubGlobal("desktopBridge", {
+    restartApp,
+    getClientSettings: async () => null,
+    getLocalEnvironmentBootstraps: () => [],
+    getLocalEnvironmentEnabled: () => true,
+  });
+  const header = (isElectron: boolean) => (
+    <SidebarProvider>
+      <SidebarChromeHeader isElectron={isElectron} />
+      <ConfirmDialogHost />
+    </SidebarProvider>
+  );
+  await using screen = await render(header(false));
+  const restart = screen.getByRole("button", { name: "Restart T3 Code" });
+  await expect.element(restart).not.toBeInTheDocument();
+  await screen.rerender(header(true));
+  await restart.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect
+    .element(dialog)
+    .toHaveAccessibleDescription("Running local tasks may be interrupted.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(restartApp).not.toHaveBeenCalled();
+  await restart.click();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await vi.waitFor(() => expect(restartApp).toHaveBeenCalledTimes(1));
+});
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {

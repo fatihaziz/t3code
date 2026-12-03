@@ -229,9 +229,10 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
-  it.effect("relaunches without the app link that launched it", () =>
+  it.effect("relaunches once without replaying the app link that launched it", () =>
     Effect.gen(function* () {
       const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
+      const relaunchCount = yield* Ref.make(0);
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "linux",
         isDevelopment: false,
@@ -242,7 +243,11 @@ describe("DesktopLifecycle", () => {
             new Map(),
             Effect.void,
             () => Effect.void,
-            (options) => Deferred.succeed(relaunched, options).pipe(Effect.asVoid),
+            (options) =>
+              Ref.update(relaunchCount, (count) => count + 1).pipe(
+                Effect.andThen(Deferred.succeed(relaunched, options)),
+                Effect.asVoid,
+              ),
           ),
         ),
         Layer.provideMerge(layerElectronTheme),
@@ -255,8 +260,11 @@ describe("DesktopLifecycle", () => {
 
       const options = yield* Effect.gen(function* () {
         const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-        yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
+        const shutdown = yield* DesktopShutdown.DesktopShutdown;
         yield* lifecycle.relaunch("network access changed");
+        yield* shutdown.awaitRequest;
+        yield* lifecycle.relaunch("user requested restart");
+        yield* shutdown.markComplete;
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
@@ -270,6 +278,8 @@ describe("DesktopLifecycle", () => {
       );
 
       assert.deepEqual(options, { execPath: "/opt/T3 Code/t3code", args: ["--no-sandbox"] });
+      yield* TestClock.adjust(0);
+      assert.strictEqual(yield* Ref.get(relaunchCount), 1);
     }),
   );
 
