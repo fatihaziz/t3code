@@ -358,6 +358,25 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
+export const NineRouterAction = Schema.Literals(["status", "start", "restart", "stop", "verify"]);
+export type NineRouterAction = typeof NineRouterAction.Type;
+export const NineRouterStatus = Schema.Struct({
+  version: Schema.NullOr(Schema.String),
+  installed: Schema.Boolean,
+  owned: Schema.Boolean,
+  authenticated: Schema.Boolean,
+  healthy: Schema.Boolean,
+  running: Schema.Boolean,
+  apiKeyConfigured: Schema.Boolean,
+});
+export type NineRouterStatus = typeof NineRouterStatus.Type;
+export const NineRouterResult = Schema.Struct({
+  status: Schema.NullOr(NineRouterStatus),
+  error: Schema.NullOr(Schema.String),
+  busy: Schema.Boolean,
+});
+export type NineRouterResult = typeof NineRouterResult.Type;
+
 export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
@@ -1246,6 +1265,11 @@ export interface DesktopBridge {
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
+  nineRouter?: {
+    run: (action: NineRouterAction) => Promise<NineRouterResult>;
+    logs: () => Promise<readonly string[]>;
+    openLogsFolder: () => Promise<void>;
+  };
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
     install: () => Promise<DesktopCliCommandState>;
