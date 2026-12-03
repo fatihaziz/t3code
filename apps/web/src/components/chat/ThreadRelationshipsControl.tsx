@@ -89,6 +89,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+import { SwarmHive } from "./SwarmHive";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
@@ -1203,6 +1204,17 @@ export function ThreadRelationshipsPanel(props: {
               />
             </ThreadLineageRowList>
           )}
+          {projection ? (
+            <SwarmHive
+              environmentId={props.environmentId}
+              parentThreadId={props.threadId}
+              parentItems={projection.turnItems}
+              agents={projected.filter(
+                (agent) => agent.childThreadId && !isHiddenRelation(agent.childThreadId),
+              )}
+              onOpenWorker={openSideThreadRow}
+            />
+          ) : null}
           {groups.map((group) => (
             <ThreadLineageGroup
               key={`${threadScopeKey}:${group.id}`}

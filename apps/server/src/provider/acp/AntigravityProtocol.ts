@@ -863,7 +863,7 @@ function readToolMeta(toolCall: AcpToolCallState, rawPayload?: unknown): unknown
   return toolCall.data.meta ?? toolCall.data._meta;
 }
 
-function isSwarmToolName(value: unknown): value is AntigravitySwarmToolName {
+export function isSwarmToolName(value: unknown): value is AntigravitySwarmToolName {
   return (
     typeof value === "string" && ANTIGRAVITY_SWARM_TOOLS.has(value as AntigravitySwarmToolName)
   );
@@ -1026,6 +1026,11 @@ function formatSwarmToolPresentation(
   }
 }
 
+export function antigravitySwarmTool(toolCall: AcpToolCallState): AcpToolCallState["swarmTool"] {
+  const swarm = identifyAntigravitySwarmToolCall(toolCall);
+  return swarm && !swarm.mcp ? { name: swarm.tool } : undefined;
+}
+
 function normalizeAntigravitySwarmToolPresentation(toolCall: AcpToolCallState): AcpToolCallState {
   const swarm = identifyAntigravitySwarmToolCall(toolCall);
   if (swarm === undefined || swarm.mcp) return toolCall;
@@ -1033,7 +1038,7 @@ function normalizeAntigravitySwarmToolPresentation(toolCall: AcpToolCallState): 
     toolCall.title === undefined
       ? undefined
       : LEGACY_SWARM_TITLE_TO_TOOL.get(toolCall.title.trim());
-  if (legacyTool === undefined) return toolCall;
+  if (legacyTool === undefined) return { ...toolCall, swarmTool: { name: swarm.tool } };
   const presentation = formatSwarmToolPresentation(
     swarm.tool,
     swarm.action,
@@ -1046,6 +1051,7 @@ function normalizeAntigravitySwarmToolPresentation(toolCall: AcpToolCallState): 
   return {
     ...toolCall,
     kind: presentation.kind,
+    swarmTool: { name: swarm.tool },
     title: boundText(presentation.title),
     data: {
       ...toolCall.data,
