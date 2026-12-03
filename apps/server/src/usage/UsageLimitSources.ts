@@ -155,10 +155,11 @@ export const probeCliLimits = Effect.fn("UsageLimitSources.probeCliLimits")(func
   });
 }, Effect.scoped);
 
-function hasManagedCodex(settings: ServerSettings) {
+function canReadCodexCliLimits(settings: ServerSettings) {
   return Object.values(settings.providerInstances).some(
     (instance) =>
       instance.driver === "codex" &&
+      instance.usageAccess === "allowed" &&
       resolveProviderInstanceEnabled(instance) &&
       typeof instance.config === "object" &&
       instance.config !== null &&
@@ -309,7 +310,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
           snapshots,
         ),
       ];
-      if (settings && hasManagedCodex(settings)) {
+      if (settings && canReadCodexCliLimits(settings)) {
         // Configured sources have user-chosen ids. Keep the built-in source distinct.
         let id = "codex-cli";
         while (Object.hasOwn(settings.usageLimitSources, id)) id += "-";
@@ -359,7 +360,9 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
   }, refreshLock.withPermits(1));
 
   yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => [settings.usageLimitSources, hasManagedCodex(settings)] as const),
+    Stream.map(
+      (settings) => [settings.usageLimitSources, canReadCodexCliLimits(settings)] as const,
+    ),
     Stream.changes,
     Stream.runForEach(() => refresh),
     Effect.forkScoped,

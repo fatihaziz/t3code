@@ -43,6 +43,10 @@ it.effect("reads the environment CLI once per Limits refresh and replaces the pr
     ];
     let reads = 0;
     const sources = yield* UsageLimitSources.make(Effect.sync(() => results[reads++]));
+    yield* sources.refreshForLimits;
+    expect(yield* sources.current).toEqual([]);
+    const allowed = { ...managed, usageAccess: "allowed" as const };
+    yield* settings.updateSettings({ providerInstances: { [first]: allowed, [second]: allowed } });
     yield* sources.refresh;
     expect(reads).toBe(0);
     for (const email of ["one@example.test", "two@example.test"]) {
@@ -64,6 +68,18 @@ it.effect("reads the environment CLI once per Limits refresh and replaces the pr
       ).not.toThrow();
       yield* sources.refresh;
       expect(yield* sources.current).toEqual(snapshots);
+      if (reads === 1) {
+        const denied = { ...managed, usageAccess: "denied" as const };
+        yield* settings.updateSettings({
+          providerInstances: { [first]: denied, [second]: denied },
+        });
+        yield* sources.refreshForLimits;
+        expect(yield* sources.current).toEqual([]);
+        expect(reads).toBe(1);
+        yield* settings.updateSettings({
+          providerInstances: { [first]: allowed, [second]: allowed },
+        });
+      }
     }
     for (const error of ["Read failed.", "Codex CLI is not signed in."]) {
       yield* sources.refreshForLimits;
@@ -72,7 +88,7 @@ it.effect("reads the environment CLI once per Limits refresh and replaces the pr
       expect(snapshot?.quotaAccounts).toBeUndefined();
     }
     yield* settings.updateSettings({
-      providerInstances: { [first]: { ...managed, enabled: false } },
+      providerInstances: { [first]: { ...allowed, enabled: false } },
     });
     yield* sources.refreshForLimits;
     expect(yield* sources.current).toEqual([]);
