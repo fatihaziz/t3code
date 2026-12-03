@@ -3,7 +3,7 @@ import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
-import { CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon, ListChecksIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -60,6 +60,8 @@ export function ComposerControlsBar(props: {
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+  planMode: boolean | null;
+  onPlanModeChange: (enabled: boolean) => void;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
@@ -219,7 +221,19 @@ export function ComposerControlsBar(props: {
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
-      triggerSuffix={effort.suffix}
+      triggerSuffix={
+        props.planMode ? (
+          <>
+            {effort.suffix}
+            <span className="inline-flex items-center gap-1">
+              <ListChecksIcon aria-hidden="true" className="size-3" />
+              {gt`Plan`}
+            </span>
+          </>
+        ) : (
+          effort.suffix
+        )
+      }
       triggerDetail={effort.detail}
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
@@ -228,6 +242,8 @@ export function ComposerControlsBar(props: {
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
+          planMode={props.planMode}
+          onPlanModeChange={props.onPlanModeChange}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}

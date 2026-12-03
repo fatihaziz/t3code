@@ -16,6 +16,9 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
+import { Dialog, DialogPopup, DialogTrigger } from "../ui/dialog";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { SettingsSection } from "./settingsLayout";
 
 type Controls = NonNullable<DesktopBridge["nineRouter"]>;
@@ -283,7 +286,27 @@ function RouterPanel({ controls }: { controls: Controls }) {
   );
 }
 
-export function NineRouterSection() {
+export function NineRouterMenuItem() {
   const controls = window.desktopBridge?.nineRouter;
-  return controls ? <RouterPanel controls={controls} /> : null;
+  if (!controls) return null;
+  const label = "9Router";
+  return (
+    <SidebarMenuItem className="shrink-0">
+      <Dialog>
+        <SharedTooltipTrigger
+          label={label}
+          render={
+            <DialogTrigger render={<SidebarMenuButton aria-label={label} size="icon" />}>
+              <RouterIcon />
+            </DialogTrigger>
+          }
+        />
+        <DialogPopup aria-label={label} className="max-w-2xl overflow-y-auto">
+          <div className="p-4 sm:p-6">
+            <RouterPanel controls={controls} />
+          </div>
+        </DialogPopup>
+      </Dialog>
+    </SidebarMenuItem>
+  );
 }

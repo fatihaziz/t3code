@@ -384,8 +384,8 @@ export function resolveMultipleModelTargets(input: {
   readonly selections: ReadonlyArray<ModelSelection>;
   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly messageText: string;
+  readonly messageForProvider?: (entry: ProviderInstanceEntry) => string;
 }): Array<MultipleModelTarget | { readonly error: string }> {
-  const { messageText } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
@@ -395,6 +395,7 @@ export function resolveMultipleModelTargets(input: {
     }
     const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
     if (providerBlockReason) return { error: providerBlockReason };
+    const messageText = input.messageForProvider?.(provider) ?? input.messageText;
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
       model: selection.model,

@@ -36,6 +36,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderInteractionMode,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -128,6 +129,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { offersPlanMode } from "./composerTaskCommand";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -384,6 +386,9 @@ export interface ChatComposerHandle {
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
   getSendContext: () => {
+    interactionMode: ProviderInteractionMode;
+    planModeAvailable: boolean;
+    providerSlashCommands: ServerProvider["slashCommands"];
     answeringPendingUserInput: boolean;
     prompt: string;
     images: ComposerImageAttachment[];
@@ -1096,12 +1101,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const planModeAvailable =
+    multipleModelSelections === null
+      ? offersPlanMode(selectedProviderEntry?.snapshot)
+      : multipleModelSelections.length > 0 &&
+        multipleModelSelections.every((selection) =>
+          offersPlanMode(
+            providerStatuses.find((provider) => provider.instanceId === selection.instanceId),
+          ),
+        );
+  const interactionMode = planModeAvailable
+    ? (composerDraft.interactionMode ?? activeThread?.interactionMode ?? "default")
+    : "default";
+  const setPlanMode = useStableCallback((enabled: boolean) => {
+    useComposerDraftStore
+      .getState()
+      .setInteractionMode(composerDraftTarget, enabled ? "plan" : "default");
+  });
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
-  const selectedProviderSlashCommands = selectedProviderStatus
+  const providerSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
+  // Show a provider's native task command for a fan-out only when every recipient advertises it.
+  const selectedProviderSlashCommands =
+    multipleModelSelections === null
+      ? providerSlashCommands
+      : providerSlashCommands.filter(
+          (command) =>
+            !["plan", "swarm", "orchestrate"].includes(command.name.toLowerCase()) ||
+            multipleModelSelections.every((selection) => {
+              const provider = providerStatuses.find(
+                (entry) => entry.instanceId === selection.instanceId,
+              );
+              return (
+                provider &&
+                resolveProviderSlashCommandsForCwd(provider, gitCwd).some(
+                  (entry) => entry.name.toLowerCase() === command.name.toLowerCase(),
+                )
+              );
+            }),
+        );
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =
     useProviderWorkspaceSnapshotRefresh({
       environmentId,
@@ -1292,6 +1333,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    planModeAvailable: planModeAvailable && !isEditingQueuedMessage && !activePendingProgress,
     compactSlashCommandAvailable,
     selectedProvider,
     selectedProviderSkills,
@@ -2189,17 +2231,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "side" || item.command === "btw") {
-        if (props.sideChatDisabledReason) return;
-        const applied = applyPromptReplacement(
-          trigger.rangeStart,
-          trigger.rangeEnd,
-          `/${item.command} `,
-          { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
-        );
-        if (applied) setComposerHighlightedItemId(null);
+      if (item.command === "plan") {
+        if (!planModeAvailable || isEditingQueuedMessage) return;
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (applied) {
+          setPlanMode(true);
+          setComposerHighlightedItemId(null);
+        }
         return;
       }
+      if ((item.command === "side" || item.command === "btw") && props.sideChatDisabledReason)
+        return;
+      const replacement = `/${item.command} `;
+      const end = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, end, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, end),
+        })
+      )
+        setComposerHighlightedItemId(null);
       return;
     }
     if (item.type === "provider-slash-command") {
@@ -2825,6 +2881,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         promptUltrathink={promptUltrathink}
         onPromptEdit={editPromptFromTraitsStable}
         compatibleRuntimeMode={compatibleRuntimeMode}
+        planMode={planModeAvailable && !isEditingQueuedMessage ? interactionMode === "plan" : null}
+        onPlanModeChange={setPlanMode}
         defaultRuntimeMode={props.defaultRuntimeMode}
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
         handleRuntimeModeChange={handleRuntimeModeChange}
@@ -3716,6 +3774,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getSendContext: () => ({
+        interactionMode,
+        planModeAvailable,
+        providerSlashCommands: selectedProviderSlashCommands,
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -3806,6 +3867,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       reportedModelSelection,
       selectedModelSelection,
       multipleModelSelections,
+      interactionMode,
+      planModeAvailable,
+      selectedProviderSlashCommands,
       setMultipleModelSelections,
       routeKind,
       noProviderAvailable,

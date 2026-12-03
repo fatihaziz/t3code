@@ -3,6 +3,11 @@ import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  delegationPrompt,
+  nativeTaskCommand,
+  parseComposerTaskCommand,
+} from "./composerTaskCommand";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -21,7 +26,10 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import {
+  isSkillReloadCommand,
+  resolveProviderSlashCommandsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
   type ComposerContextRecord,
@@ -64,7 +72,7 @@ import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
 } from "../../composer-logic";
-import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
+import type { ChatMessage } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -845,6 +853,32 @@ export function useComposerSend(input: ComposerSendInput) {
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    const taskCommand =
+      !directAnnotation && !approvalFeedbackTarget ? parseComposerTaskCommand(draftPrompt) : null;
+    const localCommand =
+      taskCommand &&
+      !nativeTaskCommand(taskCommand.name, sendCtx.planModeAvailable, sendCtx.providerSlashCommands)
+        ? taskCommand
+        : null;
+    const interactionMode = localCommand?.name === "plan" ? "plan" : sendCtx.interactionMode;
+    if (localCommand?.name === "plan") {
+      if (!sendCtx.planModeAvailable || queuedRunEdit.isEditing) {
+        setThreadError(activeThread.id, m(msg("Plan mode is unavailable for this send.")));
+        return;
+      }
+      useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, "plan");
+      if (!localCommand.task) {
+        setComposerDraftPrompt(composerDraftTarget, "");
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+        return;
+      }
+    } else if (localCommand && !localCommand.task) {
+      setThreadError(activeThread.id, m(msg("Enter a task after the command.")));
+      return;
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -864,7 +898,10 @@ export function useComposerSend(input: ComposerSendInput) {
       await queuedRunEdit.saveEdit(
         {
           modelSelection: ctxSelectedModelSelection,
-          prompt: promptForSend,
+          prompt:
+            localCommand && localCommand.name !== "plan"
+              ? withReplyReference(delegationPrompt(localCommand.name, localCommand.task), replyTo)
+              : promptForSend,
           images: composerImages,
           files: composerFiles,
           terminalContexts: composerTerminalContexts,
@@ -1025,8 +1062,17 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
-      messageText: messageTextForSend,
     } = sendSnapshot;
+    // Expand only the outgoing text. A failed send restores the typed command and its chips.
+    const commandToSend = localCommand && parseComposerTaskCommand(sendSnapshot.draftText);
+    const messageTextForSend = commandToSend
+      ? withReplyReference(
+          commandToSend.name === "plan"
+            ? commandToSend.task
+            : delegationPrompt(commandToSend.name, commandToSend.task),
+          replyTo,
+        )
+      : sendSnapshot.messageText;
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
     let projectIsGitRepo = knownIsGitRepo ?? true;
@@ -1081,7 +1127,12 @@ export function useComposerSend(input: ComposerSendInput) {
       resumeCompactionTokens,
       keepFullHistory,
       phase,
-      dispatchMode,
+      dispatchMode:
+        phase === "running" &&
+        interactionMode !== activeThread.interactionMode &&
+        (dispatchMode === "steer" || dispatchMode === "auto")
+          ? "queue"
+          : dispatchMode,
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
@@ -1179,6 +1230,21 @@ export function useComposerSend(input: ComposerSendInput) {
       selections: multipleModelSelections ?? [],
       providerInstanceEntries,
       messageText: messageTextForSend,
+      ...(commandToSend && commandToSend.name !== "plan"
+        ? {
+            messageForProvider: (entry: ProviderInstanceEntry) =>
+              nativeTaskCommand(
+                commandToSend.name,
+                false,
+                resolveProviderSlashCommandsForCwd(
+                  entry.snapshot,
+                  activeThread.worktreePath ?? activeProject.workspaceRoot,
+                ),
+              )
+                ? sendSnapshot.messageText
+                : messageTextForSend,
+          }
+        : {}),
     })) {
       if ("error" in resolved) {
         setThreadError(threadIdForSend, resolved.error);
@@ -1457,6 +1523,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
+        interactionMode,
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
@@ -1547,7 +1614,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
+        interactionMode,
       });
       if (settingsResult._tag === "Failure") {
         failure = settingsResult;
@@ -1580,7 +1647,7 @@ export function useComposerSend(input: ComposerSendInput) {
           },
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode,
         },
       });
       if (compactResult._tag === "Failure") {
@@ -1601,7 +1668,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
+                      interactionMode,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
@@ -1651,7 +1718,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),

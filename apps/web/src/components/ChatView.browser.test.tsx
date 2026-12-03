@@ -1320,6 +1320,85 @@ it("/feedback with a pending reply runs as feedback and keeps the reply when the
   expect(editor.element().textContent).toBe("");
 });
 
+it("/plan switches the picker and sends the task in provider plan mode", async () => {
+  const thread = threadWithHistory("plan-command", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("/plan");
+  await page.getByRole("option", { name: /^\/plan/ }).click();
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("composer model picker trigger missing");
+  await userEvent.click(picker);
+  const plan = page.getByRole("button", { name: "Plan", exact: true });
+  await expect.element(plan).toHaveAttribute("aria-pressed", "true");
+  await plan.click();
+  await expect.element(plan).toHaveAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Escape}");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  await userEvent.click(editor);
+  await insertText("/plan Map the imports");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "thread.interaction-mode.set", interactionMode: "plan" }),
+        expect.objectContaining({ type: "message.dispatch", text: "Map the imports" }),
+      ]),
+    ),
+  );
+});
+
+it("/orchestrate sends delegation instructions and restores the command and image on rejection", async () => {
+  const thread = threadWithHistory("orchestrate-command", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  const image = page.getByRole("img", { name: "shot.png" });
+  await expect.element(image).toBeVisible();
+  await insertText("/orchestrate Review the image");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: expect.stringMatching(/delegate_task[\s\S]*Review the image$/),
+        attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
+      }),
+    ),
+  );
+  await rejectPendingCommand("Dispatch refused.");
+  await expect.element(editor).toHaveTextContent("/orchestrate Review the image");
+  await expect.element(image).toBeVisible();
+});
+
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("side-attachments", 1);
