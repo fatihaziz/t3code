@@ -1,14 +1,17 @@
 import {
+  CodexSettings,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
+  type ServerProvider,
   type ServerSettings,
   UsageLimitSourceConfig,
+  resolveProviderInstanceEnabled,
   settingsSecretLiteral,
-  type UsageLimitSourceId,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -19,11 +22,13 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -33,7 +38,10 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
+import { makeCodexAppServerHelper, probeCodexUsageLimits } from "../provider/CodexProvider.ts";
+import { CodexInstallation } from "../provider/CodexInstallation.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -68,6 +76,7 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    readonly refreshForLimits: Effect.Effect<void>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -127,8 +136,67 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     : "Could not read the management key from its secret provider.";
 }
 
+const cliSettings = Schema.decodeSync(CodexSettings)({});
+export const probeCliLimits = Effect.fn("UsageLimitSources.probeCliLimits")(function* (
+  installation: Pick<CodexInstallation["Service"], "acquire">,
+) {
+  const executable = yield* installation.acquire().pipe(Effect.option);
+  if (Option.isNone(executable)) {
+    return makeUnavailableUsageLimits({
+      checkedAt: DateTime.formatIso(yield* DateTime.now),
+      reason: "probeFailed",
+      message: "Could not find a supported Codex executable.",
+    });
+  }
+  const helper = yield* makeCodexAppServerHelper();
+  return yield* probeCodexUsageLimits({
+    helper,
+    codexSettings: { ...cliSettings, binaryPath: executable.value.executablePath },
+  });
+}, Effect.scoped);
+
+function hasManagedCodex(settings: ServerSettings) {
+  return Object.values(settings.providerInstances).some(
+    (instance) =>
+      instance.driver === "codex" &&
+      resolveProviderInstanceEnabled(instance) &&
+      typeof instance.config === "object" &&
+      instance.config !== null &&
+      "setupMode" in instance.config &&
+      instance.config.setupMode === "managed",
+  );
+}
+
+function cliSource(
+  result: Effect.Success<ReturnType<typeof probeCliLimits>>,
+  checkedAt: string,
+  id: UsageLimitSourceId,
+): UsageLimitSourceSnapshot {
+  const base = { id, kind: "codexCli", label: "Codex CLI", checkedAt, accounts: [] } as const;
+  if (!result) return { ...base, error: "Codex CLI is not signed in." };
+  const limits = "usageLimits" in result ? result.usageLimits : result;
+  if (limits.unavailable || limits.windows.length === 0) {
+    return { ...base, error: limits.unavailable?.message ?? "No subscription limits reported." };
+  }
+  const auth: Pick<ServerProvider["auth"], "email" | "workspaceId" | "label"> | undefined =
+    "auth" in result ? result.auth : undefined;
+  return {
+    ...base,
+    checkedAt: limits.checkedAt,
+    quotaAccounts: [
+      {
+        id: auth?.workspaceId ?? auth?.email ?? "local",
+        label: [auth?.email, auth?.label].filter(Boolean).join(" · ") || "Codex",
+        windows: limits.windows,
+      },
+    ],
+  };
+}
+
 /** @public */
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("UsageLimitSources.make")(function* (
+  readCli: Effect.Effect<Effect.Success<ReturnType<typeof probeCliLimits>>>,
+) {
   const api = yield* makeCliproxyApi;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
@@ -221,20 +289,45 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
-  const refresh = Effect.gen(function* () {
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.orElseSucceed((): ServerSettings | null => null),
-    );
-    const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
-      ([, config]) => config.enabled,
-    );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: "unbounded" },
-    );
-    yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
-  }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
+  const refreshSources = Effect.fn("UsageLimitSources.refresh")(
+    function* (limitsPage: boolean) {
+      const settings = yield* settingsService.getSettings.pipe(
+        Effect.orElseSucceed((): ServerSettings | null => null),
+      );
+      const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
+        ([, config]) => config.enabled,
+      );
+      const snapshots = yield* Effect.forEach(
+        entries,
+        ([id, config]) => readSource(id as UsageLimitSourceId, config),
+        { concurrency: "unbounded" },
+      );
+      const previous = yield* Ref.get(stateRef);
+      const next = [
+        ...keepLastGoodReadings(
+          previous.filter((s) => s.kind !== "codexCli"),
+          snapshots,
+        ),
+      ];
+      if (settings && hasManagedCodex(settings)) {
+        // Configured sources have user-chosen ids. Keep the built-in source distinct.
+        let id = "codex-cli";
+        while (Object.hasOwn(settings.usageLimitSources, id)) id += "-";
+        const sourceId = UsageLimitSourceId.make(id);
+        if (limitsPage) {
+          const result = yield* readCli;
+          next.push(cliSource(result, DateTime.formatIso(yield* DateTime.now), sourceId));
+        } else {
+          const cached = previous.find((source) => source.kind === "codexCli");
+          if (cached) next.push({ ...cached, id: sourceId });
+        }
+      }
+      yield* publish(next);
+    },
+    refreshLock.withPermits(1),
+    Effect.ignoreCause({ log: true }),
+  );
+  const refresh = refreshSources(false);
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -266,7 +359,7 @@ export const make = Effect.gen(function* () {
   }, refreshLock.withPermits(1));
 
   yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.usageLimitSources),
+    Stream.map((settings) => [settings.usageLimitSources, hasManagedCodex(settings)] as const),
     Stream.changes,
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
@@ -298,6 +391,7 @@ export const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     consumeResetCredit,
     refresh,
+    refreshForLimits: refreshSources(true),
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -312,9 +406,18 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
-export const layer = Layer.effect(UsageLimitSources, make).pipe(
-  Layer.provide(SecretResolverLayer.layer),
-);
+export const layer = Layer.effect(
+  UsageLimitSources,
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const installation = yield* CodexInstallation;
+    return yield* make(
+      probeCliLimits(installation).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      ),
+    );
+  }),
+).pipe(Layer.provide(SecretResolverLayer.layer));
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
 export function hubPoolResetAt(
