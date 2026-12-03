@@ -128,6 +128,8 @@ describe("sidebar collision detection", () => {
     "switches on crossing the divider row from $sourceSection with $pins pins",
     ({ sourceSection, pins }) => {
       const items = [
+        marker("attention-header"),
+        thread("request", "attention"),
         pinnedHeader,
         ...(pins ? [thread("p", "pinned")] : []),
         ...(sourceSection === "pinned" ? [thread("source", "pinned")] : []),
@@ -194,6 +196,7 @@ describe("sidebar collision detection", () => {
       expect(at(330)).toBe("active");
       expect(at(317)).toBe("active");
       expect(at(316)).toBe("pinned");
+      expect(at(110)).toBeNull();
       boundaryTop = 400;
       expect(at(316)).toBe("pinned");
       expect(at(399)).toBe("pinned");

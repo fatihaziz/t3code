@@ -1,0 +1,113 @@
+import {
+  NodeId,
+  ProviderDriverKind,
+  ProviderThreadId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { expect, it } from "vite-plus/test";
+import { hiveEvents, hiveFrame, swarmGroups, verifier } from "./swarmHiveModel";
+
+it("replays launches, the board and a verifier's request at their observed positions", () => {
+  const coordinator = ProviderThreadId.make("native-coordinator");
+  const parent = ThreadId.make("parent");
+  const agent = (name: string, at: number, role = "worker") => ({
+    id: NodeId.make(name),
+    origin: "provider_native" as const,
+    driver: ProviderDriverKind.make("antigravity"),
+    childThreadId: ThreadId.make(name),
+    swarm: {
+      coordinator,
+      members: [{ name: "@" + name, role }],
+      transitions: [{ at, status: "running" as const }],
+    },
+  });
+  const author = agent("author", 1);
+  const tests = agent("tests", 2);
+  const review = agent("qa", 4, "verifier");
+  const groups = swarmGroups([
+    author,
+    tests,
+    review,
+    { ...author, origin: "app_owned" },
+    { ...author, swarm: undefined },
+  ]);
+  const group = groups.get(coordinator)!;
+  expect(group.map((a) => a.childThreadId)).toEqual([
+    author.childThreadId,
+    tests.childThreadId,
+    review.childThreadId,
+  ]);
+  const item = (
+    threadId: ThreadId,
+    time: number,
+    name: "post_message" | "read_board" | "swarm_wait",
+    text = "",
+  ): OrchestrationV2TurnItem => ({
+    id: TurnItemId.make("tool-" + time),
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: threadId === parent ? coordinator : null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: time,
+    status: "completed",
+    title: name,
+    startedAt: DateTime.makeUnsafe(time),
+    completedAt: DateTime.makeUnsafe(time),
+    updatedAt: DateTime.makeUnsafe(time),
+    type: "dynamic_tool",
+    toolName: name,
+    swarmTool: { name },
+    input: { channel: "main", text },
+  });
+  const root = [item(parent, 3, "post_message", "@author Review the parser")];
+  const reviewPosts = [
+    item(review.childThreadId, 6, "read_board"),
+    item(
+      review.childThreadId,
+      7,
+      "post_message",
+      "@author Changes requested: cover the empty input case.",
+    ),
+  ];
+  const children = new Map([
+    [author.childThreadId, [item(author.childThreadId, 5, "post_message", "@qa Ready for review")]],
+    [review.childThreadId, reviewPosts],
+  ]);
+  const events = hiveEvents(group, root, children);
+  expect(events.map((e) => e.at)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(hiveFrame(events, { events, position: 1 }).members.map((n) => n.name)).toEqual([
+    "@author",
+  ]);
+  const earlier = hiveFrame(events, { events, position: 6 });
+  expect(earlier.board.map((p) => p.text)).toEqual([
+    "@author Review the parser",
+    "@qa Ready for review",
+  ]);
+  expect(earlier.board.some((post) => verifier(post.from))).toBe(false);
+  const request = hiveFrame(events, null).board.at(-1)!;
+  expect(verifier(request.from)).toBe(true);
+  expect(request.mentions).toEqual(["author"]);
+  expect(request.from?.threadId).toBe(review.childThreadId);
+  expect(request.text).toContain("Changes requested");
+
+  const replay = { events, position: 7 };
+  const live = hiveEvents(
+    group,
+    root,
+    new Map(children).set(review.childThreadId, [
+      ...reviewPosts,
+      item(review.childThreadId, 8, "post_message", "@author Verified the empty input case."),
+      { ...item(review.childThreadId, 9, "post_message", "@author Unsent"), status: "failed" },
+    ]),
+  );
+  expect(hiveFrame(live, replay).board.at(-1)).toEqual(request);
+  const latest = hiveFrame(live, null);
+  expect(latest.position).toBe(8);
+  expect(latest.board.at(-1)?.text).toBe("@author Verified the empty input case.");
+});

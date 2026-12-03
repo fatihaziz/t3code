@@ -714,6 +714,7 @@ export interface AcpAdapterV2Flavor {
   ) => AcpAdapterV2SubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
+  readonly swarmTool?: (toolCall: AcpToolCallState) => AcpToolCallState["swarmTool"];
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
   readonly extractBackgroundTaskId?: (toolCall: AcpToolCallState) => string | undefined;
@@ -871,6 +872,7 @@ export type AcpSubagentSessionEvent =
 
 export interface AcpAdapterV2SubagentUpdate {
   readonly nativeTaskId: string;
+  readonly swarmMembers?: NonNullable<OrchestrationV2Subagent["swarm"]>["members"];
   readonly prompt: string;
   readonly title: string | null;
   readonly model: string | null;
@@ -2273,6 +2275,24 @@ const ACP_SUBAGENT_TRAILING_DRAIN_POLL_MS = [
   500, 1_000, 1_500, 2_000, 2_000, 3_000, 4_000, 5_000, 5_000, 6_000,
 ] as const;
 
+function recordSwarmStatus(
+  swarm: NonNullable<OrchestrationV2Subagent["swarm"]>,
+  status: OrchestrationV2Subagent["status"],
+  now: DateTime.Utc,
+): typeof swarm {
+  if (swarm.transitions.at(-1)?.status === status) return swarm;
+  // This history accompanies every task snapshot. Keep its wire size bounded even across repeated wakes.
+  const limit = 256;
+  return {
+    ...swarm,
+    ...(swarm.transitions.length >= limit ? { truncated: true } : {}),
+    transitions: [
+      ...swarm.transitions.slice(1 - limit),
+      { at: DateTime.toEpochMillis(now), status },
+    ],
+  };
+}
+
 function buildAcpStandardToolTurnItem(input: {
   readonly base: {
     readonly id: OrchestrationV2TurnItem["id"];
@@ -2318,6 +2338,16 @@ function buildAcpStandardToolTurnItem(input: {
     projectAsCommandExecution,
     inputVariant,
   } = input;
+  if (toolCall.swarmTool) {
+    return {
+      ...base,
+      type: "dynamic_tool",
+      swarmTool: toolCall.swarmTool,
+      toolName: title ?? toolCall.swarmTool.name,
+      input: rawInput ?? {},
+      ...(rawOutput === undefined ? {} : { output: rawOutput }),
+    };
+  }
   if (changes.length > 0) {
     return {
       ...base,
@@ -4388,6 +4418,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
+          const swarmTool = mcpIdentity === undefined ? flavor.swarmTool?.(merged) : undefined;
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
@@ -4407,6 +4438,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               completedAt: completedAtForStatus(status, now),
               updatedAt: now,
               type: "dynamic_tool",
+              ...(swarmTool ? { swarmTool } : {}),
               ...(mcpIdentity === undefined
                 ? {}
                 : mcpToolPresentation({
@@ -5007,6 +5039,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
           const taskStatus = update.status;
+          const swarm =
+            existing?.task.swarm ??
+            (update.swarmMembers
+              ? {
+                  coordinator: context.input.providerThread.id,
+                  members: update.swarmMembers,
+                  transitions: [],
+                }
+              : undefined);
           const task: OrchestrationV2Subagent = {
             ...(existing?.task ?? {
               id: nodeId,
@@ -5026,6 +5067,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               startedAt: now,
             }),
             model: update.model?.trim() || existing?.task.model || null,
+            ...(swarm ? { swarm: recordSwarmStatus(swarm, taskStatus, now) } : {}),
             status: taskStatus,
             result: update.result ?? existing?.task.result ?? null,
             completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
@@ -8200,6 +8242,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             result,
             completedAt,
             updatedAt: now,
+            ...(subagent.task.swarm
+              ? { swarm: recordSwarmStatus(subagent.task.swarm, status, now) }
+              : {}),
           };
         });
 
