@@ -6,25 +6,40 @@ import { logsFolder, readNineRouterLogs, runNineRouter } from "../../app/NineRou
 import * as channels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
 
+class NineRouterIpcError extends Schema.TaggedError<NineRouterIpcError>()("NineRouterIpcError", {
+  cause: Schema.Defect(),
+}) {}
+
 export const control = makeIpcMethod({
   channel: channels.NINE_ROUTER_CHANNEL,
   payload: NineRouterAction,
   result: NineRouterResult,
-  handler: (action) => Effect.tryPromise(() => runNineRouter(action)),
+  handler: (action) =>
+    Effect.tryPromise({
+      try: () => runNineRouter(action),
+      catch: (cause) => new NineRouterIpcError({ cause }),
+    }),
 });
 export const logs = makeIpcMethod({
   channel: channels.NINE_ROUTER_LOGS_CHANNEL,
   payload: Schema.Void,
   result: Schema.Array(Schema.String),
-  handler: () => Effect.tryPromise(readNineRouterLogs),
+  handler: () =>
+    Effect.tryPromise({
+      try: readNineRouterLogs,
+      catch: (cause) => new NineRouterIpcError({ cause }),
+    }),
 });
 export const folder = makeIpcMethod({
   channel: channels.NINE_ROUTER_FOLDER_CHANNEL,
   payload: Schema.Void,
   result: Schema.Void,
   handler: () =>
-    Effect.tryPromise(async () => {
-      const error = await shell.openPath(logsFolder);
-      if (error) throw new Error(error);
+    Effect.tryPromise({
+      try: async () => {
+        const error = await shell.openPath(logsFolder);
+        if (error) throw new Error(error);
+      },
+      catch: (cause) => new NineRouterIpcError({ cause }),
     }),
 });

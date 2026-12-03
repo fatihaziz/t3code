@@ -2046,6 +2046,44 @@ function usageLimitEntries(resetAt: string) {
 }
 
 describe("MessagesTimeline usage limit notice", () => {
+  it("offers Retry on the current failed turn and disables it while submitting", async () => {
+    setup();
+    const runId = RunId.make("retry-400");
+    const onRetry = vi.fn();
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("error", {
+          runId,
+          startedAt: DateTime.makeUnsafe(CREATED_AT),
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          status: "failed",
+          failure: {
+            class: "provider_error",
+            message: "Bad Request",
+            code: "other",
+            retryable: null,
+          },
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using enabled = await renderTimeline(entries, {
+      failedRunRetry: { runId, disabled: false, onRetry },
+    });
+    await click(enabled.button("Retry"));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await using disabled = await renderTimeline(entries, {
+      failedRunRetry: { runId, disabled: true, onRetry },
+    });
+    expect(disabled.button("Retry").hasAttribute("disabled")).toBe(true);
+    await click(disabled.button("Retry"));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await using old = await renderTimeline(entries, {
+      failedRunRetry: { runId: RunId.make("newer"), disabled: false, onRetry },
+    });
+    expect(old.buttons("Retry")).toHaveLength(0);
+  });
+
   it("labels the retry time with the viewer's timezone", async () => {
     await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -2338,6 +2376,39 @@ describe("MessagesTimeline automation prompts", () => {
     expect(range.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       details.getBoundingClientRect().bottom,
     );
+  });
+
+  it("shows sent-prompt edit and undo without hover, and cancels active work", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    onTestFinished(() => page.viewport(viewport.width, viewport.height));
+    await page.viewport(1000, 700);
+    setup();
+    const runId = RunId.make("prompt-recovery-run");
+    const onRevertToTurnCount = vi.fn();
+    await using screen = await renderTimeline(
+      [message("Recover this prompt", { runId, inputIntent: "turn_start" })],
+      {
+        supportsConversationRollback: true,
+        threadStartCheckpointAvailable: true,
+        canOperateThread: true,
+        onRevertToTurnCount,
+      },
+    );
+    const edit = screen.button("Edit from here");
+    expect(edit.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    expect(edit.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+    await click(edit);
+    await click(screen.button("Undo"));
+    expect(onRevertToTurnCount).toHaveBeenNthCalledWith(1, 0, MessageId.make("message-1"));
+    expect(onRevertToTurnCount).toHaveBeenNthCalledWith(2, 0, MessageId.make("message-1"));
+    const onCancel = vi.fn();
+    await using active = await renderTimeline(
+      [message("Running prompt", { runId, inputIntent: "turn_start" })],
+      { isWorking: true, activeRunCancel: { runId, disabled: false, onCancel } },
+    );
+    await click(active.button("Cancel"));
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(active.buttons("Undo")).toHaveLength(0);
   });
 
   it("shows edit-from-here once an automation prompt is expanded", async () => {

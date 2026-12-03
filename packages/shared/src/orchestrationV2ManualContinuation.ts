@@ -1,8 +1,23 @@
 import {
   isDeliveredProviderTurn,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+
+export function supportsManualFailureRetry(
+  failure: OrchestrationV2ProviderFailure | null,
+): boolean {
+  return (
+    failure !== null &&
+    failure.code !== ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+    (failure.class === "usage_limit" ||
+      failure.class === "provider_error" ||
+      failure.class === "transport_error" ||
+      failure.class === "unknown")
+  );
+}
 
 export function unsentManualContinuationSource(
   run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,

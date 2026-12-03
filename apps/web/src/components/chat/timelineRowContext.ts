@@ -103,6 +103,12 @@ export interface TimelineRowSharedState {
   onCancelWorktreeSetup: (() => void) | null;
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
+  failedRunRetry?:
+    | { readonly runId: RunId; readonly disabled: boolean; readonly onRetry: () => void }
+    | undefined;
+  activeRunCancel?:
+    | { readonly runId: RunId; readonly disabled: boolean; readonly onCancel: () => void }
+    | undefined;
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;

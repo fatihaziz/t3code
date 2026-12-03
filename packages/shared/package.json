@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./orchestrationV2Rewind": {
+      "types": "./src/orchestrationV2Rewind.ts",
+      "import": "./src/orchestrationV2Rewind.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

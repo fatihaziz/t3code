@@ -52,3 +52,4 @@ node_modules/
 
 /packages/ssh/.ssh-launcher-test-*/
 .semantex/
+/tmp/

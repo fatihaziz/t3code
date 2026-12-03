@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1106,7 +1107,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
       projection.checkpoints.find(
         (candidate) => candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
       ) ??
-      projection.checkpoints.findLast(
+      conversationRewindCheckpoints(projection).findLast(
         (candidate) =>
           !repositoryScopeIds.has(candidate.scopeId) &&
           (input.turnCount === 0

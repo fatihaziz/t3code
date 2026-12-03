@@ -3316,7 +3316,30 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
-  const onComposerResumeStable = useStableCallback(onResume);
+  const onComposerResumeStable = useStableCallback(() => onResume());
+  const failedResumeRun = serverProjection?.runs.find(
+    (run) => run.id === resumableRunId && run.status === "failed",
+  );
+  const onRetryFailedRunStable = useStableCallback(() => {
+    if (canOperateThread && failedResumeRun && missingWorkspace === null) {
+      void onResume(failedResumeRun.modelSelection);
+    }
+  });
+  const failedRunRetry =
+    canOperateThread && failedResumeRun
+      ? {
+          runId: failedResumeRun.id,
+          disabled:
+            !canResume ||
+            isResuming ||
+            isSendBusy ||
+            isRevertingCheckpoint ||
+            activeEnvironmentUnavailable ||
+            threadDetailLoading ||
+            missingWorkspace !== null,
+          onRetry: onRetryFailedRunStable,
+        }
+      : undefined;
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
@@ -3750,6 +3773,8 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
+              onRetry={threadErrorIsServerRuntimeError ? failedRunRetry?.onRetry : undefined}
+              retryDisabled={failedRunRetry?.disabled}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
@@ -3807,6 +3832,16 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
+                  failedRunRetry={failedRunRetry}
+                  activeRunCancel={
+                    canOperateThread && canInterruptRunningThread && activeRunningTurnId
+                      ? {
+                          runId: activeRunningTurnId,
+                          disabled: activeEnvironmentUnavailable,
+                          onCancel: onInterruptStable,
+                        }
+                      : undefined
+                  }
                   {...(draftId
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
