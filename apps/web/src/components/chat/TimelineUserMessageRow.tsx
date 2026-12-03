@@ -46,7 +46,7 @@ import {
   Redo2Icon,
   PencilIcon,
   Undo2Icon,
-  SquareIcon,
+  XIcon,
   LinkIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -942,7 +942,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               disabled={ctx.activeRunCancel.disabled}
               onClick={ctx.activeRunCancel.onCancel}
             >
-              <SquareIcon className="size-3" />
+              <XIcon aria-hidden="true" className="size-3" />
               <T>Cancel</T>
             </Button>
           )}

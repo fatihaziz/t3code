@@ -2406,7 +2406,11 @@ describe("MessagesTimeline automation prompts", () => {
       [message("Running prompt", { runId, inputIntent: "turn_start" })],
       { isWorking: true, activeRunCancel: { runId, disabled: false, onCancel } },
     );
-    await click(active.button("Cancel"));
+    const cancel = active.button("Cancel");
+    const icon = cancel.querySelector("svg.lucide-x");
+    expect(icon?.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+    expect(icon?.getBoundingClientRect().width).toBeGreaterThan(0);
+    await click(cancel);
     expect(onCancel).toHaveBeenCalledOnce();
     expect(active.buttons("Undo")).toHaveLength(0);
   });
