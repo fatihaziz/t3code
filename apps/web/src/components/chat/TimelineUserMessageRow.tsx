@@ -1283,7 +1283,7 @@ function RevertUserMessageButton({
         onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
       >
         <Undo2Icon className="size-3" />
-        <T>Undo</T>
+        {gt`Undo`}
       </Button>
     </>
   );
