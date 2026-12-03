@@ -54,6 +54,10 @@ export function createSidebarCollisionDetection(
       const previousY = previousPointerY ?? pointer.y;
       previousPointerY = pointer.y;
       if (pointer.x >= boundary.left && pointer.x <= boundary.right) {
+        if (items[0]?.kind === "marker" && items[0].marker === "attention-header") {
+          const pinnedTop = args.droppableRects.get(sidebarMarkerId("pinned-header"))?.top;
+          if (pinnedTop !== undefined && pointer.y < pinnedTop) return [];
+        }
         if (pointer.y < previousY && pointer.y <= boundary.bottom) boundarySection = "pinned";
         else if (pointer.y > previousY && pointer.y >= boundary.top) boundarySection = "active";
         const nextHeader = (["working-header", "snoozed-header", "settled-header"] as const)
@@ -98,6 +102,7 @@ export function createSidebarSortingStrategy(input: {
   settledVisibleCount?: number;
   routeThreadKey?: string | null;
   snoozedThreadCount?: number;
+  attentionThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
   boundaryLabelHeight?: number;
@@ -115,6 +120,7 @@ export function createSidebarSortingStrategy(input: {
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
     const groups: Record<SidebarSection, ThreadItem[]> = {
+      attention: [],
       pinned: [],
       active: [],
       working: [],
@@ -132,9 +138,9 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
-      if (item.section === "pinned" || item.section === "active" || item.section === "working")
-        cardHeight ??= rects[index]?.height;
-      else slimHeight ??= rects[index]?.height;
+      if (item.section === "snoozed" || item.section === "settled")
+        slimHeight ??= rects[index]?.height;
+      else cardHeight ??= rects[index]?.height;
       if (item.key !== active.key) groups[item.section].push(item);
     }
     const scale =
@@ -172,6 +178,14 @@ export function createSidebarSortingStrategy(input: {
       if (groups[name].length > 0) projected.push(...groups[name]);
       else marker(`${name}-placeholder`);
     };
+    if (
+      items[0]?.kind === "marker" &&
+      items[0].marker === "attention-header" &&
+      (active.section !== "attention" || (input.attentionThreadCount ?? 0) > 1)
+    ) {
+      marker("attention-header");
+      projected.push(...groups.attention);
+    }
     marker("pinned-header");
     projected.push(...groups.pinned);
     marker("pinned-divider");
@@ -221,7 +235,14 @@ export function createSidebarSortingStrategy(input: {
         : 0;
     const result = items.map(() => hidden);
     let top = rects[0].top;
+    // Drafts sit between attention and pinned rows, outside the sortable items.
+    const pinnedIndex = indices.get(sidebarMarkerId("pinned-header")) ?? 0;
+    const draftSpace =
+      pinnedIndex > 0
+        ? Math.max(0, rects[pinnedIndex]!.top - rects[pinnedIndex - 1]!.bottom - 1)
+        : 0;
     for (const [projectedIndex, item] of projected.entries()) {
+      if (item.kind === "marker" && item.marker === "pinned-header") top += draftSpace;
       if (isShelfHeader(item)) {
         top += shelfSpace;
         shelfSpace = 0;

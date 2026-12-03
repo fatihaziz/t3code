@@ -15,6 +15,8 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
+  needsSidebarAttention,
+  sidebarMarkerId,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
@@ -1170,6 +1172,31 @@ describe("Working shelf (beta)", () => {
     ).toBe(false);
   });
 
+  it("groups only pending requests and ready plans under Need attention", () => {
+    for (const request of [
+      { hasPendingApprovals: true },
+      { hasPendingUserInput: true },
+      { pendingSubagentRequest: "approval" as const },
+      { pendingSubagentRequest: "user_input" as const },
+      { pendingGuestMessageCount: 1 },
+    ]) {
+      expect(needsSidebarAttention({ ...idle, runtime, ...request })).toBe(true);
+    }
+    const plan = { ...idle, interactionMode: "plan" as const, hasActionableProposedPlan: true };
+    expect(needsSidebarAttention(plan)).toBe(true);
+    expect(
+      needsSidebarAttention({ ...plan, latestRun: { ...plan.latestRun, status: "running" } }),
+    ).toBe(false);
+    for (const thread of [
+      idle,
+      waiting,
+      { ...idle, runtime },
+      { ...idle, runtime: { ...runtime, status: "failed" as const } },
+    ]) {
+      expect(needsSidebarAttention(thread)).toBe(false);
+    }
+  });
+
   describe("sortInboxThreadsByReturn", () => {
     const thread = (
       id: string,
@@ -1248,6 +1275,22 @@ describe("Working shelf (beta)", () => {
         activeOrder: ["a1", "a2", "p1"],
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
+    });
+
+    it("keeps attention out of drop targets and manual ordering while allowing an attention row to be pinned", () => {
+      const withRequest = [marker("attention-header"), row("ask", "attention"), ...items];
+      expect(resolveSidebarDropTarget(withRequest, "p1", "ask")).toBeNull();
+      expect(resolveSidebarDropTarget(withRequest, "a1", sidebarMarkerId("pinned-header"))).toEqual(
+        {
+          section: "pinned",
+          pinnedOrder: ["a1", "p1"],
+          activeOrder: ["a2"],
+        },
+      );
+      expect(resolveSidebarDropTarget(withRequest, "ask", "p1")?.pinnedOrder).toEqual([
+        "p1",
+        "ask",
+      ]);
     });
 
     it.each([
