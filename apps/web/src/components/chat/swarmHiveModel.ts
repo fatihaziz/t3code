@@ -42,6 +42,36 @@ export function swarmGroups(agents: readonly Agent[]) {
 }
 
 const handle = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
+
+export function delegateHiveEvents(agents: readonly OrchestrationV2Subagent[]) {
+  const events: HiveEvent[] = [];
+  for (const agent of agents) {
+    if (agent.origin !== "app_owned" || !agent.childThreadId) continue;
+    const members = [
+      {
+        id: agent.childThreadId,
+        threadId: agent.childThreadId,
+        name: agent.title?.trim() || agent.childThreadId,
+        role: "",
+      },
+    ];
+    const at = DateTime.toEpochMillis(agent.completedAt ?? agent.updatedAt);
+    if (
+      agent.startedAt &&
+      agent.status !== "pending" &&
+      DateTime.toEpochMillis(agent.startedAt) < at
+    ) {
+      events.push({
+        id: agent.id + "/start",
+        at: DateTime.toEpochMillis(agent.startedAt),
+        change: { kind: "status", members, status: "running" },
+      });
+    }
+    events.push({ id: agent.id, at, change: { kind: "status", members, status: agent.status } });
+  }
+  return events.sort((a, b) => a.at - b.at);
+}
+
 export function verifier(member: HiveMember | null) {
   return (
     !!member &&

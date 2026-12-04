@@ -4286,6 +4286,11 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
+                  onPrepareSwarm={
+                    pendingUserInputs.length || pendingApprovals.length
+                      ? undefined
+                      : () => composerRef.current?.prepareSwarmDraft(routeThreadRef) ?? false
+                  }
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}

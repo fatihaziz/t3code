@@ -1320,6 +1320,31 @@ it("/feedback with a pending reply runs as feedback and keeps the reply when the
   expect(editor.element().textContent).toBe("");
 });
 
+it("starts a swarm from an empty Hive by prefilling the existing draft", async () => {
+  const thread = threadWithHistory("hive-command", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await insertText("Inspect this change");
+  const hive = page.getByRole("button", { name: "Hive", exact: true });
+  if (!hive.query())
+    await page.getByRole("button", { name: "Toggle thread details panel" }).first().click();
+  await hive.click();
+  await expect.element(page.getByText("No agents yet")).toBeVisible();
+  await page.getByRole("button", { name: /Start.*\/swarm/ }).click();
+  await expect.element(editor).toHaveTextContent("/swarm Inspect this change");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+});
+
 it("/plan switches the picker and sends the task in provider plan mode", async () => {
   const thread = threadWithHistory("plan-command", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

@@ -338,6 +338,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 }
 
 export interface ChatComposerHandle {
+  prepareSwarmDraft: (threadRef: ScopedThreadRef) => boolean;
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
@@ -3569,6 +3570,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
+      prepareSwarmDraft: (threadRef: ScopedThreadRef) => {
+        if (
+          !composerBelongsToThread(threadRef) ||
+          !canInsertComposerText ||
+          pendingUserInputs.length ||
+          isEditingQueuedMessage
+        )
+          return false;
+        if (/^\/swarm(?:\s|$)/.test(promptRef.current)) {
+          composerEditorRef.current?.focusAtEnd();
+          return true;
+        }
+        return applyPromptReplacementStable(0, 0, "/swarm ");
+      },
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
       },

@@ -541,6 +541,7 @@ export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly showLineage: boolean;
+  readonly onPrepareSwarm?: (() => boolean) | undefined;
   readonly showSideChats: boolean;
 }) {
   const gt = useGT();
@@ -765,7 +766,8 @@ export function ThreadRelationshipsPanel(props: {
 
   const lineageVisible =
     props.showLineage &&
-    (related.length > 0 ||
+    (projection !== null ||
+      related.length > 0 ||
       active.length > 0 ||
       previous.length > 0 ||
       runningCount > 0 ||
@@ -1159,8 +1161,8 @@ export function ThreadRelationshipsPanel(props: {
               ? gt`Lineage · ${{ runningCount }} running`
               : gt({ context: "thread details section: parent and child agents" })`Lineage`
           }
-          // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
+            projection !== null ||
             runningCount > 0 ||
             canDetach ||
             related.length > 0 ||
@@ -1170,29 +1172,44 @@ export function ThreadRelationshipsPanel(props: {
           }
           data-thread-relationships-panel
           actions={
-            canDetach ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <ThreadDetailsControl
-                      size="icon-xs"
-                      variant="ghost"
-                      part="icon"
-                      aria-label={gt`More thread actions`}
-                      disabled={busyAction !== null}
-                    />
-                  }
-                >
-                  <MoreHorizontalIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
-                  <MenuItem onClick={() => void detach()}>
-                    <UnplugIcon className="size-3.5" />
-                    <T>Disconnect agent session</T>
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            ) : null
+            <>
+              {projection && (
+                <SwarmHive
+                  key={threadScopeKey}
+                  onPrepareSwarm={props.onPrepareSwarm}
+                  environmentId={props.environmentId}
+                  parentThreadId={props.threadId}
+                  parentItems={projection.turnItems}
+                  agents={projected.filter(
+                    (agent) => agent.childThreadId && !isHiddenRelation(agent.childThreadId),
+                  )}
+                  onOpenWorker={openSideThreadRow}
+                />
+              )}
+              {canDetach ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <ThreadDetailsControl
+                        size="icon-xs"
+                        variant="ghost"
+                        part="icon"
+                        aria-label={gt`More thread actions`}
+                        disabled={busyAction !== null}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon className="size-3.5" />
+                  </MenuTrigger>
+                  <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
+                    <MenuItem onClick={() => void detach()}>
+                      <UnplugIcon className="size-3.5" />
+                      <T>Disconnect agent session</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+            </>
           }
         >
           {delegatedFrom === undefined ? null : (
@@ -1204,17 +1221,6 @@ export function ThreadRelationshipsPanel(props: {
               />
             </ThreadLineageRowList>
           )}
-          {projection ? (
-            <SwarmHive
-              environmentId={props.environmentId}
-              parentThreadId={props.threadId}
-              parentItems={projection.turnItems}
-              agents={projected.filter(
-                (agent) => agent.childThreadId && !isHiddenRelation(agent.childThreadId),
-              )}
-              onOpenWorker={openSideThreadRow}
-            />
-          ) : null}
           {groups.map((group) => (
             <ThreadLineageGroup
               key={`${threadScopeKey}:${group.id}`}

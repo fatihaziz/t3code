@@ -28,6 +28,7 @@ import {
 } from "../ui/dialog";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import {
+  delegateHiveEvents,
   hiveEvents,
   hiveFrame,
   swarmGroups,
@@ -77,38 +78,63 @@ interface HiveProps {
   onOpenWorker: OpenWorker;
 }
 
-export function SwarmHive(props: HiveProps & { agents: readonly OrchestrationV2Subagent[] }) {
-  const groups = swarmGroups(props.agents);
-  return [...groups].map(([id, group]) => (
-    <HiveDialog key={id} {...props} group={group} multiple={groups.size > 1} />
-  ));
-}
-
-function HiveDialog(props: HiveProps & { group: HiveGroup; multiple: boolean }) {
+export function SwarmHive(
+  props: HiveProps & {
+    agents: readonly OrchestrationV2Subagent[];
+    onPrepareSwarm?: (() => boolean) | undefined;
+  },
+) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const groups = swarmGroups(props.agents);
+  const delegates = open ? delegateHiveEvents(props.agents) : [];
+  const openWorker: OpenWorker = (id, intent) => {
+    setOpen(false);
+    props.onOpenWorker(id, intent);
+  };
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
+      <DialogTrigger render={<Button size="sm" variant="outline" />}>
         <HexagonIcon /> {gt`Hive`}
-        {props.multiple && (
-          <span className="max-w-32 truncate text-muted-foreground">
-            {props.group[0]?.swarm.members[0]?.name}
-          </span>
-        )}
       </DialogTrigger>
       <DialogPopup className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>{gt`Hive`}</DialogTitle>
         </DialogHeader>
         {open && (
-          <HiveContent
-            {...props}
-            onOpenWorker={(id, intent) => {
-              setOpen(false);
-              props.onOpenWorker(id, intent);
-            }}
-          />
+          <DialogPanel>
+            <div className="space-y-4">
+              {groups.size === 0 && delegates.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  <T>No agents yet</T>
+                </p>
+              )}
+              {delegates.length > 0 && <HiveTimeline live={delegates} onOpenWorker={openWorker} />}
+              {[...groups].map(([id, group]) => (
+                <section key={id}>
+                  {(groups.size > 1 || delegates.length > 0) && (
+                    <h3 className="text-sm font-medium">{group[0]?.swarm.members[0]?.name}</h3>
+                  )}
+                  <HiveContent {...props} group={group} onOpenWorker={openWorker} />
+                </section>
+              ))}
+              {props.onPrepareSwarm && (
+                <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (props.onPrepareSwarm?.()) setOpen(false);
+                    }}
+                  >
+                    <PlayIcon />
+                    <T>Start</T> /swarm
+                  </Button>
+                  <span className="text-xs text-muted-foreground">{gt`Ask the agent to use a swarm or T3 delegates`}</span>
+                </div>
+              )}
+            </div>
+          </DialogPanel>
         )}
       </DialogPopup>
     </Dialog>
@@ -149,7 +175,7 @@ function HiveContent({
   const { children, limited, error } = useAtomValue(sources);
   const live = hiveEvents(group, parentItems, children);
   return (
-    <DialogPanel>
+    <>
       {error ? (
         <p role="alert" className="text-xs text-destructive-foreground">
           {error}
@@ -165,7 +191,7 @@ function HiveContent({
         </p>
       )}
       <HiveTimeline live={live} onOpenWorker={onOpenWorker} />
-    </DialogPanel>
+    </>
   );
 }
 
