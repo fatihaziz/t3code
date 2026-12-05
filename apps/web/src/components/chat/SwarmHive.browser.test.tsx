@@ -46,7 +46,14 @@ it("keeps a keyboard-selected frame while new posts arrive, then opens the worke
       <HiveTimeline live={live} onOpenWorker={open} />
     </div>
   );
-  await using screen = await render(view(events));
+  await using screen = await render(view([]));
+  const offsets = () =>
+    [...screen.container.querySelectorAll(`.${styles.trace}`)].map((path) =>
+      Number(path.getAttribute("stroke-dashoffset")),
+    );
+  expect(offsets()).toEqual([100, 100, 100]);
+  await screen.rerender(view(events));
+  expect(offsets()).toEqual([100, 100, 100]);
   const route = screen.container.querySelector(`.${styles.routes} path[marker-end]`);
   expect(route?.getBoundingClientRect().width).toBeGreaterThan(0);
   await screen.getByRole("button", { name: "Network", exact: true }).click();
@@ -67,9 +74,43 @@ it("keeps a keyboard-selected frame while new posts arrive, then opens the worke
   await expect.element(screen.getByRole("status")).toHaveTextContent("4 / 4");
   await expect.element(screen.getByText("@worker Changes requested.")).toBeVisible();
   await screen.getByRole("button", { name: "Hive", exact: true }).click();
+  expect(offsets()).toEqual([50, 50, 50]);
+  const trace = screen.container.querySelector(`.${styles.queen} .${styles.trace}`)!;
+  const midway = async (from: number, to: number) => {
+    const transition = trace
+      .getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition &&
+          animation.transitionProperty === "stroke-dashoffset",
+      );
+    expect(transition).toBeDefined();
+    transition!.pause();
+    transition!.currentTime = Number(transition!.effect!.getTiming().duration) / 2;
+    const offset = Number.parseFloat(getComputedStyle(trace).strokeDashoffset);
+    expect(offset).toBeGreaterThan(Math.min(from, to));
+    expect(offset).toBeLessThan(Math.max(from, to));
+    transition!.finish();
+    await transition!.finished;
+  };
+  await midway(100, 50);
   await page.screenshot({ path: "__screenshots__/swarm-hive-live.png" });
   await screen.getByRole("button", { name: /@worker.*Done/ }).click();
   expect(open).toHaveBeenCalledWith(worker.threadId, "primary");
+  await screen.rerender(
+    view([
+      ...events,
+      {
+        id: "all-done",
+        at: 5,
+        change: { kind: "status", members: [worker, verifier], status: "completed" },
+      },
+    ]),
+  );
+  expect(offsets()).toEqual([0, 0, 0]);
+  await midway(50, 0);
+  await screen.getByRole("button", { name: "Previous" }).click();
+  await midway(0, 100);
 });
 
 it("keeps a large swarm readable at desktop and phone widths", async () => {
@@ -110,6 +151,9 @@ it("keeps a large swarm readable at desktop and phone widths", async () => {
   ] as const) {
     await page.viewport(width, height);
     const graph = screen.container.querySelector(`.${styles.console}`)!;
+    await Promise.all(
+      graph.getAnimations({ subtree: true }).map((animation) => animation.finished),
+    );
     expect(graph.scrollWidth).toBeLessThanOrEqual(graph.clientWidth + 1);
     await expect.element(screen.getByRole("button", { name: "Renderer · Running" })).toBeVisible();
     await page.screenshot({ path: `__screenshots__/hive-comb-${width}.png`, element: graph });

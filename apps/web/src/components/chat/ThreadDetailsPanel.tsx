@@ -91,7 +91,6 @@ interface ThreadDetailsPanelProps extends Pick<
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest: () => void;
-  onPrepareSwarm?: (() => boolean) | undefined;
   onOpenChanges?: () => void;
   onRunProjectScript: (script: ProjectScript) => void;
   onAddProjectScript: ComponentProps<typeof ProjectScriptsControl>["onAddScript"];
@@ -305,7 +304,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 environmentId={props.environmentId}
                 threadId={props.threadId}
                 showLineage={visible.lineage}
-                onPrepareSwarm={props.onPrepareSwarm}
                 showSideChats={visible.sideChats}
               />
             ) : null,

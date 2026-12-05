@@ -107,6 +107,7 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtu
 import { ScrollArea } from "../ui/scroll-area";
 import { ToastProvider } from "../ui/toast";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import { SwarmHive } from "./SwarmHive";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
@@ -253,7 +254,13 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       showSideChats
     />,
   );
-  await screen.getByRole("button", { name: "Hive", exact: true }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Hive", exact: true }))
+    .not.toBeInTheDocument();
+  await using hive = await render(
+    <SwarmHive threadRef={scopeThreadRef(environmentId, projection.thread.id)} />,
+  );
+  await hive.getByRole("button", { name: "Hive", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Hive" })
     .getByRole("button", { name: /Idle child.*Done/ })

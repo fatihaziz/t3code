@@ -1323,6 +1323,14 @@ it("/feedback with a pending reply runs as feedback and keeps the reply when the
 });
 
 it("starts a swarm from an empty Hive by prefilling the existing draft", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using viewport = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  viewport.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1100, 720);
   const thread = threadWithHistory("hive-command", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
@@ -1338,8 +1346,12 @@ it("starts a swarm from an empty Hive by prefilling the existing draft", async (
   await editor.click();
   await insertText("Inspect this change");
   const hive = page.getByRole("button", { name: "Hive", exact: true });
-  if (!hive.query())
-    await page.getByRole("button", { name: "Toggle thread details panel" }).first().click();
+  await expect.element(hive).toBeVisible();
+  expect(hive.element().previousElementSibling?.getAttribute("aria-label")).toMatch(/Attach files/);
+  await page.screenshot({
+    path: "__screenshots__/hive-composer.png",
+    element: hive.element().closest("form")!,
+  });
   await hive.click();
   await expect.element(page.getByText("No agents yet")).toBeVisible();
   await page.getByRole("button", { name: /Start.*\/swarm/ }).click();

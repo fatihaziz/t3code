@@ -53,6 +53,37 @@ export function Bee({ id, crown = false }: { id?: string; crown?: boolean }) {
   );
 }
 
+function HexProgress({ fraction }: { fraction: number }) {
+  const gradient = useId();
+  const outline = "M120 2 H181 L238 90 L181 178 H59 L2 90 L59 2 Z";
+  return (
+    <svg
+      className={styles.perimeter}
+      viewBox="0 0 240 180"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradient} x1="0%" y1="0%" x2="100%" y2="85%">
+          <stop stopColor="var(--edge-start)" />
+          <stop offset=".5" stopColor="var(--edge-mid)" />
+          <stop offset="1" stopColor="var(--edge-end)" />
+        </linearGradient>
+      </defs>
+      <path d={outline} className={styles.track} />
+      <path
+        d={outline}
+        className={styles.trace}
+        pathLength="100"
+        stroke={`url(#${gradient})`}
+        strokeDasharray="100 100"
+        strokeDashoffset={100 * (1 - fraction)}
+        opacity={fraction > 0 ? 1 : 0}
+      />
+    </svg>
+  );
+}
+
 export function HiveComb({
   members,
   selected,
@@ -73,6 +104,7 @@ export function HiveComb({
   const finished = members.filter(settled);
   const active = members.filter((member) => !settled(member));
   const done = finished.filter((member) => member.status === "completed").length;
+  const completion = members.length ? done / members.length : 0;
   const post = selected?.change.kind === "post" ? selected.change : null;
   const pointFor = (id: string | undefined) =>
     !id
@@ -104,6 +136,7 @@ export function HiveComb({
       <div className={styles.comb}>
         {groups.map((group) => (
           <section key={group.key} className={`${styles.cell} ${styles[group.key]}`}>
+            <HexProgress fraction={completion} />
             <div className={styles.cellContents}>
               <h3>
                 {group.label} <span>{group.rows.length}</span>
@@ -141,6 +174,7 @@ export function HiveComb({
           </section>
         ))}
         <section className={`${styles.cell} ${styles.queen}`}>
+          <HexProgress fraction={completion} />
           <div className={styles.cellContents}>
             <Bee crown />
             <h3>{gt`Coordinator`}</h3>

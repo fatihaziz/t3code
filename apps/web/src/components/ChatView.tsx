@@ -361,6 +361,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import { SwarmHive } from "./chat/SwarmHive";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -3801,6 +3802,21 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
+  const hiveControl = isServerThread ? (
+    <SwarmHive
+      key={scopedThreadKey(routeThreadRef)}
+      threadRef={routeThreadRef}
+      onPrepareSwarm={
+        composerMounted &&
+        canOperateThread &&
+        !pendingUserInputs.length &&
+        !pendingApprovals.length &&
+        !queuedRunEdit.isEditing
+          ? () => composerRef.current?.prepareSwarmDraft(routeThreadRef) ?? false
+          : undefined
+      }
+    />
+  ) : null;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -4129,17 +4145,21 @@ export default function ChatView(props: ChatViewProps) {
                                 status={providerSubagentStatus}
                                 onOpenParent={parentThreadLink?.open ?? null}
                                 actions={
-                                  selectedProviderEntry?.driverKind === "antigravity" ? (
-                                    <NativeChildWorkDialog
-                                      environmentId={environmentId}
-                                      threadId={threadId}
-                                    />
-                                  ) : null
+                                  <>
+                                    {hiveControl}
+                                    {selectedProviderEntry?.driverKind === "antigravity" ? (
+                                      <NativeChildWorkDialog
+                                        environmentId={environmentId}
+                                        threadId={threadId}
+                                      />
+                                    ) : null}
+                                  </>
                                 }
                               />
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                hiveControl={hiveControl}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
@@ -4424,11 +4444,6 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
-                  onPrepareSwarm={
-                    pendingUserInputs.length || pendingApprovals.length
-                      ? undefined
-                      : () => composerRef.current?.prepareSwarmDraft(routeThreadRef) ?? false
-                  }
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}

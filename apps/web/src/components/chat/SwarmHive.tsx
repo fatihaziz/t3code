@@ -3,7 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -22,6 +23,16 @@ import {
 import { useEffect, useId, useState } from "react";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { environmentThreadDetails } from "../../state/threads";
+import {
+  useHiddenThreadKeys,
+  useQuietThreadProjection,
+  useThreadRelationshipShells,
+} from "../../state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
+import { openSideThread } from "../../lib/sideChatPane";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -54,25 +65,16 @@ interface HiveProps {
   onOpenWorker: OpenWorker;
 }
 
-export function SwarmHive(
-  props: HiveProps & {
-    agents: readonly OrchestrationV2Subagent[];
-    workerTitle: (id: ThreadId) => string | undefined;
-    onPrepareSwarm?: (() => boolean) | undefined;
-  },
-) {
+export function SwarmHive(props: {
+  threadRef: ScopedThreadRef;
+  onPrepareSwarm?: (() => boolean) | undefined;
+}) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const groups = swarmGroups(props.agents);
-  const delegates = open ? delegateHiveEvents(props.agents, props.workerTitle, gt`Agent`) : [];
-  const openWorker: OpenWorker = (id, intent) => {
-    setOpen(false);
-    props.onOpenWorker(id, intent);
-  };
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm" variant="outline" />}>
-        <HexagonIcon /> {gt`Hive`}
+      <DialogTrigger render={<Button type="button" size="xs" variant="ghost-muted" />}>
+        <HexagonIcon aria-hidden /> {gt`Hive`}
       </DialogTrigger>
       <DialogPopup className="max-w-4xl">
         <DialogHeader>
@@ -84,22 +86,7 @@ export function SwarmHive(
         {open && (
           <DialogPanel>
             <div className="space-y-4">
-              {groups.size === 0 && delegates.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  <T>No agents yet</T>
-                </p>
-              )}
-              {(delegates.length > 0 || groups.size === 0) && (
-                <HiveTimeline live={delegates} onOpenWorker={openWorker} />
-              )}
-              {[...groups].map(([id, group]) => (
-                <section key={id}>
-                  {(groups.size > 1 || delegates.length > 0) && (
-                    <h3 className="text-sm font-medium">{group[0]?.swarm.members[0]?.name}</h3>
-                  )}
-                  <HiveContent {...props} group={group} onOpenWorker={openWorker} />
-                </section>
-              ))}
+              <ThreadHive threadRef={props.threadRef} onClose={() => setOpen(false)} />
               {props.onPrepareSwarm && (
                 <div className="flex flex-wrap items-center gap-2 border-t pt-3">
                   <Button
@@ -120,6 +107,81 @@ export function SwarmHive(
         )}
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClose: () => void }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const hidden = useHiddenThreadKeys();
+  const shells = useThreadRelationshipShells(threadRef);
+  const agents = (projection?.subagents ?? []).filter(
+    (agent) =>
+      agent.childThreadId &&
+      !hidden.has(threadKey(scopeThreadRef(threadRef.environmentId, agent.childThreadId))),
+  );
+  const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
+  const missing = agents.flatMap((agent) =>
+    agent.origin === "app_owned" && agent.childThreadId && !titles.has(agent.childThreadId)
+      ? [agent.childThreadId]
+      : [],
+  );
+  const lookup = useEnvironmentQuery(
+    missing.length
+      ? orchestrationEnvironment.threadTitles({
+          environmentId: threadRef.environmentId,
+          input: { threadIds: missing },
+        })
+      : null,
+  );
+  const groups = swarmGroups(agents);
+  const delegates = delegateHiveEvents(
+    agents,
+    (id) => titles.get(id) ?? lookup.data?.[id],
+    gt`Agent`,
+  );
+  const openWorker: OpenWorker = (id, intent) => {
+    onClose();
+    openSideThread({
+      threadRef: scopeThreadRef(threadRef.environmentId, id),
+      panelRef: threadRef,
+      intent,
+      navigate: (ref) =>
+        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
+    });
+  };
+  if (!projection)
+    return (
+      <p role="status">
+        <T>Loading timeline</T>
+      </p>
+    );
+  return (
+    <>
+      {groups.size === 0 && delegates.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          <T>No agents yet</T>
+        </p>
+      )}
+      {(delegates.length > 0 || groups.size === 0) && (
+        <HiveTimeline live={delegates} onOpenWorker={openWorker} />
+      )}
+      {[...groups].map(([id, group]) => (
+        <section key={id}>
+          {(groups.size > 1 || delegates.length > 0) && (
+            <h3 className="text-sm font-medium">{group[0]?.swarm.members[0]?.name}</h3>
+          )}
+          <HiveContent
+            environmentId={threadRef.environmentId}
+            parentThreadId={threadRef.threadId}
+            parentItems={projection.turnItems}
+            group={group}
+            onOpenWorker={openWorker}
+          />
+        </section>
+      ))}
+    </>
   );
 }
 

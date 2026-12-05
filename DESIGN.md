@@ -3,7 +3,7 @@
 ## Overview
 
 Keep the existing compact coding workspace. The sidebar shows work that needs
-input before ongoing work. Hive adds a visual history inside Thread details;
+input before ongoing work. Hive opens beside the composer's attachment button;
 it uses provider events and opens the existing worker timelines.
 
 ## Colors
@@ -24,8 +24,10 @@ names through the shared tooltip.
 
 Keep Search above the status groups and the footer anchored. Hide empty Need
 attention groups. Hive keeps playback controls above its graph and message
-board. Group workers in a charcoal honeycomb around an amber coordinator.
-Distinguish ongoing and finished work by label, count and cell outline. On
+board. Use lagoon and violet for active workers, teal and citrus for finished
+workers, and a sunset gradient for the coordinator. Keep a quiet outline on
+empty cells. Trace each perimeter clockwise by the share of known workers
+that have completed successfully in the displayed frame. On
 narrow screens put both worker cells above the coordinator. Keep every worker
 reachable in the roster. Raw thread identifiers never serve as worker names.
 Bound network and board height with scrolling on narrow or short windows.

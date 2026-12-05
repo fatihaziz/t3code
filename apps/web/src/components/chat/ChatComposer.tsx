@@ -423,6 +423,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  hiveControl?: React.ReactNode;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -4438,8 +4439,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
-                  <div className="me-2">{composerAttachButton}</div>
+                {(composerAttachButton || props.hiveControl) && !dictationTakesFooter ? (
+                  <div className="me-2 flex shrink-0 items-center gap-0.5">
+                    {composerAttachButton}
+                    {props.hiveControl}
+                  </div>
                 ) : null}
                 <div
                   data-chat-composer-actions="right"
