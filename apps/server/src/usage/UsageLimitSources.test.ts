@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
+  ProviderInstanceId,
   SecretProviderId,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
@@ -23,10 +24,94 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const configuredSources = UsageLimitSources.make(Effect.die("Unexpected Codex CLI probe"));
+
+it.effect("reads the environment CLI once per Limits refresh and replaces the previous login", () =>
+  Effect.gen(function* () {
+    const checkedAt = "2026-10-25T16:00:00.000Z";
+    const weekly = { id: "secondary", label: "Weekly", kind: "weekly", usedPercent: 17 } as const;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const managed = { driver: ProviderDriverKind.make("codex"), config: { setupMode: "managed" } };
+    const first = ProviderInstanceId.make("codex");
+    const second = ProviderInstanceId.make("work");
+    yield* settings.updateSettings({ providerInstances: { [first]: managed, [second]: managed } });
+    const results: Array<Effect.Success<ReturnType<typeof UsageLimitSources.probeCliLimits>>> = [
+      { auth: { email: "one@example.test" }, usageLimits: { checkedAt, windows: [weekly] } },
+      { auth: { email: "two@example.test" }, usageLimits: { checkedAt, windows: [weekly] } },
+      { checkedAt, windows: [], unavailable: { reason: "probeFailed", message: "Read failed." } },
+      undefined,
+    ];
+    let reads = 0;
+    const sources = yield* UsageLimitSources.make(Effect.sync(() => results[reads++]));
+    yield* sources.refreshForLimits;
+    expect(yield* sources.current).toEqual([]);
+    const allowed = { ...managed, usageAccess: "allowed" as const };
+    yield* settings.updateSettings({ providerInstances: { [first]: allowed, [second]: allowed } });
+    yield* sources.refresh;
+    expect(reads).toBe(0);
+    for (const email of ["one@example.test", "two@example.test"]) {
+      yield* sources.refreshForLimits;
+      const snapshots = yield* sources.current;
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]).toMatchObject({
+        kind: "codexCli",
+        label: "Codex CLI",
+        accounts: [],
+        quotaAccounts: [{ id: email, label: email, windows: [weekly] }],
+      });
+      expect(() =>
+        encodeConfigEvent({
+          version: 1,
+          type: "usageLimitSourcesUpdated",
+          payload: { sources: snapshots },
+        }),
+      ).not.toThrow();
+      yield* sources.refresh;
+      expect(yield* sources.current).toEqual(snapshots);
+      if (reads === 1) {
+        const denied = { ...managed, usageAccess: "denied" as const };
+        yield* settings.updateSettings({
+          providerInstances: { [first]: denied, [second]: denied },
+        });
+        yield* sources.refreshForLimits;
+        expect(yield* sources.current).toEqual([]);
+        expect(reads).toBe(1);
+        yield* settings.updateSettings({
+          providerInstances: { [first]: allowed, [second]: allowed },
+        });
+      }
+    }
+    for (const error of ["Read failed.", "Codex CLI is not signed in."]) {
+      yield* sources.refreshForLimits;
+      const [snapshot] = yield* sources.current;
+      expect(snapshot?.error).toBe(error);
+      expect(snapshot?.quotaAccounts).toBeUndefined();
+    }
+    yield* settings.updateSettings({
+      providerInstances: { [first]: { ...allowed, enabled: false } },
+    });
+    yield* sources.refreshForLimits;
+    expect(yield* sources.current).toEqual([]);
+    expect(reads).toBe(4);
+  }).pipe(
+    Effect.provide([
+      ServerSettings.layerTest(),
+      Layer.mock(SecretResolver.SecretResolver)({}),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Unexpected network request")),
+      ),
+      NodeCrypto.layer,
+    ]),
+  ),
+);
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* configuredSources;
     yield* sources.refresh;
     const snapshots = yield* sources.current;
     expect(snapshots.map((source) => source.label)).toEqual([
@@ -142,7 +227,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     }),
   );
   return Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* configuredSources;
     yield* sources.refresh;
     const [snapshot] = yield* sources.current;
     expect(snapshot).toMatchObject({ kind: "http", accounts: [], quotaAccounts: accounts });
@@ -192,7 +277,7 @@ it.effect("reads a management key from its secret provider", () => {
     reference,
   });
   return Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* configuredSources;
     const snapshots = yield* sources.streamChanges.pipe(
       Stream.filter((next) => next.length > 0),
       Stream.runHead,
@@ -256,7 +341,7 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
   let workspace = "account-a";
   let listsIdentity = true;
   const readAccount = Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const sources = yield* configuredSources;
     return Effect.gen(function* () {
       yield* sources.refresh;
       const [source] = yield* sources.current;

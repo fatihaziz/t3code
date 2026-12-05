@@ -1,4 +1,5 @@
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1560,7 +1561,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         worktreePath: cwd,
       });
 
-      const completeMessage = (name: string) =>
+      const completeMessage = (name: string, legacyFailure = false, captureFailed = false) =>
         Effect.gen(function* () {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -1596,7 +1597,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
                 threadId,
                 runId: run.id,
                 occurredAt: now,
-                payload: { ...run, status: "waiting", startedAt: now },
+                payload: {
+                  ...run,
+                  status: legacyFailure || captureFailed ? "failed" : "waiting",
+                  startedAt: now,
+                },
               },
               {
                 id: EventId.make(`${name}-node`),
@@ -1626,32 +1631,36 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
                 },
               },
             ],
-            effects: [
-              {
-                id: `${name}-capture`,
-                commandId,
-                threadId,
-                request: {
-                  type: "checkpoint.capture",
-                  runId: run.id,
-                  scopeId: node.checkpointScopeId!,
-                },
-              },
-            ],
+            effects: legacyFailure
+              ? []
+              : [
+                  {
+                    id: `${name}-capture`,
+                    commandId,
+                    threadId,
+                    request: {
+                      type: "checkpoint.capture",
+                      runId: run.id,
+                      scopeId: node.checkpointScopeId!,
+                    },
+                  },
+                ],
           });
           yield* worker.drain();
           const captured = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(
             captured.runs.find((candidate) => candidate.id === run.id)?.status,
-            "completed",
+            legacyFailure || captureFailed ? "failed" : "completed",
           );
-          const checkpoint = captured.checkpoints.find((candidate) => candidate.runId === run.id)!;
+          const checkpoint = conversationRewindCheckpoints(captured).find(
+            (candidate) => candidate.runId === run.id,
+          )!;
           assert.equal(checkpoint.status, "missing");
           return { run, checkpoint };
         });
 
       const first = yield* completeMessage("non-git-first");
-      const second = yield* completeMessage("non-git-second");
+      const second = yield* completeMessage("non-git-second", true);
       const before = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
         before.checkpoints.find((checkpoint) => checkpoint.id === first.checkpoint.id)?.runId,
@@ -1662,7 +1671,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         (checkpoint) => checkpoint.ordinalWithinScope === 0,
       )!;
       assert.equal(baseline.status, "missing");
-      for (const checkpoint of [baseline, first.checkpoint]) {
+      for (const checkpoint of [baseline, first.checkpoint, second.checkpoint]) {
         for (const restoreFiles of [undefined, true]) {
           const commandId = CommandId.make(`non-git-files-${checkpoint.id}-${restoreFiles}`);
           yield* orchestrator
@@ -1679,6 +1688,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         }
       }
       assert.equal(rollbackThread.mock.calls.length, 0);
+
+      const third = yield* completeMessage("non-git-third");
+      const legacyCheckpoint = conversationRewindCheckpoints(
+        yield* orchestrator.getThreadProjection(threadId),
+      ).find((checkpoint) => checkpoint.runId === second.run.id)!;
+      yield* orchestrator.dispatch({
+        type: "checkpoint.rollback",
+        commandId: CommandId.make("legacy-failure-conversation-rewind"),
+        threadId,
+        checkpointId: legacyCheckpoint.id,
+        scopeId: legacyCheckpoint.scopeId,
+        restoreFiles: false,
+      });
+      yield* worker.drain();
+      const legacyRewind = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(legacyRewind.thread.rollbackFailure);
+      assert.equal(
+        legacyRewind.checkpoints.find((entry) => entry.id === legacyCheckpoint.id)?.status,
+        "missing",
+      );
+      assert.equal(rollbackThread.mock.calls.length, 1);
+      assert.equal(legacyRewind.runs.find((run) => run.id === third.run.id)?.status, "rolled_back");
+      rollbackThread.mockClear();
 
       const rewind = (name: string) =>
         Effect.gen(function* () {
@@ -1726,7 +1758,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.deepEqual(yield* outbox.listByCommandId(discardedCommandId), []);
       assert.equal(rollbackThread.mock.calls.length, 1);
 
-      const resent = yield* completeMessage("non-git-resent");
+      const resent = yield* completeMessage("non-git-resent", false, true);
       assert.isAbove(resent.run.ordinal, second.run.ordinal);
       yield* rewind("non-git-rewind-again");
       assert.equal(rollbackThread.mock.calls.length, 2);
@@ -15175,7 +15207,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit"] as const)(
+  it.effect.each(["interrupted", "usage_limit", "provider_error", "transport_error"] as const)(
     "manually resumes an %s run ahead of its queued message only once",
     (reason) =>
       Effect.gen(function* () {
@@ -15256,7 +15288,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ],
         });
         let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
-        if (reason === "usage_limit") {
+        if (reason !== "interrupted") {
           const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
           yield* events.write({
             events: [
@@ -15282,7 +15314,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                   completedAt: now,
                   updatedAt: now,
                   failure: {
-                    class: "usage_limit",
+                    class: reason,
                     message: "Plan limit reached.",
                     code: "usageLimitExceeded",
                     retryable: null,
@@ -15292,17 +15324,19 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               },
             ],
           });
-          const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )!;
-          yield* orchestrator.dispatch(
-            limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
-          );
-          const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )!;
-          scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
-          assert.isNotNull(scheduledResume);
+          if (reason === "usage_limit") {
+            const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+              (thread) => thread.id === threadId,
+            )!;
+            yield* orchestrator.dispatch(
+              limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
+            );
+            const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
+              (thread) => thread.id === threadId,
+            )!;
+            scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
+            assert.isNotNull(scheduledResume);
+          }
         }
         const resume = (suffix: string) => ({
           type: "message.dispatch" as const,

@@ -8,7 +8,13 @@ import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  ListChecksIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -755,13 +761,30 @@ function PermissionsMenu(props: {
 /** The model picker's footer: speed stays one click away, permissions sit one menu deeper. */
 export function ComposerPickerFooter(props: {
   traits: TraitsSelectionInput | null;
+  planMode?: boolean | null;
+  onPlanModeChange?: (enabled: boolean) => void;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
+  const gt = useGT();
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
       {props.traits ? <SpeedControl traits={props.traits} /> : null}
+      {props.planMode != null && props.onPlanModeChange ? (
+        <div className="flex rounded-lg bg-input/40 p-0.5">
+          <button
+            type="button"
+            aria-pressed={props.planMode}
+            data-checked={props.planMode || undefined}
+            className={FOOTER_SEGMENT}
+            onClick={() => props.onPlanModeChange?.(!props.planMode)}
+          >
+            <ListChecksIcon aria-hidden="true" className="size-3" />
+            {gt`Plan`}
+          </button>
+        </div>
+      ) : null}
       {props.traits ? <UltracodeControl traits={props.traits} /> : null}
       <PermissionsMenu
         runtimeMode={props.runtimeMode}

@@ -7,6 +7,8 @@ import type {
   ProjectId,
   ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
+import { supportsManualFailureRetry } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -7790,7 +7792,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          !(source.status === "failed" && limited?.class === "usage_limit")) ||
+          !(source.status === "failed" && supportsManualFailureRetry(limited))) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -15678,7 +15680,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const projection = yield* loadProjectionForCommand(
         command,
-        ["providerThreads", "checkpoints", "checkpointScopes", "runs", "providerTurns", "attempts"],
+        [
+          "providerThreads",
+          "checkpoints",
+          "checkpointScopes",
+          "runs",
+          "nodes",
+          "providerTurns",
+          "attempts",
+        ],
         { turnItemTypes: [], messageRoles: ["user"] },
       );
       if (projection.thread.deletedAt !== null) {
@@ -15727,7 +15737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
 
-      const targetCheckpoint = projection.checkpoints.find(
+      const targetCheckpoint = conversationRewindCheckpoints(projection).find(
         (candidate) => candidate.id === command.checkpointId,
       );
       if (targetCheckpoint === undefined) {
@@ -15858,6 +15868,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
+      if (
+        !projection.checkpoints.some(
+          (checkpoint) =>
+            checkpoint.id === targetCheckpoint.id &&
+            checkpoint.appRunOrdinal === targetCheckpoint.appRunOrdinal,
+        )
+      ) {
+        if (
+          command.restoreFiles !== false &&
+          !projection.checkpoints.some((checkpoint) => checkpoint.id === targetCheckpoint.id)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This failed run has no file snapshot. Rewind the conversation and keep files.",
+          });
+        }
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "checkpoint.captured",
+          threadId: command.threadId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: targetCheckpoint,
+        });
+      }
       yield* emit(
         events,
         command,

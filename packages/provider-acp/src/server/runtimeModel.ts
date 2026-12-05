@@ -18,6 +18,7 @@ import {
 } from "./clientPolicy.ts";
 import type {
   OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2SwarmTool,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
 } from "@t3tools/contracts";
@@ -43,6 +44,7 @@ export interface AcpSessionModeState {
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
+  readonly swarmTool?: OrchestrationV2SwarmTool;
   readonly kind?: string;
   readonly title?: string;
   readonly status?: "pending" | "inProgress" | "requiresAction" | "completed" | "failed";

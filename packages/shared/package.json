@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./orchestrationV2Rewind": {
+      "types": "./src/orchestrationV2Rewind.ts",
+      "import": "./src/orchestrationV2Rewind.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

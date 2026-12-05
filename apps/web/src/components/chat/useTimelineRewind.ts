@@ -34,7 +34,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { rewindToMessage } from "./chatViewSend";
+import { restoreMessageToDraft, rewindToMessage } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
@@ -95,7 +95,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   });
 
   const onRevertToTurnCount = async (
-    turnCount: number,
+    turnCount: number | "follow-up",
     messageId: MessageId,
     restoreFiles?: boolean,
   ) => {
@@ -104,13 +104,20 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       !localApi ||
       !activeThread ||
       isRevertingCheckpoint ||
+      useComposerDraftStore.getState().rewindingThreadKeys.has(routeThreadKey) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
       return;
     const message = timelineMessages.find((message) => message.id === messageId);
     if (!message || message.role !== "user") return;
 
-    if (!supportsConversationRollback) {
+    if (
+      turnCount === "follow-up" &&
+      message.inputIntent !== "steer" &&
+      message.inputIntent !== "promoted_queued_to_steer"
+    )
+      return;
+    if (turnCount !== "follow-up" && !supportsConversationRollback) {
       setThreadError(
         activeThread.id,
         m(
@@ -137,7 +144,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (restoreFiles === undefined) {
+    if (turnCount !== "follow-up" && restoreFiles === undefined) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
       return;
     }
@@ -146,20 +153,26 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
     setThreadError(activeThread.id, null);
-    const rewind = await rewindToMessage({
+    const draftInput = {
       message,
       environmentId,
-      routeThreadRef,
-      threadId: activeThread.id,
-      turnCount,
-      restoreFiles,
-      // Keep the live checkpoint identity when command context refetches a bounded window.
-      checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
       composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
       createAssetUrl: createAttachmentAssetUrl,
-      revertThreadCheckpoint,
-    });
+    };
+    const rewind =
+      turnCount === "follow-up"
+        ? await restoreMessageToDraft(draftInput)
+        : await rewindToMessage({
+            ...draftInput,
+            routeThreadRef,
+            threadId: activeThread.id,
+            turnCount,
+            restoreFiles: restoreFiles === true,
+            // Keep the live checkpoint identity when command context refetches a bounded window.
+            checkpoint: findRevertCheckpoint(serverProjection, turnCount),
+            revertThreadCheckpoint,
+          });
     useComposerDraftStore.setState((store) => {
       const remaining = new Set(store.rewindingThreadKeys);
       remaining.delete(routeThreadKey);
@@ -235,7 +248,11 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     void onRevertToTurnCountStable(targetTurnCount, messageId);
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
+  const onEditSteer = useStableCallback((messageId: MessageId) => {
+    void onRevertToTurnCountStable("follow-up", messageId);
+  });
   return {
+    onEditSteer,
     onConfirmRevertStable,
     onForkFromRunStable,
     onRevertTimelineTurnStable,

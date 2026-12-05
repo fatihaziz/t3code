@@ -20,6 +20,7 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 import {
   boundAntigravityToolText,
   isCutAntigravityToolText,
+  isSwarmToolName,
   sanitizeAntigravityToolPayload,
 } from "./AntigravityProtocol.ts";
 
@@ -863,12 +864,22 @@ export function transcriptToSubagentEntries(
             resultStep,
             finalize,
           });
+          const observedAt = parseTranscriptTimestamp(resultStep?.created_at) ?? createdAt;
           entries.push({
             kind: "tool",
             itemId,
-            toolCall,
+            toolCall: isSwarmToolName(call.name)
+              ? {
+                  ...toolCall,
+                  swarmTool: {
+                    name: call.name,
+                    ...(label ? { member: label } : {}),
+                    ...(observedAt ? { at: DateTime.toEpochMillis(observedAt) } : {}),
+                  },
+                }
+              : toolCall,
             ...(projectedStatus === undefined ? {} : { projectedStatus }),
-            createdAt: parseTranscriptTimestamp(resultStep?.created_at) ?? createdAt,
+            createdAt: observedAt,
           });
         }
       }

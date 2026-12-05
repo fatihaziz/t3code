@@ -8,6 +8,7 @@ import type {
   RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 
 import { deriveTurnRepositoryChanges, type TurnRepositoryChanges } from "./threadRepositories.ts";
 
@@ -37,7 +38,7 @@ export interface ThreadCheckpointSummary {
 
 export function deriveThreadCheckpointSummaries(
   projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "messages"> &
-    Partial<Pick<OrchestrationV2ThreadProjection, "checkpointScopes">>,
+    Partial<Pick<OrchestrationV2ThreadProjection, "checkpointScopes" | "runs" | "nodes">>,
 ): ReadonlyArray<ThreadCheckpointSummary> {
   const repositoriesByRun =
     projection.checkpointScopes === undefined
@@ -48,12 +49,13 @@ export function deriveThreadCheckpointSummaries(
         });
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;
-  return projection.checkpoints.flatMap((checkpoint) => {
+  const rewindCheckpoints = conversationRewindCheckpoints(projection);
+  return rewindCheckpoints.flatMap((checkpoint) => {
     if (checkpoint.appRunOrdinal === null || checkpoint.runId === null) return [];
     const messages = projection.messages;
     if (assistantMessageIdsByRun === undefined) {
       assistantMessageIdsByRun = new Map();
-      for (const entry of projection.checkpoints) {
+      for (const entry of rewindCheckpoints) {
         if (entry.appRunOrdinal !== null && entry.runId !== null) {
           assistantMessageIdsByRun.set(entry.runId, undefined);
         }

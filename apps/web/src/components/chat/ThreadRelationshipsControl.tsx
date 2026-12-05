@@ -89,6 +89,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+import { SwarmHive } from "./SwarmHive";
+import { workerDisplayTitle } from "./swarmHiveModel";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
@@ -540,6 +542,7 @@ export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly showLineage: boolean;
+  readonly onPrepareSwarm?: (() => boolean) | undefined;
   readonly showSideChats: boolean;
 }) {
   const gt = useGT();
@@ -667,7 +670,8 @@ export function ThreadRelationshipsPanel(props: {
     .filter(
       ({ threadId, edge }) =>
         !relationshipShells.some((thread) => thread.id === threadId) &&
-        (edge.kind !== "subagent" || !subagentsByThreadId.get(threadId)?.title),
+        (edge.kind !== "subagent" ||
+          !workerDisplayTitle(subagentsByThreadId.get(threadId)?.title, threadId)),
     )
     .map(({ threadId }) => threadId);
   const threadTitles = useEnvironmentQuery(
@@ -764,7 +768,8 @@ export function ThreadRelationshipsPanel(props: {
 
   const lineageVisible =
     props.showLineage &&
-    (related.length > 0 ||
+    (projection !== null ||
+      related.length > 0 ||
       active.length > 0 ||
       previous.length > 0 ||
       runningCount > 0 ||
@@ -1158,8 +1163,8 @@ export function ThreadRelationshipsPanel(props: {
               ? gt`Lineage · ${{ runningCount }} running`
               : gt({ context: "thread details section: parent and child agents" })`Lineage`
           }
-          // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
+            projection !== null ||
             runningCount > 0 ||
             canDetach ||
             related.length > 0 ||
@@ -1169,29 +1174,49 @@ export function ThreadRelationshipsPanel(props: {
           }
           data-thread-relationships-panel
           actions={
-            canDetach ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <ThreadDetailsControl
-                      size="icon-xs"
-                      variant="ghost"
-                      part="icon"
-                      aria-label={gt`More thread actions`}
-                      disabled={busyAction !== null}
-                    />
+            <>
+              {projection && (
+                <SwarmHive
+                  key={threadScopeKey}
+                  onPrepareSwarm={props.onPrepareSwarm}
+                  environmentId={props.environmentId}
+                  parentThreadId={props.threadId}
+                  parentItems={projection.turnItems}
+                  workerTitle={(id) =>
+                    resolvedThreadTitles[id] ??
+                    graph.nodes.get(id)?.thread?.title ??
+                    familyShellById.get(id)?.title
                   }
-                >
-                  <MoreHorizontalIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
-                  <MenuItem onClick={() => void detach()}>
-                    <UnplugIcon className="size-3.5" />
-                    <T>Disconnect agent session</T>
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            ) : null
+                  agents={projected.filter(
+                    (agent) => agent.childThreadId && !isHiddenRelation(agent.childThreadId),
+                  )}
+                  onOpenWorker={openSideThreadRow}
+                />
+              )}
+              {canDetach ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <ThreadDetailsControl
+                        size="icon-xs"
+                        variant="ghost"
+                        part="icon"
+                        aria-label={gt`More thread actions`}
+                        disabled={busyAction !== null}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon className="size-3.5" />
+                  </MenuTrigger>
+                  <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
+                    <MenuItem onClick={() => void detach()}>
+                      <UnplugIcon className="size-3.5" />
+                      <T>Disconnect agent session</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+            </>
           }
         >
           {delegatedFrom === undefined ? null : (

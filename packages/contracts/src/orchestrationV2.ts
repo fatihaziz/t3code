@@ -1108,6 +1108,24 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+const SubagentStatus = Schema.Literals([
+  "idle",
+  "pending",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+
+export const OrchestrationV2SwarmTool = Schema.Struct({
+  name: Schema.Literals(["swarm", "post_message", "read_board", "swarm_wait"]),
+  member: Schema.optional(Schema.String),
+  at: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2SwarmTool = typeof OrchestrationV2SwarmTool.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1130,16 +1148,15 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
-  status: Schema.Literals([
-    "idle",
-    "pending",
-    "running",
-    "waiting",
-    "completed",
-    "failed",
-    "cancelled",
-    "interrupted",
-  ]),
+  status: SubagentStatus,
+  swarm: Schema.optional(
+    Schema.Struct({
+      coordinator: ProviderThreadId,
+      members: Schema.Array(Schema.Struct({ name: Schema.String, role: Schema.String })),
+      transitions: Schema.Array(Schema.Struct({ at: NonNegativeInt, status: SubagentStatus })),
+      truncated: Schema.optional(Schema.Literal(true)),
+    }),
+  ),
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
@@ -2251,6 +2268,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("dynamic_tool"),
+    swarmTool: Schema.optional(OrchestrationV2SwarmTool),
     toolName: Schema.NullOr(TrimmedNonEmptyString),
     viewedImagePath: Schema.optional(TrimmedNonEmptyString),
     input: Schema.Unknown,
@@ -3160,6 +3178,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("dynamic_tool"),
+    swarmTool: Schema.optional(OrchestrationV2SwarmTool),
     toolName: Schema.NullOr(TrimmedNonEmptyString),
     viewedImagePath: Schema.optional(TrimmedNonEmptyString),
     input: Schema.Unknown,

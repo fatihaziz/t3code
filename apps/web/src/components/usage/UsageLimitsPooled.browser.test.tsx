@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  UsageLimitSourceId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
@@ -49,6 +50,30 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
               managedChatGpt("chatgpt_work", "ChatGPT Work"),
               managedChatGpt("chatgpt_personal", "ChatGPT Personal"),
             ],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("codex-cli"),
+                kind: "codexCli" as const,
+                label: "Codex CLI",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "local",
+                    label: "cli@example.test",
+                    windows: [
+                      {
+                        id: "secondary",
+                        label: "Weekly",
+                        kind: "weekly" as const,
+                        usedPercent: 17,
+                        resetsAt: "2026-10-25T18:00:00.000Z",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
           },
         },
       ],
@@ -63,6 +88,14 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
     await expect
       .element(screen.getByText("View usage in ChatGPT with your connected account."))
       .toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Codex CLI", exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByText("cli@example.test")).toBeVisible();
+    await expect.element(screen.getByText("Weekly", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(/83% left.*2h/)).toBeVisible();
+    await expect.element(screen.getByText("Session", { exact: true })).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/No accounts reported/)).not.toBeInTheDocument();
   });
 });
 

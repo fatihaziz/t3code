@@ -1,4 +1,5 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -1218,7 +1219,8 @@ function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "sta
 
 export function findRevertCheckpoint(
   projection:
-    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | (Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes"> &
+        Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "nodes">>)
     | null
     | undefined,
   turnCount: number,
@@ -1226,7 +1228,7 @@ export function findRevertCheckpoint(
   if (projection == null) return undefined;
   // A tracked repository's baseline also sits at ordinal zero; it is never a rewind target.
   const repositoryScopeIds = repositoryCheckpointScopeIds(projection.checkpointScopes);
-  return projection.checkpoints.findLast(
+  return conversationRewindCheckpoints(projection).findLast(
     (checkpoint) =>
       !repositoryScopeIds.has(checkpoint.scopeId) &&
       isRewindableCheckpoint(checkpoint) &&

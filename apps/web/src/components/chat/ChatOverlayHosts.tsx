@@ -214,10 +214,10 @@ export function RevertConfirmHost(props: {
   readonly environmentId: EnvironmentId;
   /** The thread's worktree, which may be a task folder. */
   readonly taskFolderPath: string | null;
-  readonly projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "checkpoints" | "checkpointScopes"
-  > | null;
+  readonly projection:
+    | (Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes"> &
+        Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "nodes">>)
+    | null;
   readonly worktreePath: string | null;
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
 }) {

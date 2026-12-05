@@ -226,6 +226,15 @@ describe("thread execution presentation", () => {
       "limit-error@2026-07-28T10:00:00.000Z",
     );
     expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    for (const failureClass of ["provider_error", "transport_error", "unknown"] as const) {
+      const retryable = {
+        ...projection,
+        turnItems: [{ ...item, failure: { ...item.failure, class: failureClass, code: "other" } }],
+      };
+      expect(deriveResumableRunId(retryable, deriveThreadRuntime(retryable))).toBe(failed.id);
+      const active = { ...retryable, runs: [failed, run("retry-running", 2, "running")] };
+      expect(deriveResumableRunId(active, deriveThreadRuntime(active))).toBeNull();
+    }
     expect(
       deriveThreadRuntime({
         ...projection,

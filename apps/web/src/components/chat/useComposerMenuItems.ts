@@ -51,6 +51,7 @@ import {
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
+import { nativeTaskCommand } from "./composerTaskCommand";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -76,6 +77,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  planModeAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -96,6 +98,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly planModeAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -273,6 +276,24 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt`Switch response model for this thread`,
         },
+        ...(["plan", "swarm", "orchestrate"] as const)
+          .filter(
+            (command) =>
+              (command !== "plan" || planModeAvailable) &&
+              !nativeTaskCommand(command, planModeAvailable, selectedProviderSlashCommands),
+          )
+          .map((command) => ({
+            id: `slash:${command}`,
+            type: "slash-command" as const,
+            command,
+            label: `/${command}`,
+            description:
+              command === "plan"
+                ? gt`Switch to plan mode`
+                : command === "swarm"
+                  ? gt`Ask the agent to use a swarm or T3 delegates`
+                  : gt`Ask the agent to coordinate T3 delegates`,
+          })),
         ...(sideChatAvailable
           ? ([
               {
@@ -334,6 +355,7 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
+          (item.command.name.toLowerCase() !== "plan" || !planModeAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

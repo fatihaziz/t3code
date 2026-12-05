@@ -1,7 +1,13 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  RotateCwIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -15,6 +21,7 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -38,12 +45,14 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { NineRouterMenuItem } from "../settings/NineRouterSection";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -51,6 +60,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
+  const restartApp = isElectron ? window.desktopBridge?.restartApp : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
@@ -82,6 +92,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             <div className="hidden items-center md:flex">
+              {restartApp ? (
+                <RestartAppButton restartApp={restartApp} onBackdrop={backdropVariant !== null} />
+              ) : null}
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
               <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
             </div>
@@ -120,9 +133,67 @@ export function SidebarBrandWidthProbe({
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
         <SidebarBrandMark onBackdrop={false} />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+        {isElectron ? (
+          <div
+            className={
+              window.desktopBridge?.restartApp
+                ? "w-[calc(3*var(--workspace-titlebar-control-size))]"
+                : "w-[calc(2*var(--workspace-titlebar-control-size))]"
+            }
+          />
+        ) : null}
       </div>
     </div>
+  );
+}
+
+function RestartAppButton({
+  restartApp,
+  onBackdrop,
+}: {
+  restartApp: () => Promise<void>;
+  onBackdrop: boolean;
+}) {
+  const gt = useGT();
+  const [pending, setPending] = useState(false);
+  const label = gt`Restart T3 Code`;
+  const handleClick = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const confirmed = await ensureLocalApi().dialogs.confirm(
+        gt`Restart T3 Code? Running local tasks may be interrupted.`,
+        { variant: "destructive" },
+      );
+      if (confirmed) await restartApp();
+    } catch {
+      toastManager.add(
+        stackedThreadToast({ type: "error", title: gt`Could not restart T3 Code.` }),
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          aria-label={label}
+          className={cn(
+            "[-webkit-app-region:no-drag]",
+            onBackdrop && "relative top-auto translate-y-0",
+          )}
+          disabled={pending}
+          onClick={() => void handleClick()}
+          size="icon-sm"
+          variant={onBackdrop ? "media-navigation" : "ghost"}
+        />
+      }
+      label={label}
+      side="bottom"
+    >
+      <RotateCwIcon className="size-3.5" />
+    </SharedTooltipTrigger>
   );
 }
 
@@ -288,6 +359,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
+          <NineRouterMenuItem />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

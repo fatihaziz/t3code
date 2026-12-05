@@ -509,6 +509,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </Button>
           </div>
         ) : null}
+        {ctx.failedRunRetry?.runId === item.runId && item.parentItemId === null ? (
+          <div className="ms-7 pb-1">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={ctx.failedRunRetry.disabled}
+              onClick={ctx.failedRunRetry.onRetry}
+            >
+              <RotateCcwIcon aria-hidden />
+              <T>Retry</T>
+            </Button>
+          </div>
+        ) : null}
       </WorkLogRow>
     );
   }

@@ -299,6 +299,89 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+describe("sidebar status sections", () => {
+  it("keeps Working and Settled under Search and puts a new request first", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
+    const group = project("status");
+    const threads = Array.from({ length: 7 }, (_, index) => ({
+      ...threadShell(group.id, index),
+      ...(index < 5 ? { remoteWorking: true } : { settledOverride: "settled" as const }),
+    }));
+    vi.mocked(useProjects).mockReturnValue([group]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [group.environmentId, { environment: { capabilities: {} } } as EnvironmentServerConfig],
+      ]),
+    );
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+    });
+    const tree = () => (
+      <SidebarProvider>
+        <div className="flex h-[700px] w-64 flex-col">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    const working = screen.getByRole("button", { name: "Working 5" });
+    const settled = screen.getByRole("button", { name: "Settled 2" });
+    const top = (element: Element) => element.getBoundingClientRect().top;
+    const viewport = working.element().closest("[data-slot=scroll-area-viewport]")!;
+    expect(viewport.clientHeight).toBeGreaterThan(500);
+    expect(working.element().getBoundingClientRect().height).toBeGreaterThan(16);
+    expect(top(working.element()) - search.element().getBoundingClientRect().bottom).toBeLessThan(
+      40,
+    );
+    expect(top(settled.element())).toBeGreaterThan(top(working.element()));
+    expect(screen.container.querySelector('[data-sidebar-row="shelf:attention"]')).toBeNull();
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...threads[0]!, hasPendingApprovals: true },
+      ...threads.slice(1),
+    ]);
+    await screen.rerender(tree());
+    const attention = screen.getByRole("button", { name: "Need attention 1" });
+    await expect.element(attention).toHaveAttribute("aria-expanded", "true");
+    expect(top(attention.element()) - search.element().getBoundingClientRect().bottom).toBeLessThan(
+      40,
+    );
+    const request = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-parent="shelf:attention"]',
+    )!;
+    expect(request.textContent).toContain("Thread 0");
+    await vi.waitFor(() =>
+      expect(top(request)).toBeLessThan(
+        top(screen.getByRole("button", { name: "Working 4" }).element()),
+      ),
+    );
+    (attention.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(request);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    await screen.rerender(tree());
+    await expect.element(attention).not.toBeInTheDocument();
+    await expect.element(working).toBeVisible();
+    await vi.waitFor(() =>
+      expect(top(working.element()) - search.element().getBoundingClientRect().bottom).toBeLessThan(
+        40,
+      ),
+    );
+  });
+});
+
 describe("sidebar project labels for older records", () => {
   it.each(["repository", "repository_path", "separate"] as const)(
     "keeps names on pinned and unpinned threads when grouping by %s",

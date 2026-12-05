@@ -4528,6 +4528,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           finalSubagent?.type === "subagent.updated" ? finalSubagent.subagent.result : null,
           "Round 2 verified.",
         );
+        const swarm =
+          finalSubagent?.type === "subagent.updated" ? finalSubagent.subagent.swarm : undefined;
+        assert.deepEqual(swarm?.members, [{ name: "@author", role: "worker" }]);
+        assert.deepEqual(swarm?.transitions.map((entry) => entry.status).slice(-4), [
+          "running",
+          "idle",
+          "running",
+          "idle",
+        ]);
       }).pipe(Effect.provide(layerSession)),
   );
 

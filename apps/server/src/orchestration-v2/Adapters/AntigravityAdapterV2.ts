@@ -48,6 +48,7 @@ import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
+  antigravitySwarmTool,
   antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
@@ -134,8 +135,21 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
     toolCall.status === "failed" ? "failed" : toolCall.status === "pending" ? "pending" : "running";
   const launches = antigravitySubagentLaunches(toolCall.data.rawInput);
   const launch = launches === undefined ? undefined : describeAntigravitySubagentLaunches(launches);
+  const input = toolCall.data.rawInput;
+  const swarmRole =
+    typeof input === "object" && input !== null && "role" in input && typeof input.role === "string"
+      ? input.role.trim() || "worker"
+      : "worker";
   return {
     nativeTaskId: toolCall.toolCallId,
+    ...(toolCall.swarmTool?.name === "swarm" && launches?.length
+      ? {
+          swarmMembers: launches.map(({ role: label }) => ({
+            name: swarmRole === "worker" ? label : label.slice(0, -` (${swarmRole})`.length),
+            role: swarmRole,
+          })),
+        }
+      : {}),
     prompt:
       launch?.prompt ??
       antigravitySubagentOutput(toolCall) ??
@@ -351,6 +365,7 @@ export function makeAntigravityAcpAdapterFlavor(
     },
     extractElicitationForm: extractAntigravityElicitationForm,
     normalizeToolCall: normalizeAntigravityToolCall,
+    swarmTool: antigravitySwarmTool,
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,

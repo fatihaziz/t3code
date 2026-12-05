@@ -2111,6 +2111,44 @@ function usageLimitEntries(resetAt: string) {
 }
 
 describe("MessagesTimeline usage limit notice", () => {
+  it("offers Retry on the current failed turn and disables it while submitting", async () => {
+    setup();
+    const runId = RunId.make("retry-400");
+    const onRetry = vi.fn();
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("error", {
+          runId,
+          startedAt: DateTime.makeUnsafe(CREATED_AT),
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          status: "failed",
+          failure: {
+            class: "provider_error",
+            message: "Bad Request",
+            code: "other",
+            retryable: null,
+          },
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using enabled = await renderTimeline(entries, {
+      failedRunRetry: { runId, disabled: false, onRetry },
+    });
+    await click(enabled.button("Retry"));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await using disabled = await renderTimeline(entries, {
+      failedRunRetry: { runId, disabled: true, onRetry },
+    });
+    expect(disabled.button("Retry").hasAttribute("disabled")).toBe(true);
+    await click(disabled.button("Retry"));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await using old = await renderTimeline(entries, {
+      failedRunRetry: { runId: RunId.make("newer"), disabled: false, onRetry },
+    });
+    expect(old.buttons("Retry")).toHaveLength(0);
+  });
+
   it("labels the retry time with the viewer's timezone", async () => {
     await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -2597,6 +2635,43 @@ describe("MessagesTimeline automation prompts", () => {
     );
   });
 
+  it("shows sent-prompt edit and undo without hover, and cancels active work", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    onTestFinished(() => page.viewport(viewport.width, viewport.height));
+    await page.viewport(1000, 700);
+    setup();
+    const runId = RunId.make("prompt-recovery-run");
+    const onRevertToTurnCount = vi.fn();
+    await using screen = await renderTimeline(
+      [message("Recover this prompt", { runId, inputIntent: "turn_start" })],
+      {
+        supportsConversationRollback: true,
+        threadStartCheckpointAvailable: true,
+        canOperateThread: true,
+        onRevertToTurnCount,
+      },
+    );
+    const edit = screen.button("Edit from here");
+    expect(edit.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    expect(edit.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+    await click(edit);
+    await click(screen.button("Undo"));
+    expect(onRevertToTurnCount).toHaveBeenNthCalledWith(1, 0, MessageId.make("message-1"));
+    expect(onRevertToTurnCount).toHaveBeenNthCalledWith(2, 0, MessageId.make("message-1"));
+    const onCancel = vi.fn();
+    await using active = await renderTimeline(
+      [message("Running prompt", { runId, inputIntent: "turn_start" })],
+      { isWorking: true, activeRunCancel: { runId, disabled: false, onCancel } },
+    );
+    const cancel = active.button("Cancel");
+    const icon = cancel.querySelector("svg.lucide-x");
+    expect(icon?.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+    expect(icon?.getBoundingClientRect().width).toBeGreaterThan(0);
+    await click(cancel);
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(active.buttons("Undo")).toHaveLength(0);
+  });
+
   it("shows edit-from-here once an automation prompt is expanded", async () => {
     setup();
     const runId = RunId.make("run-1");
@@ -2629,6 +2704,48 @@ describe("MessagesTimeline automation prompts", () => {
     await click(screen.button(/^Automation/));
     expect(screen.buttons("Edit from here")).toHaveLength(1);
   });
+
+  it.each(["steer", "promoted_queued_to_steer"] as const)(
+    "edits a delivered %s as a follow-up without reverting its original prompt",
+    async (inputIntent) => {
+      setup();
+      const runId = RunId.make("shared-turn");
+      const onRevertToTurnCount = vi.fn();
+      const onEditSteer = vi.fn();
+      const steer = (id: string, status: string): Entry =>
+        ({
+          ...message(id, { runId, inputIntent }, id),
+          kind: "message",
+          projectedItem: v2Item("user_message", { id, messageId: id, runId, status }),
+        }) as Entry;
+      await using screen = await renderTimeline(
+        [
+          message("Original prompt", { runId, inputIntent: "turn_start" }, "original"),
+          steer("delivered", "completed"),
+          steer("pending", "pending"),
+          message("Response", { runId, role: "assistant" }, "response"),
+        ],
+        {
+          supportsConversationRollback: true,
+          threadStartCheckpointAvailable: true,
+          canOperateThread: true,
+          onRevertToTurnCount,
+          onEditSteer,
+        },
+      );
+      const edits = screen.buttons("Edit as follow-up");
+      expect(edits.length).toBeGreaterThan(0);
+      for (const edit of edits) await click(edit);
+      expect(onEditSteer.mock.calls).toEqual(edits.map(() => [MessageId.make("delivered")]));
+      expect(onRevertToTurnCount).not.toHaveBeenCalled();
+      const rewinds = [...screen.buttons("Edit from here"), ...screen.buttons("Undo")];
+      expect(rewinds.length).toBeGreaterThan(0);
+      for (const rewind of rewinds) await click(rewind);
+      expect(onRevertToTurnCount.mock.calls).toEqual(
+        rewinds.map(() => [0, MessageId.make("original")]),
+      );
+    },
+  );
 });
 
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");

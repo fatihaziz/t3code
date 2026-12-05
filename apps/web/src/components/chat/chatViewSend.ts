@@ -162,62 +162,38 @@ export async function startFanoutThread(input: {
   }
 }
 
-/**
- * Reverts the thread to before `message` and puts that message's text, mentions
- * and attachments back in the composer draft. Returns the restored prompt, or the
- * error to show; on error the draft is untouched.
- */
-export async function rewindToMessage(input: {
+interface MessageDraftInput {
   readonly message: ChatMessage;
   readonly environmentId: EnvironmentId;
-  readonly routeThreadRef: ScopedThreadRef;
-  readonly threadId: ThreadId;
-  readonly turnCount: number;
-  readonly restoreFiles: boolean;
-  readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly composerHasPendingAttachments: boolean;
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
   >[0]["createAssetUrl"];
-  readonly revertThreadCheckpoint: (value: {
-    environmentId: EnvironmentId;
-    input: {
-      commandId: CommandId;
-      threadId: ThreadId;
-      turnCount: number;
-      restoreFiles: boolean;
-      checkpointId?: string;
-      scopeId?: string;
-    };
-  }) => Promise<AtomCommandResult<unknown, unknown>>;
-}): Promise<
-  | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
-> {
-  const { message, environmentId, draftTarget } = input;
-  try {
-    if (input.composerHasPendingAttachments) {
-      throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
-    }
-    const connection = readPreparedConnection(environmentId);
-    if (!connection) throw new Error(m(msg("The environment is not connected.")));
-    const files = await prepareRevertedMessageAttachments({
-      message,
-      environmentId,
-      httpBaseUrl: connection.httpBaseUrl,
-      createAssetUrl: input.createAssetUrl,
-    });
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget);
-    if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
-      throw new Error(
-        m(msg("Make room for this message's attachments in the composer before rewinding.")),
-      );
-    }
+}
+
+/** Prepare the draft attachments before committing a conversation rewind. */
+export function rewindToMessage(
+  input: MessageDraftInput & {
+    readonly routeThreadRef: ScopedThreadRef;
+    readonly threadId: ThreadId;
+    readonly turnCount: number;
+    readonly restoreFiles: boolean;
+    readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
+    readonly revertThreadCheckpoint: (value: {
+      environmentId: EnvironmentId;
+      input: {
+        commandId: CommandId;
+        threadId: ThreadId;
+        turnCount: number;
+        restoreFiles: boolean;
+        checkpointId?: string;
+        scopeId?: string;
+      };
+    }) => Promise<AtomCommandResult<unknown, unknown>>;
+  },
+) {
+  return restoreMessageToDraft(input, async () => {
     const commandId = CommandId.make(randomUUID());
     const unrestored = await waitForRevertedMessage(
       input.routeThreadRef,
@@ -225,7 +201,7 @@ export async function rewindToMessage(input: {
       commandId,
       async () => {
         const result = await input.revertThreadCheckpoint({
-          environmentId,
+          environmentId: input.environmentId,
           input: {
             commandId,
             threadId: input.threadId,
@@ -254,6 +230,40 @@ export async function rewindToMessage(input: {
         ),
       });
     }
+  });
+}
+
+export async function restoreMessageToDraft(
+  input: MessageDraftInput,
+  afterAttachmentPreflight?: () => Promise<void>,
+): Promise<
+  | { readonly error: string; readonly prompt?: never }
+  | { readonly error: null; readonly prompt: string }
+> {
+  const { message, environmentId, draftTarget } = input;
+  try {
+    if (input.composerHasPendingAttachments) {
+      throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
+    }
+    const connection = readPreparedConnection(environmentId);
+    if (!connection) throw new Error(m(msg("The environment is not connected.")));
+    const files = await prepareRevertedMessageAttachments({
+      message,
+      environmentId,
+      httpBaseUrl: connection.httpBaseUrl,
+      createAssetUrl: input.createAssetUrl,
+    });
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(draftTarget);
+    if (
+      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    ) {
+      throw new Error(
+        m(msg("Make room for this message's attachments in the composer before rewinding.")),
+      );
+    }
+    if (afterAttachmentPreflight) await afterAttachmentPreflight();
     const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];
     const chipsByAttachmentId = new Map<string, string>();
@@ -384,8 +394,8 @@ export function resolveMultipleModelTargets(input: {
   readonly selections: ReadonlyArray<ModelSelection>;
   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly messageText: string;
+  readonly messageForProvider?: (entry: ProviderInstanceEntry) => string;
 }): Array<MultipleModelTarget | { readonly error: string }> {
-  const { messageText } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
@@ -395,6 +405,7 @@ export function resolveMultipleModelTargets(input: {
     }
     const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
     if (providerBlockReason) return { error: providerBlockReason };
+    const messageText = input.messageForProvider?.(provider) ?? input.messageText;
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
       model: selection.model,

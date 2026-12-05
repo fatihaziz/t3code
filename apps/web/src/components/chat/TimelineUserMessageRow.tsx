@@ -45,6 +45,8 @@ import {
   MonitorUpIcon,
   Redo2Icon,
   PencilIcon,
+  Undo2Icon,
+  XIcon,
   LinkIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -931,9 +933,30 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+        {ctx.activeRunCancel?.runId === row.message.runId &&
+          row.message.inputIntent === "turn_start" && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={ctx.activeRunCancel.disabled}
+              onClick={ctx.activeRunCancel.onCancel}
+            >
+              <XIcon aria-hidden="true" className="size-3" />
+              <T>Cancel</T>
+            </Button>
+          )}
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
+        {ctx.onEditSteer &&
+          userMessage.attribution === null &&
+          row.projectedItem?.visibility === "local" &&
+          row.projectedItem.item.status === "completed" &&
+          (row.message.inputIntent === "steer" ||
+            row.message.inputIntent === "promoted_queued_to_steer") && (
+            <EditSteerButton messageId={row.message.id} />
+          )}
         {copyText && (
           <MessageCopyButton
             text={contextClipboardFragment ? copyText : plainText}
@@ -1193,8 +1216,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
 }
 
-const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+const ACTIONS_REVEAL_CLASS_NAME = "items-center text-xs tabular-nums";
 
 function UserMessageIntentMarker({
   intent,
@@ -1228,6 +1250,23 @@ function UserMessageIntentMarker({
   );
 }
 
+function EditSteerButton({ messageId }: { messageId: MessageId }) {
+  const ctx = use(TimelineRowCtx);
+  const activity = use(TimelineRowActivityCtx);
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost"
+      disabled={!ctx.canOperateThread || activity.isRevertingCheckpoint || activity.isWorking}
+      onClick={() => ctx.onEditSteer?.(messageId)}
+    >
+      <PencilIcon className="size-3" />
+      <T>Edit as follow-up</T>
+    </Button>
+  );
+}
+
 function RevertUserMessageButton({
   turnCount,
   messageId,
@@ -1240,25 +1279,38 @@ function RevertUserMessageButton({
   const gt = useGT();
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={activity.isRevertingCheckpoint || activity.isWorking}
-          onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
-          aria-label={gt`Edit from here`}
-        />
-      }
-      label={
-        <>
-          <T>Edit from here</T>
-        </>
-      }
-    >
-      <PencilIcon className="size-3" />
-    </SharedTooltipTrigger>
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={!ctx.canOperateThread || activity.isRevertingCheckpoint || activity.isWorking}
+            onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
+            aria-label={gt`Edit from here`}
+          />
+        }
+        label={
+          <>
+            <T>Edit from here</T>
+          </>
+        }
+      >
+        <PencilIcon className="size-3" />
+        <T>Edit from here</T>
+      </SharedTooltipTrigger>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        disabled={!ctx.canOperateThread || activity.isRevertingCheckpoint || activity.isWorking}
+        onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
+      >
+        <Undo2Icon className="size-3" />
+        {gt`Undo`}
+      </Button>
+    </>
   );
 }
 

@@ -2674,7 +2674,7 @@ export const layerWsRpc = (
             if (input.limitsOnly === true) {
               yield* Effect.all(
                 [
-                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  input.instanceId === undefined ? usageLimitSources.refreshForLimits : Effect.void,
                   providerRegistry.refreshUsageLimits(input.instanceId),
                 ],
                 { concurrency: "unbounded", discard: true },

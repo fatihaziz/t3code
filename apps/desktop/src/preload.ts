@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
+  restartApp: () => ipcRenderer.invoke(IpcChannels.RESTART_APP_CHANNEL),
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
   setNotificationBadge: (badge) =>
     ipcRenderer.invoke(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, badge),
@@ -345,6 +346,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   downloadUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_DOWNLOAD_CHANNEL),
   installUpdate: (expectedVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_INSTALL_CHANNEL, expectedVersion),
+  ...(clientPlatform === "win32" && {
+    nineRouter: {
+      run: (action) => ipcRenderer.invoke(IpcChannels.NINE_ROUTER_CHANNEL, action),
+      logs: () => ipcRenderer.invoke(IpcChannels.NINE_ROUTER_LOGS_CHANNEL),
+      openLogsFolder: () => ipcRenderer.invoke(IpcChannels.NINE_ROUTER_FOLDER_CHANNEL),
+    },
+  }),
   cliCommand: {
     getState: () => ipcRenderer.invoke(IpcChannels.CLI_COMMAND_GET_STATE_CHANNEL),
     install: () => ipcRenderer.invoke(IpcChannels.CLI_COMMAND_INSTALL_CHANNEL),
