@@ -90,6 +90,7 @@ import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { SwarmHive } from "./SwarmHive";
+import { workerDisplayTitle } from "./swarmHiveModel";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
@@ -669,7 +670,8 @@ export function ThreadRelationshipsPanel(props: {
     .filter(
       ({ threadId, edge }) =>
         !relationshipShells.some((thread) => thread.id === threadId) &&
-        (edge.kind !== "subagent" || !subagentsByThreadId.get(threadId)?.title),
+        (edge.kind !== "subagent" ||
+          !workerDisplayTitle(subagentsByThreadId.get(threadId)?.title, threadId)),
     )
     .map(({ threadId }) => threadId);
   const threadTitles = useEnvironmentQuery(
@@ -1180,6 +1182,11 @@ export function ThreadRelationshipsPanel(props: {
                   environmentId={props.environmentId}
                   parentThreadId={props.threadId}
                   parentItems={projection.turnItems}
+                  workerTitle={(id) =>
+                    resolvedThreadTitles[id] ??
+                    graph.nodes.get(id)?.thread?.title ??
+                    familyShellById.get(id)?.title
+                  }
                   agents={projected.filter(
                     (agent) => agent.childThreadId && !isHiddenRelation(agent.childThreadId),
                   )}

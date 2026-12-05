@@ -1,3 +1,4 @@
+import styles from "./hive.module.css";
 import { ThreadId } from "@t3tools/contracts";
 import { it, expect, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -46,6 +47,11 @@ it("keeps a keyboard-selected frame while new posts arrive, then opens the worke
     </div>
   );
   await using screen = await render(view(events));
+  const route = screen.container.querySelector(`.${styles.routes} path[marker-end]`);
+  expect(route?.getBoundingClientRect().width).toBeGreaterThan(0);
+  await screen.getByRole("button", { name: "Network", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: /@worker/ })).toBeVisible();
+  await screen.getByRole("button", { name: /Message board/ }).click();
   const slider = screen.getByRole("slider", { name: "Swarm timeline" });
   (slider.element() as HTMLInputElement).focus();
   await userEvent.keyboard("{ArrowLeft}");
@@ -60,7 +66,54 @@ it("keeps a keyboard-selected frame while new posts arrive, then opens the worke
   await screen.getByRole("button", { name: "Live" }).click();
   await expect.element(screen.getByRole("status")).toHaveTextContent("4 / 4");
   await expect.element(screen.getByText("@worker Changes requested.")).toBeVisible();
+  await screen.getByRole("button", { name: "Hive", exact: true }).click();
   await page.screenshot({ path: "__screenshots__/swarm-hive-live.png" });
   await screen.getByRole("button", { name: /@worker.*Done/ }).click();
   expect(open).toHaveBeenCalledWith(worker.threadId, "primary");
+});
+
+it("keeps a large swarm readable at desktop and phone widths", async () => {
+  const names = [
+    "Renderer",
+    "Docs",
+    "Release tests",
+    "Parser",
+    "Settings",
+    "Timeline",
+    "Installer",
+  ];
+  const live: HiveEvent[] = names.map((name, index) => ({
+    id: name,
+    at: Date.UTC(2026, 11, 4, 8, index),
+    change: {
+      kind: "status",
+      status: index < 2 ? "running" : "completed",
+      members: [{ id: name, name, threadId: ThreadId.make(name), role: "worker" }],
+    },
+  }));
+  const size = { width: window.innerWidth, height: window.innerHeight };
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(size.width, size.height));
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  await page.viewport(920, 600);
+  await using screen = await render(
+    <div style={{ maxWidth: "860px", padding: "12px" }}>
+      <HiveTimeline live={live} onOpenWorker={() => {}} />
+    </div>,
+  );
+  for (const [width, height] of [
+    [920, 600],
+    [390, 540],
+  ] as const) {
+    await page.viewport(width, height);
+    const graph = screen.container.querySelector(`.${styles.console}`)!;
+    expect(graph.scrollWidth).toBeLessThanOrEqual(graph.clientWidth + 1);
+    await expect.element(screen.getByRole("button", { name: "Renderer · Running" })).toBeVisible();
+    await page.screenshot({ path: `__screenshots__/hive-comb-${width}.png`, element: graph });
+  }
+  await screen.getByRole("button", { name: /Show more/ }).click();
+  await expect.element(screen.getByRole("button", { name: /Installer/ })).toBeVisible();
 });

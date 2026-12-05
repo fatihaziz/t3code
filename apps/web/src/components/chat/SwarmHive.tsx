@@ -1,3 +1,4 @@
+import styles from "./hive.module.css";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -12,6 +13,11 @@ import {
   PlayIcon,
   RadioIcon,
   ShieldIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  NetworkIcon,
+  UsersIcon,
+  MessageSquareIcon,
 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -27,6 +33,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import { Bee, HiveComb } from "./HiveComb";
 import {
   delegateHiveEvents,
   hiveEvents,
@@ -40,37 +47,6 @@ import {
 
 type OpenWorker = (id: ThreadId, intent: SideThreadOpenIntent) => void;
 
-function Bee({ crown = false, color }: { crown?: boolean; color: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 20 18" className="size-9" shapeRendering="crispEdges">
-      <path fill="var(--color-sky-200)" d="M4 6h4v2h2V5h4v3h-2v2H6V8H4z" />
-      <path fill="var(--color-stone-800)" d="M2 10h2V8h10v2h3v1h2v2h-2v2h-3v2H6v-2H4v-2H1v-2h1z" />
-      <path fill={color} d="M4 10h2v4H4zm4 0h3v5H8zm5 0h3v1h1v2h-2v2h-2z" />
-      <path fill="var(--color-stone-800)" d="M15 10h1v2h-1z" />
-      {crown && (
-        <>
-          <path fill="var(--color-amber-700)" d="M6 1h2v2h2V0h2v3h2V1h2v6H6z" />
-          <path fill="var(--color-amber-300)" d="M7 2h1v2h3V1h1v3h2V2h1v4H7z" />
-        </>
-      )}
-    </svg>
-  );
-}
-
-const colors = [
-  "var(--color-amber-400)",
-  "var(--color-emerald-300)",
-  "var(--color-violet-300)",
-  "var(--color-sky-300)",
-  "var(--color-rose-300)",
-  "var(--color-lime-300)",
-];
-function beeColor(id: string) {
-  let hash = 0;
-  for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-  return colors[hash % colors.length]!;
-}
-
 interface HiveProps {
   environmentId: EnvironmentId;
   parentThreadId: ThreadId;
@@ -81,13 +57,14 @@ interface HiveProps {
 export function SwarmHive(
   props: HiveProps & {
     agents: readonly OrchestrationV2Subagent[];
+    workerTitle: (id: ThreadId) => string | undefined;
     onPrepareSwarm?: (() => boolean) | undefined;
   },
 ) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const groups = swarmGroups(props.agents);
-  const delegates = open ? delegateHiveEvents(props.agents) : [];
+  const delegates = open ? delegateHiveEvents(props.agents, props.workerTitle, gt`Agent`) : [];
   const openWorker: OpenWorker = (id, intent) => {
     setOpen(false);
     props.onOpenWorker(id, intent);
@@ -97,9 +74,12 @@ export function SwarmHive(
       <DialogTrigger render={<Button size="sm" variant="outline" />}>
         <HexagonIcon /> {gt`Hive`}
       </DialogTrigger>
-      <DialogPopup className="max-w-3xl">
+      <DialogPopup className="max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{gt`Hive`}</DialogTitle>
+          <DialogTitle>
+            <HexagonIcon className="me-2 inline-block size-5 text-primary" />
+            {gt`Hive`}
+          </DialogTitle>
         </DialogHeader>
         {open && (
           <DialogPanel>
@@ -109,7 +89,9 @@ export function SwarmHive(
                   <T>No agents yet</T>
                 </p>
               )}
-              {delegates.length > 0 && <HiveTimeline live={delegates} onOpenWorker={openWorker} />}
+              {(delegates.length > 0 || groups.size === 0) && (
+                <HiveTimeline live={delegates} onOpenWorker={openWorker} />
+              )}
               {[...groups].map(([id, group]) => (
                 <section key={id}>
                   {(groups.size > 1 || delegates.length > 0) && (
@@ -208,6 +190,7 @@ export function HiveTimeline({
   const arrow = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [replay, setReplay] = useState<HiveReplay>(null);
   const [playing, setPlaying] = useState(false);
+  const [view, setView] = useState<"hive" | "network" | "members" | "board">("hive");
   const { timeline, position, members, board, selected } = hiveFrame(live, replay);
   const canAdvance = position < timeline.length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Advance the frozen replay using the playback clock.
@@ -240,7 +223,8 @@ export function HiveTimeline({
       ]
     : [];
   const nodeClass =
-    "absolute flex w-[31%] -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-lg px-1 py-1 text-center text-xs leading-tight";
+    styles.node +
+    " absolute flex max-w-[32%] -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-white/20 px-2 py-1 text-xs leading-tight [&_svg]:w-6";
   const coordLabel = gt`Coordinator`;
   const eventName =
     selected?.change.kind === "tool"
@@ -249,11 +233,37 @@ export function HiveTimeline({
         ? selected.change.members.map((member) => member.name).join(", ")
         : "";
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="icon-sm"
-          variant="outline"
+    <div className={styles.console}>
+      <div className={styles.nav} role="group" aria-label={gt`Hive`}>
+        {(
+          [
+            ["hive", gt`Hive`, HexagonIcon, null],
+            ["network", gt`Network`, NetworkIcon, null],
+            ["members", gt`Agents`, UsersIcon, members.length],
+            ["board", gt`Message board`, MessageSquareIcon, board.length],
+          ] as const
+        ).map(([id, label, Icon, count]) => (
+          <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id)}>
+            <Icon />
+            {label}
+            {count !== null && <small>{count}</small>}
+          </button>
+        ))}
+      </div>
+      <div className={styles.transport}>
+        <button
+          type="button"
+          aria-label={gt`Previous`}
+          disabled={!position}
+          onClick={() => {
+            setPlaying(false);
+            setReplay({ events: timeline, position: position - 1 });
+          }}
+        >
+          <ChevronLeftIcon />
+        </button>
+        <button
+          type="button"
           disabled={!timeline.length}
           aria-label={playing ? gt`Pause replay` : gt`Play replay`}
           onClick={() => {
@@ -266,7 +276,18 @@ export function HiveTimeline({
           }}
         >
           {playing ? <PauseIcon /> : <PlayIcon />}
-        </Button>
+        </button>
+        <button
+          type="button"
+          aria-label={gt`Next`}
+          disabled={!canAdvance}
+          onClick={() => {
+            setPlaying(false);
+            setReplay({ events: timeline, position: position + 1 });
+          }}
+        >
+          <ChevronRightIcon />
+        </button>
         <input
           className="min-w-12 flex-1 accent-primary"
           type="range"
@@ -283,9 +304,8 @@ export function HiveTimeline({
         <output className="text-xs tabular-nums">
           {position} / {timeline.length}
         </output>
-        <Button
-          variant={replay ? "outline" : "secondary"}
-          size="sm"
+        <button
+          type="button"
           aria-pressed={replay === null}
           onClick={() => {
             setPlaying(false);
@@ -294,100 +314,129 @@ export function HiveTimeline({
         >
           <RadioIcon />
           {gt`Live`}
-        </Button>
+        </button>
       </div>
-      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-        {[...new Set(members.map((member) => member.status))].map((status) => (
-          <span key={status ?? "unknown"}>
-            {threadRelationshipStatusLabel(status, m)}{" "}
-            <b className="text-foreground tabular-nums">
-              {members.filter((member) => member.status === status).length}
-            </b>
-          </span>
-        ))}
-      </div>
-      <div className="max-h-[48vh] overflow-auto rounded-xl border border-border bg-muted/25">
-        <div className="relative" style={{ height }}>
-          <svg
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 size-full overflow-visible"
-          >
-            <defs>
-              <marker
-                id={arrow}
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="5"
-                markerHeight="5"
-                orient="auto-start-reverse"
+      {view === "hive" && (
+        <HiveComb
+          members={members}
+          selected={selected}
+          onOpenWorker={onOpenWorker}
+          onShowMembers={() => setView("members")}
+        />
+      )}
+      {view === "members" &&
+        (members.length ? (
+          <div className={styles.roster}>
+            {members.map((member) => (
+              <button
+                key={member.id}
+                type="button"
+                {...trigger((intent) => onOpenWorker(member.threadId, intent))}
               >
-                <path d="M0 0L10 5L0 10z" fill="currentColor" />
-              </marker>
-            </defs>
-            {points.map((point, i) => (
-              <line
-                key={members[i]!.id}
-                x1="50%"
-                y1={coordinator.y}
-                x2={point.x + "%"}
-                y2={point.y}
-                className="stroke-border"
-                strokeDasharray="3 4"
-              />
+                <Bee id={member.id} />
+                <span className="min-w-0">
+                  <span className="block break-words text-sm font-medium">{member.name}</span>
+                  <small>{threadRelationshipStatusLabel(member.status, m)}</small>
+                </span>
+              </button>
             ))}
-            {destinations
-              .filter((p) => p !== sender)
-              .map((p) => (
+          </div>
+        ) : (
+          <p className={styles.detail}>{gt`No agents yet`}</p>
+        ))}
+      {view === "network" && (
+        <div className={`${styles.field} max-h-[48vh] overflow-auto`}>
+          <div className="relative" style={{ height }}>
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 size-full overflow-visible"
+            >
+              <defs>
+                <marker
+                  id={arrow}
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="5"
+                  markerHeight="5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M0 0L10 5L0 10z" fill="currentColor" />
+                </marker>
+              </defs>
+              {points.map((point, i) => (
                 <line
-                  key={selected?.id + "/" + p.x + "/" + p.y}
-                  x1={sender.x + "%"}
-                  y1={sender.y}
-                  x2={sender.x + (p.x - sender.x) * 0.76 + "%"}
-                  y2={sender.y + (p.y - sender.y) * 0.76}
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  markerEnd={`url(#${arrow})`}
-                  className="text-primary"
+                  key={members[i]!.id}
+                  x1="50%"
+                  y1={coordinator.y}
+                  x2={point.x + "%"}
+                  y2={point.y}
+                  className="stroke-border"
+                  strokeDasharray="3 4"
                 />
               ))}
-          </svg>
-          <div className={nodeClass} style={{ left: "50%", top: coordinator.y }}>
-            <Bee crown color="var(--color-amber-400)" />
-            <b className="rounded bg-background/90 px-1">{coordLabel}</b>
-          </div>
-          {members.map((member, i) => (
-            <Tooltip key={member.id}>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    {...trigger((intent) => onOpenWorker(member.threadId, intent))}
-                    className={
-                      nodeClass +
-                      " cursor-pointer hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                    }
-                    style={{ left: points[i]!.x + "%", top: points[i]!.y }}
+              {destinations
+                .filter((p) => p !== sender)
+                .map((p) => (
+                  <line
+                    key={selected?.id + "/" + p.x + "/" + p.y}
+                    x1={sender.x + "%"}
+                    y1={sender.y}
+                    x2={sender.x + (p.x - sender.x) * 0.76 + "%"}
+                    y2={sender.y + (p.y - sender.y) * 0.76}
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    markerEnd={`url(#${arrow})`}
+                    className="text-primary"
                   />
-                }
-              >
-                <Bee color={beeColor(member.id)} />
-                <span className="max-w-full truncate rounded bg-background/90 px-1 font-semibold">
-                  {member.name}
-                </span>
-                <span className="rounded bg-background/90 px-1 text-muted-foreground">
-                  {threadRelationshipStatusLabel(member.status, m)}
-                </span>
-              </TooltipTrigger>
-              <TooltipPopup>{member.name}</TooltipPopup>
-            </Tooltip>
-          ))}
+                ))}
+            </svg>
+            <div className={nodeClass} style={{ left: "50%", top: coordinator.y }}>
+              <Bee crown />
+              <b>{coordLabel}</b>
+            </div>
+            {members.map((member, i) => (
+              <Tooltip key={member.id}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      {...trigger((intent) => onOpenWorker(member.threadId, intent))}
+                      className={
+                        nodeClass +
+                        " cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
+                      }
+                      style={{ left: points[i]!.x + "%", top: points[i]!.y }}
+                    />
+                  }
+                >
+                  <Bee id={member.id} />
+                  <span className="min-w-0 truncate font-semibold">{member.name}</span>
+                  <span className="sr-only">{threadRelationshipStatusLabel(member.status, m)}</span>
+                </TooltipTrigger>
+                <TooltipPopup>{member.name}</TooltipPopup>
+              </Tooltip>
+            ))}
+          </div>
         </div>
-      </div>
-      {eventName && <p className="line-clamp-2 text-xs text-muted-foreground">{eventName}</p>}
-      {board.length > 0 && (
-        <section>
-          <h3 className="mb-2 text-xs font-medium">{gt`Message board`}</h3>
+      )}
+      {selected && (
+        <p className={styles.detail}>
+          <time dateTime={new Date(selected.at).toISOString()}>
+            {new Date(selected.at).toLocaleTimeString(undefined, {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
+          {eventName || message?.channel}
+          {selected.change.kind === "status" && (
+            <> · {threadRelationshipStatusLabel(selected.change.status, m)}</>
+          )}
+        </p>
+      )}
+      {view === "board" && (
+        <section className={styles.detail}>
+          {!board.length && <p>{gt`Message board`} · 0</p>}
           <ol className="max-h-56 space-y-2 overflow-y-auto">
             {board.toReversed().map((post) => (
               <li key={post.id} className="border-s-2 border-border ps-3">

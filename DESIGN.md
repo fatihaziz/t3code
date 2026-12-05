@@ -24,7 +24,11 @@ names through the shared tooltip.
 
 Keep Search above the status groups and the footer anchored. Hide empty Need
 attention groups. Hive keeps playback controls above its graph and message
-board. Bound graph and board height with scrolling on narrow or short windows.
+board. Group workers in a charcoal honeycomb around an amber coordinator.
+Distinguish ongoing and finished work by label, count and cell outline. On
+narrow screens put both worker cells above the coordinator. Keep every worker
+reachable in the roster. Raw thread identifiers never serve as worker names.
+Bound network and board height with scrolling on narrow or short windows.
 
 ## Elevation & Depth
 

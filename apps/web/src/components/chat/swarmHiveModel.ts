@@ -43,15 +43,34 @@ export function swarmGroups(agents: readonly Agent[]) {
 
 const handle = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
 
-export function delegateHiveEvents(agents: readonly OrchestrationV2Subagent[]) {
+export function workerDisplayTitle(title: string | undefined | null, threadId: ThreadId) {
+  const text = title?.trim();
+  return text &&
+    text !== threadId &&
+    !/^(?:thread|node|command)(?::|%3a)|^[\da-f]{8}-[\da-f-]{27}$/i.test(text)
+    ? text
+    : undefined;
+}
+
+export function delegateHiveEvents(
+  agents: readonly OrchestrationV2Subagent[],
+  workerTitle: (id: ThreadId) => string | undefined,
+  agentLabel: string,
+) {
   const events: HiveEvent[] = [];
+  const numbers = new Map<ThreadId, number>();
   for (const agent of agents) {
     if (agent.origin !== "app_owned" || !agent.childThreadId) continue;
+    const number = numbers.get(agent.childThreadId) ?? numbers.size + 1;
+    numbers.set(agent.childThreadId, number);
+    const name =
+      workerDisplayTitle(workerTitle(agent.childThreadId), agent.childThreadId) ??
+      workerDisplayTitle(agent.title, agent.childThreadId);
     const members = [
       {
         id: agent.childThreadId,
         threadId: agent.childThreadId,
-        name: agent.title?.trim() || agent.childThreadId,
+        name: name ?? `${agentLabel} ${number}`,
         role: "",
       },
     ];
