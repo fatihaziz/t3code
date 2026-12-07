@@ -477,6 +477,30 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     },
   );
   const logLevel = Option.getOrElse(cliLogLevel, () => env.logLevel);
+  const guestConfig = yield* fs
+    .readFileString(path.join(derivedPaths.stateDir, "guest-ingress.json"))
+    .pipe(
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound"
+            ? Effect.undefined
+            : Effect.as(
+                Effect.logWarning(
+                  "Guest-only listener disabled: guest-ingress.json could not be read.",
+                ),
+                undefined,
+              ),
+      }),
+    );
+  const independentGuest =
+    guestConfig === undefined
+      ? undefined
+      : ServerConfig.parseIndependentGuestConfig(guestConfig, port);
+  if (guestConfig !== undefined && !independentGuest) {
+    yield* Effect.logWarning(
+      "Guest-only listener disabled: guest-ingress.json needs an HTTPS origin and a separate port.",
+    );
+  }
 
   const otel = yield* OtelEnvironment.load;
 
@@ -542,6 +566,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
     staticDir,
+    ...(independentGuest === undefined ? {} : { independentGuest }),
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
     devAllowedOrigins: env.devAllowedOrigins,

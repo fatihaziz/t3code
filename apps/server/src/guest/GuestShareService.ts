@@ -7,6 +7,7 @@ import {
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
+  type GuestShareRoute,
   GuestShareId,
   type GuestRedeemRequest,
   type GuestStreamEvent,
@@ -140,9 +141,21 @@ const decodeSessionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(Ses
 
 const inactive = new GuestShareAccessError({ reason: "inactive" });
 
+/** The accepting router sets this. Neither a Host header nor a guest request selects its route. */
+export class AcceptingGuestRoute extends Context.Reference<GuestShareRoute>(
+  "t3/guest/AcceptingGuestRoute",
+  { defaultValue: () => "connect" },
+) {}
+
+export class IndependentGuestOrigin extends Context.Reference<Effect.Effect<string | null>>(
+  "t3/guest/IndependentGuestOrigin",
+  { defaultValue: () => Effect.succeed(null) },
+) {}
+
 export class GuestShareService extends Context.Service<
   GuestShareService,
   {
+    readonly independentOrigin: Effect.Effect<string | null>;
     readonly create: (
       input: GuestShareCreateInput,
     ) => Effect.Effect<GuestShareCreateResult, GuestShareCreateError>;
@@ -300,6 +313,19 @@ const make = Effect.gen(function* () {
   const connectHostname = managedEndpoint.inspectConnector.pipe(
     Effect.map((facts) => facts?.hostname ?? null),
   );
+  const independentOrigin = yield* IndependentGuestOrigin;
+  const routeHost = (route: GuestShareRoute) =>
+    route === "connect"
+      ? connectHostname
+      : independentOrigin.pipe(
+          Effect.flatMap((origin) => {
+            if (origin === null) return Effect.succeed(null);
+            const url = new URL(origin);
+            return connectHostname.pipe(
+              Effect.map((nativeHost) => (nativeHost === url.hostname ? null : url.host)),
+            );
+          }),
+        );
   // A beta: while it is off, no link opens and every guest request is refused.
   const sharingEnabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.guestSharingEnabled),
@@ -324,7 +350,7 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  /** Checks a token against the live share: same id, not expired, and Connect still serving it. */
+  /** Every guest read is bound to the route and host on which the owner issued the invite. */
   const authorize = Effect.fn("GuestShareService.authorize")(function* (
     token: string,
     kind: "invite" | "session",
@@ -346,7 +372,8 @@ const make = Effect.gen(function* () {
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
       (kind === "session" && share.guestName === null) ||
-      (yield* connectHostname) !== share.host
+      (share.route ?? "connect") !== (yield* AcceptingGuestRoute) ||
+      (yield* routeHost(share.route ?? "connect")) !== share.host
     ) {
       return yield* inactive;
     }
@@ -357,9 +384,12 @@ const make = Effect.gen(function* () {
     if (!(yield* sharingEnabled)) {
       return yield* new GuestShareCreateError({ reason: "disabled" });
     }
-    const host = yield* connectHostname;
+    const route = input.route ?? "connect";
+    const host = yield* routeHost(route);
     if (host === null) {
-      return yield* new GuestShareCreateError({ reason: "connect_unavailable" });
+      return yield* new GuestShareCreateError({
+        reason: route === "connect" ? "connect_unavailable" : "independent_unavailable",
+      });
     }
     const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
     const now = yield* DateTime.now;
@@ -371,6 +401,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         shareId,
         host,
+        ...(route === "connect" ? {} : { route }),
         expiresAt,
       })
       .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })));
@@ -645,7 +676,7 @@ const make = Effect.gen(function* () {
       // keeps the guest in. Turning the beta off closes it the same way. Closing and expiry end
       // it above, with `ended`.
       Stream.interruptWhen(
-        Effect.all([connectHostname, sharingEnabled]).pipe(
+        Effect.all([routeHost(share.route ?? "connect"), sharingEnabled]).pipe(
           Effect.repeat({
             schedule: Schedule.spaced(ACCESS_RECHECK_INTERVAL),
             until: ([host, enabled]) => host !== share.host || !enabled,
@@ -757,7 +788,15 @@ const make = Effect.gen(function* () {
     return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),
-      Stream.interruptWhen(Effect.raceAll([shareEnded, untilExpiry, untilRevoked(session)])),
+      Stream.interruptWhen(
+        Effect.raceAll([
+          shareEnded,
+          untilExpiry,
+          untilRevoked(session).pipe(
+            Effect.provideService(AcceptingGuestRoute, share.route ?? "connect"),
+          ),
+        ]),
+      ),
     );
   });
 
@@ -826,6 +865,9 @@ const make = Effect.gen(function* () {
   });
 
   return GuestShareService.of({
+    independentOrigin: routeHost("independent").pipe(
+      Effect.map((host) => (host === null ? null : `https://${host}`)),
+    ),
     create,
     redeem,
     check,

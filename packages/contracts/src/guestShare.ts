@@ -40,9 +40,13 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+export const GuestShareRoute = Schema.Literals(["connect", "independent"]);
+export type GuestShareRoute = typeof GuestShareRoute.Type;
+
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
-  /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
+  /** Shares created before route selection always use T3 Connect. */
+  route: Schema.optionalKey(GuestShareRoute),
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   expiresAt: IsoDateTime,
@@ -55,7 +59,10 @@ export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  route: Schema.optionalKey(GuestShareRoute),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -67,6 +74,7 @@ export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
+  independent_unavailable: "The separate HTTPS guest route is unavailable.",
   thread_unavailable: "This thread cannot be shared.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
@@ -78,6 +86,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
     reason: Schema.Literals([
       "disabled",
       "connect_unavailable",
+      "independent_unavailable",
       "thread_unavailable",
       "read_failed",
       "changed",

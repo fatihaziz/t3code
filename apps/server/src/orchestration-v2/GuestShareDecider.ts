@@ -119,6 +119,7 @@ export function decideGuestShareCommand(input: {
       return withShare({
         id: command.shareId,
         host: command.host,
+        ...(command.route === undefined ? {} : { route: command.route }),
         createdAt: DateTime.formatIso(now),
         expiresAt: command.expiresAt,
         guestName: null,

@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import type { OtlpEndpointSource } from "@t3tools/contracts";
+import { PortSchema, type OtlpEndpointSource } from "@t3tools/contracts";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {
@@ -28,6 +28,30 @@ export const telemetryChannel: ReleaseChannel =
   typeof __T3CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __T3CODE_TELEMETRY_CHANNEL__;
 
 export const DEFAULT_PORT = 3773;
+
+const decodeIndependentGuestConfig = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      origin: Schema.String,
+      port: PortSchema,
+    }),
+  ),
+);
+
+export function parseIndependentGuestConfig(text: string, ownerPort: number) {
+  const config = decodeIndependentGuestConfig(text);
+  if (config._tag === "None") return;
+  const { origin, port } = config.value;
+  const url = URL.parse(origin);
+  if (
+    !url ||
+    url.protocol !== "https:" ||
+    (origin !== url.origin && origin !== url.origin + "/") ||
+    port === ownerPort
+  )
+    return;
+  return { origin: url.origin, port };
+}
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
@@ -93,6 +117,7 @@ export class ServerConfig extends Context.Service<
     readonly cwd: string;
     readonly baseDir: string;
     readonly staticDir: string | undefined;
+    readonly independentGuest?: { readonly origin: string; readonly port: number };
     readonly devUrl: URL | undefined;
     readonly devAuthToken?: Redacted.Redacted<string> | undefined;
     readonly devAllowedOrigins: ReadonlyArray<string>;

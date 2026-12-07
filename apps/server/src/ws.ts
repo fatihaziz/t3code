@@ -2452,6 +2452,7 @@ export const layerWsRpc = (
           currentSettings,
           settingsClient,
         );
+        const independentGuestOrigin = yield* guestShares.independentOrigin;
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: options.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2510,6 +2511,7 @@ export const layerWsRpc = (
             ),
           },
           settings,
+          ...(independentGuestOrigin === null ? {} : { independentGuestOrigin }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),

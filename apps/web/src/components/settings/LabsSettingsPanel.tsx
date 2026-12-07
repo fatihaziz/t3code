@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
@@ -31,16 +32,28 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { primaryServerConfigAtom } from "~/state/server";
 
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
+  const scope = useOptionalSettingsScope();
+  const primaryConfig = useAtomValue(primaryServerConfigAtom);
+  const configs = scope
+    ? scope.connectedEnvironments.map((env) => env.serverConfig)
+    : [primaryConfig];
+  const independent =
+    configs.length > 0 && configs.every((config) => Boolean(config?.independentGuestOrigin));
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
-        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        {hasCloudPublicConfig() && !independent ? (
+          <GuestLinksRowWithSignIn />
+        ) : (
+          <GuestLinksRow independent={independent} />
+        )}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
@@ -126,7 +139,7 @@ function GuestLinksRowWithSignIn() {
   );
 }
 
-function GuestLinksRow() {
+function GuestLinksRow({ independent = false }: { independent?: boolean }) {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -134,11 +147,14 @@ function GuestLinksRow() {
   const messages = useMessages();
   const scope = useOptionalSettingsScope();
   const primaryPolicy = usePrimaryManagedPolicy();
-  // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
   const connectDenial = firstManagedDenial(
     scope
-      ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
-      : [primaryPolicy],
+      ? scope.connectedEnvironments
+          .filter((environment) => !environment.serverConfig?.independentGuestOrigin)
+          .map((environment) => environment.serverConfig?.managedPolicy)
+      : independent
+        ? []
+        : [primaryPolicy],
     (policy) => managedCapabilityDenial(policy, "connect", messages),
   );
   return (
@@ -149,14 +165,21 @@ function GuestLinksRow() {
       // Turning guest links off still works without T3 Connect.
       managed={settings.guestSharingEnabled ? undefined : connectDenial}
       description={
-        <T>
-          Share a thread with a guest who watches it live in a browser and sends messages you
-          approve. Needs T3 Connect: sign in and link this machine in{" "}
-          <Link to="/settings/access" className="underline underline-offset-2">
-            Sharing & access
-          </Link>
-          . Turning it off stops every guest link.
-        </T>
+        independent ? (
+          <T>
+            The guest sees the thread as you do, including command output and the agent&apos;s
+            reasoning. Each message they send waits for you.
+          </T>
+        ) : (
+          <T>
+            Share a thread with a guest who watches it live in a browser and sends messages you
+            approve. Needs T3 Connect: sign in and link this machine in{" "}
+            <Link to="/settings/access" className="underline underline-offset-2">
+              Sharing & access
+            </Link>
+            . Turning it off stops every guest link.
+          </T>
+        )
       }
       control={
         <ScopedSwitch

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -7,11 +8,12 @@ import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type GuestMessageId,
+  type GuestShareRoute,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, LinkIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -19,6 +21,7 @@ import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadProjection } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
+import { environmentPresentations } from "~/state/presentation";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -73,6 +76,11 @@ function GuestShareDialog({
 }) {
   const gt = useGT();
   const activeShare = useThreadGuestShare(threadRef);
+  const config = useAtomValue(environmentPresentations.serverConfigsAtom).get(
+    threadRef.environmentId,
+  );
+  const independentOrigin = config?.independentGuestOrigin;
+  const connectAllowed = managedCapabilityDenial(config?.managedPolicy, "connect") === undefined;
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
@@ -88,11 +96,11 @@ function GuestShareDialog({
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
 
-  const create = async () => {
+  const create = async (route: GuestShareRoute) => {
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, ...(route === "connect" ? {} : { route }) },
     });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url });
@@ -155,7 +163,7 @@ function GuestShareDialog({
             </p>
           ) : null}
         </DialogPanel>
-        <DialogFooter>
+        <DialogFooter aria-busy={state.status === "creating"}>
           {state.status === "created" ? (
             <Button size="sm" onClick={onClose}>
               <T context="button that closes the dialog">Done</T>
@@ -170,13 +178,31 @@ function GuestShareDialog({
               >
                 <T>Cancel</T>
               </Button>
-              <Button
-                size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
-              >
-                {state.status === "creating" ? gt`Creating...` : gt`Create link`}
-              </Button>
+              {connectAllowed && (
+                <Button
+                  size="sm"
+                  onClick={() => void create("connect")}
+                  disabled={!canCreate || state.status === "creating"}
+                >
+                  <LinkIcon />
+                  {independentOrigin
+                    ? "T3 Connect"
+                    : state.status === "creating"
+                      ? gt`Creating...`
+                      : gt`Create link`}
+                </Button>
+              )}
+              {independentOrigin ? (
+                <Button
+                  size="sm"
+                  onClick={() => void create("independent")}
+                  disabled={!canCreate || state.status === "creating"}
+                  title={independentOrigin}
+                >
+                  <LinkIcon />
+                  <span className="truncate">{independentOrigin.replace(/^https:\/\//, "")}</span>
+                </Button>
+              ) : null}
             </>
           )}
         </DialogFooter>

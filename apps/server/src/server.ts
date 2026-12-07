@@ -210,6 +210,8 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
+import { IndependentGuestOrigin } from "./guest/GuestShareService.ts";
+import * as IndependentGuestIngress from "./guest/independentIngress.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
@@ -1051,6 +1053,36 @@ const layerMakeServer = Layer.unwrap(
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
+    const guestOrigin = yield* Deferred.make<string | null>();
+    const guestIngress = config.independentGuest;
+    const guestStaticDir = config.staticDir;
+    const layerGuestIngress =
+      guestIngress && guestStaticDir
+        ? Layer.effectDiscard(
+            ServerActivation.forkParked(
+              Effect.gen(function* () {
+                if (!ManagedLimits.allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy)) {
+                  yield* Deferred.succeed(guestOrigin, null);
+                  return;
+                }
+                yield* IndependentGuestIngress.serve(guestIngress, guestStaticDir);
+                yield* Deferred.succeed(guestOrigin, guestIngress.origin);
+                return yield* Effect.never;
+              }).pipe(
+                Effect.scoped,
+                Effect.catchCause((cause) =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(guestOrigin, null);
+                    if (!Cause.hasInterrupts(cause))
+                      yield* Effect.logWarning("Guest-only listener unavailable", {
+                        errors: Cause.prettyErrors(cause).map((error) => error.message),
+                      });
+                  }),
+                ),
+              ),
+            ),
+          )
+        : Layer.empty;
 
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
@@ -1361,6 +1393,7 @@ const layerMakeServer = Layer.unwrap(
     );
     const layerServerApplication = Layer.mergeAll(
       layerRoutes,
+      layerGuestIngress,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
@@ -1394,6 +1427,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
+      Layer.provide(
+        Layer.succeed(
+          IndependentGuestOrigin,
+          guestIngress && config.staticDir ? Deferred.await(guestOrigin) : Effect.succeed(null),
+        ),
+      ),
     );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));

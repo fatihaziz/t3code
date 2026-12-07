@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -26,6 +27,9 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as NetAddress from "effect/net/NetAddress";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -56,6 +60,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as GuestShareService from "./GuestShareService.ts";
+import * as IndependentGuestIngress from "./independentIngress.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -182,6 +187,132 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
   return { orchestrator, guestShares, credential };
 });
 const shareThread = shareThreadFor(threadId);
+
+it.effect(
+  "serves only the packaged guest entry and a single route-bound thread on the separate listener",
+  () =>
+    Effect.gen(function* () {
+      const origin = "https://guest.example.test";
+      const { guestShares, orchestrator, credential: nativeInvite } = yield* shareThread;
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(dir + "/.vite");
+      yield* fs.makeDirectory(dir + "/assets");
+      yield* fs.writeFileString(dir + "/guest.html", "guest entry");
+      yield* fs.writeFileString(dir + "/assets/guest.js", "guest asset");
+      yield* fs.writeFileString(dir + "/assets/owner.js", "owner asset");
+      yield* fs.writeFileString(
+        dir + "/.vite/manifest.json",
+        JSON.stringify({
+          "guest.html": { file: "assets/guest.js", isEntry: true },
+          "index.html": { file: "assets/owner.js", isEntry: true },
+        }),
+      );
+      const address = yield* IndependentGuestIngress.serve({ origin, port: 0 }, dir);
+      if (address._tag !== "InetAddressV4") return assert.fail("Expected loopback TCP");
+      assert.equal(NetAddress.formatIp(address.address), "127.0.0.1");
+      const backend = `http://127.0.0.1:${address.port}`;
+      const client = yield* HttpClient.HttpClient;
+      const get = (path: string, options?: HttpClientRequest.Options.NoUrl) =>
+        client.get(backend + path, options);
+      for (const path of [
+        "/",
+        "/index.html",
+        "/assets/owner.js",
+        "/.vite/manifest.json",
+        "/ws",
+        "/api/auth/session",
+        "/api/guest/unknown",
+        "/pair",
+        "/preview",
+        "/mcp",
+      ]) {
+        assert.equal((yield* get(path)).status, 404, path);
+      }
+      assert.equal(yield* (yield* get("/guest")).text, "guest entry");
+      assert.equal((yield* get("/assets/guest.js")).status, 200);
+      const post = (path: string, body: unknown, cookie = "", requestOrigin = origin) =>
+        client.post(backend + path, {
+          headers: { "content-type": "application/json", origin: requestOrigin, cookie },
+          body: HttpBody.jsonUnsafe(body),
+        });
+      const redeem = (credential: string) => post("/api/guest/redeem", { credential, name: "Sam" });
+      assert.equal((yield* redeem(nativeInvite)).status, 403);
+      yield* Ref.set(hostname, null);
+      const independent = yield* guestShares.create({ threadId, route: "independent" });
+      const invite = new URL(independent.url).hash.slice(1);
+      assert.equal(new URL(independent.url).origin, origin);
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(guestShares.redeem({ credential: invite, name: "Sam" }))),
+      );
+      assert.equal(
+        (yield* post(
+          "/api/guest/redeem",
+          { credential: invite, name: "Sam" },
+          "",
+          "https://other.example.test",
+        )).status,
+        403,
+      );
+      const accepted = yield* redeem(invite);
+      assert.equal(accepted.status, 204);
+      const setCookie = accepted.headers["set-cookie"] ?? "";
+      assert.match(setCookie, /HttpOnly/i);
+      assert.match(setCookie, /Secure/i);
+      assert.match(setCookie, /SameSite=Strict/i);
+      assert.equal((yield* redeem(invite)).status, 409);
+      const cookie = setCookie.split(";")[0]!;
+      const share = independent.share.id;
+      assert.equal(
+        (yield* get(`/api/guest/session?share=${share}`, { headers: { cookie } })).status,
+        204,
+      );
+      assert.equal(
+        (yield* get("/api/guest/session?share=other", { headers: { cookie } })).status,
+        403,
+      );
+      assert.equal(
+        (yield* post(
+          `/api/guest/messages?share=${share}`,
+          { shareId: share, text: "Review this" },
+          cookie,
+        )).status,
+        204,
+      );
+      const thread = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
+      assert.deepEqual(
+        thread.guestShare?.messages.map((message) => message.status),
+        ["pending"],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.close",
+        commandId: CommandId.make("stop-separate"),
+        threadId,
+      });
+      assert.equal(
+        (yield* get(`/api/guest/session?share=${share}`, { headers: { cookie } })).status,
+        403,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerTest, FetchHttpClient.layer, NodeHttpServer.layerHttpServices),
+      ),
+      Effect.provideService(
+        GuestShareService.IndependentGuestOrigin,
+        Effect.succeed("https://guest.example.test"),
+      ),
+    ),
+);
+
+it.effect("cannot create a separate invite without its own ready listener", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    assert.equal(
+      (yield* Effect.flip(guestShares.create({ threadId, route: "independent" }))).reason,
+      "independent_unavailable",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("spends an invite once and ends the guest stream when the owner stops sharing", () =>
   Effect.gen(function* () {
@@ -1052,9 +1183,10 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     const { orchestrator, guestShares } = yield* shareThread;
     const runId = yield* ownerRun;
     const fileSystem = yield* FileSystem.FileSystem;
-    const directory = yield* fileSystem.makeTempDirectoryScoped();
+    const directory = (yield* fileSystem.makeTempDirectoryScoped()).replaceAll("\\", "/");
     const shot = `${directory}/my shot.png`;
     const fileUrl = `${directory}/file-url.png`;
+    const imageUrl = yield* (yield* Path.Path).toFileUrl(fileUrl);
     const page = `${directory}/page.png`;
     const fromUser = `${directory}/from-user.png`;
     const unnamed = `${directory}/unnamed.png`;
@@ -1111,7 +1243,7 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
       events: [
         item("item:agent-images", 1, {
           type: "assistant_message",
-          text: `Done: ![Shot](<${shot}>) ![Other](file://${encodeURI(fileUrl)}) ![Page](${page})`,
+          text: `Done: ![Shot](<${shot}>) ![Other](${imageUrl.href}) ![Page](${page})`,
         }),
         // A guest's sent message is a user message; it must not open files on the host.
         item("item:guest-image", 2, { type: "user_message", text: `![Mine](${fromUser})` }),
