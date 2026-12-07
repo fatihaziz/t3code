@@ -149,7 +149,7 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
   expect(width).toBeGreaterThan(0);
   expect(track.firstElementChild!.getBoundingClientRect().width / width).toBeCloseTo(0.83, 2);
   await expect.element(screen.getByText("83%", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("↻ 2h", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("↻ 2h 0m", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Session", { exact: true })).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("heading", { name: "Codex", exact: true }))
