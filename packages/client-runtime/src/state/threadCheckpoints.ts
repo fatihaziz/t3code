@@ -10,7 +10,34 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 
-import { deriveTurnRepositoryChanges, type TurnRepositoryChanges } from "./threadRepositories.ts";
+import {
+  repositoryCheckpointScopeIds,
+  deriveTurnRepositoryChanges,
+  type TurnRepositoryChanges,
+} from "./threadRepositories.ts";
+
+export function findRevertCheckpoint(
+  projection:
+    | (Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes"> &
+        Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "nodes">>)
+    | null
+    | undefined,
+  turnCount: number | undefined,
+) {
+  if (projection == null || turnCount === undefined) return undefined;
+  const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
+  const checkpoints =
+    turnCount === 0 ? projection.checkpoints : conversationRewindCheckpoints(projection);
+  return checkpoints.findLast(
+    (checkpoint) =>
+      !repositories.has(checkpoint.scopeId) &&
+      checkpoint.status !== "stale" &&
+      (checkpoint.appRunOrdinal === turnCount ||
+        (checkpoint.appRunOrdinal === null &&
+          checkpoint.ordinalWithinScope === turnCount &&
+          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  );
+}
 
 export interface ThreadCheckpointSummary {
   readonly checkpointId?: CheckpointId;

@@ -20,7 +20,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -130,6 +129,48 @@ function keepLastGoodReadings(
   });
 }
 
+function samePlainValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!samePlainValue(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  for (const key of Object.keys(before)) {
+    if (!samePlainValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined)) {
+      return false;
+    }
+  }
+  for (const key of Object.keys(after)) {
+    if (!Object.hasOwn(before, key) && after[key] !== undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function watchedUsageLimitSettings(
+  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders" | "providerInstances">,
+) {
+  const hasEnabledSecretSource = Object.values(settings.usageLimitSources).some(
+    (config) => config.enabled && typeof config.managementKey !== "string",
+  );
+  return {
+    usageLimitSources: settings.usageLimitSources,
+    codexCliAllowed: canReadCodexCliLimits(settings),
+    ...(hasEnabledSecretSource ? { secretProviders: settings.secretProviders } : {}),
+  };
+}
+
 function missingManagementKey(config: UsageLimitSourceConfig): string {
   return typeof config.managementKey === "string"
     ? "No management key configured."
@@ -155,7 +196,7 @@ export const probeCliLimits = Effect.fn("UsageLimitSources.probeCliLimits")(func
   });
 }, Effect.scoped);
 
-function canReadCodexCliLimits(settings: ServerSettings) {
+function canReadCodexCliLimits(settings: Pick<ServerSettings, "providerInstances">) {
   return Object.values(settings.providerInstances).some(
     (instance) =>
       instance.driver === "codex" &&
@@ -231,6 +272,15 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
             endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
           }
         : {}),
+      // A token or query can scope the dataset, and neither may reach clients, so only an
+      // anonymous bare URL names a source that environments share. Its path is kept as is.
+      ...(config.kind === "http" &&
+      url &&
+      /^https?:$/.test(url.protocol) &&
+      !url.search &&
+      config.managementKey === ""
+        ? { endpoint: `${url.origin}${url.pathname}` }
+        : {}),
       checkedAt,
     } as const;
     const managementKey = yield* readManagementKey(config);
@@ -283,7 +333,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
     next: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
     const changed = yield* Ref.modify(stateRef, (previous) =>
-      Equal.equals(previous, next) ? [false, previous] : [true, next],
+      samePlainValue(previous, next) ? [false, previous] : [true, next],
     );
     if (changed) yield* PubSub.publish(changes, next);
   });
@@ -359,11 +409,22 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
     return result;
   }, refreshLock.withPermits(1));
 
-  yield* settingsService.streamChanges.pipe(
-    Stream.map(
-      (settings) => [settings.usageLimitSources, canReadCodexCliLimits(settings)] as const,
+  const emptyWatchedSettings = {
+    usageLimitSources: {} as ServerSettings["usageLimitSources"],
+    codexCliAllowed: false,
+  };
+  const settingsChanges = yield* settingsService.subscribeChanges;
+  yield* Stream.concat(
+    Stream.fromEffect(
+      settingsService.getSettings.pipe(
+        Effect.map(watchedUsageLimitSettings),
+        Effect.orElseSucceed(() => emptyWatchedSettings),
+      ),
     ),
-    Stream.changes,
+    settingsChanges.pipe(Stream.map(watchedUsageLimitSettings)),
+  ).pipe(
+    Stream.changesWith((previous, next) => samePlainValue(previous, next)),
+    Stream.drop(1),
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
   );
@@ -401,7 +462,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
           const subscription = yield* PubSub.subscribe(changes);
           const snapshot = yield* Ref.get(stateRef);
           return Stream.concat(Stream.make(snapshot), Stream.fromSubscription(subscription)).pipe(
-            Stream.changes,
+            Stream.changesWith((previous, next) => samePlainValue(previous, next)),
           );
         }),
       );

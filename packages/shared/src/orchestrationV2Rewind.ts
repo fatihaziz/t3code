@@ -6,7 +6,9 @@ import {
 } from "@t3tools/contracts";
 
 type RewindProjection = Pick<OrchestrationV2ThreadProjection, "checkpoints"> &
-  Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "checkpointScopes">>;
+  Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "checkpointScopes">> & {
+    readonly thread?: Pick<OrchestrationV2ThreadProjection["thread"], "activeProviderThreadId">;
+  };
 
 // Older failed runs have no file capture. Their persisted conversation position still exists.
 export function conversationRewindCheckpoints(
@@ -27,6 +29,14 @@ export function conversationRewindCheckpoints(
         checkpoint.ordinalWithinScope === run.ordinal &&
         checkpoint.appRunOrdinal === null,
     );
+    // A baseline at a provider handoff belongs to the destination conversation.
+    if (
+      projection.thread?.activeProviderThreadId != null &&
+      run.providerThreadId != null &&
+      projection.thread.activeProviderThreadId !== run.providerThreadId
+    ) {
+      continue;
+    }
     missing.push({
       id: baseline?.id ?? CheckpointId.make(`checkpoint:conversation:${run.id}`),
       threadId: run.threadId,
@@ -38,6 +48,7 @@ export function conversationRewindCheckpoints(
       appRunOrdinal: run.ordinal,
       ref: baseline?.ref ?? CheckpointRef.make(`conversation:${run.id}`),
       status: baseline?.status ?? "missing",
+      conversationOnly: true,
       files: baseline?.files ?? [],
       ...(baseline?.filesTotal === undefined ? {} : { filesTotal: baseline.filesTotal }),
       capturedAt: run.completedAt ?? run.requestedAt,
