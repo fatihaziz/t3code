@@ -507,10 +507,24 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         }
         label={
-          <span
-            className={cn("text-sm font-medium", warning ? "text-warning" : "text-destructive")}
-          >
-            {label}
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span
+              className={cn("text-sm font-medium", warning ? "text-warning" : "text-destructive")}
+            >
+              {label}
+            </span>
+            {ctx.failedRunRetry?.runId === item.runId && item.parentItemId === null ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={ctx.failedRunRetry.disabled}
+                onClick={ctx.failedRunRetry.onRetry}
+              >
+                <RotateCcwIcon aria-hidden />
+                <T>Retry</T>
+              </Button>
+            ) : null}
           </span>
         }
         trailing={
@@ -545,20 +559,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               size="xs"
               variant="outline"
               onClick={() => onRetryWorkspacePreparation(retryRunId)}
-            >
-              <RotateCcwIcon aria-hidden />
-              <T>Retry</T>
-            </Button>
-          </div>
-        ) : null}
-        {ctx.failedRunRetry?.runId === item.runId && item.parentItemId === null ? (
-          <div className="ms-7 pb-1">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={ctx.failedRunRetry.disabled}
-              onClick={ctx.failedRunRetry.onRetry}
             >
               <RotateCcwIcon aria-hidden />
               <T>Retry</T>
