@@ -472,7 +472,7 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
   },
 ) {
   override get message(): string {
-    return `Resource monitor build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
+    return `Native helper build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
   }
 }
 
@@ -750,6 +750,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "guest-host-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -775,6 +776,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "guest-host-missing") {
+      return "Windows packaged payload is missing the guest host executable.";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -2037,17 +2041,21 @@ export const preflightWindowsDesktopBuild = Effect.fn("preflightWindowsDesktopBu
     const reuseResourceMonitor = yield* Config.Boolean(
       "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR",
     ).pipe(Config.withDefault(false));
+    const reuseGuestHost = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_GUEST_HOST").pipe(
+      Config.withDefault(false),
+    );
+    const reuseNativeHelpers = reuseResourceMonitor && reuseGuestHost;
     const python = yield* resolvePythonForNodeGyp();
     const checks = yield* Effect.all(
       {
-        rust: reuseResourceMonitor
+        rust: reuseNativeHelpers
           ? Effect.succeed(true)
           : Effect.all([
               desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo"),
               rustTargetIsInstalled(rustTarget),
             ]).pipe(Effect.map(([cargo, target]) => cargo && target)),
         python: Effect.succeed(python !== undefined),
-        msvc: reuseResourceMonitor
+        msvc: reuseNativeHelpers
           ? Effect.succeed(true)
           : desktopBuildProbeSucceeds(
               ChildProcess.make("powershell.exe", [
@@ -2371,25 +2379,32 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
-export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
+interface DesktopRustHelperBuild {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
-}) {
+}
+
+const stageDesktopRustHelper = Effect.fn("stageDesktopRustHelper")(function* (
+  input: DesktopRustHelperBuild,
+  helper: "resource-monitor" | "guest-host",
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
-  const executableName = resourceMonitorExecutableName(input.platform);
+  const manifestPath = path.join(input.repoRoot, "native", helper, "Cargo.toml");
+  const executableName = `t3-${helper}${input.platform === "win" ? ".exe" : ""}`;
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
-  const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
-    Config.withDefault(false),
-  );
+  const reuseBinary = yield* Config.Boolean(
+    helper === "guest-host"
+      ? "T3CODE_DESKTOP_REUSE_GUEST_HOST"
+      : "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR",
+  ).pipe(Config.withDefault(false));
   const builtBinaries: string[] = [];
 
   for (const rustTarget of rustTargets) {
-    if (!reuseResourceMonitor) {
+    if (!reuseBinary) {
       const spawnCommand = yield* resolveSpawnCommand("cargo", [
         "build",
         "--locked",
@@ -2405,7 +2420,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
           shell: spawnCommand.shell,
         }),
         {
-          label: `cargo build resource monitor (${rustTarget})`,
+          label: `cargo build ${helper} (${rustTarget})`,
           verbose: input.verbose,
         },
       );
@@ -2413,7 +2428,9 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
     const binaryPath = path.join(
       input.repoRoot,
-      "native/resource-monitor/target",
+      "native",
+      helper,
+      "target",
       rustTarget,
       "release",
       executableName,
@@ -2426,13 +2443,13 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
         arch: input.arch,
       });
     }
-    if (reuseResourceMonitor) {
-      yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
+    if (reuseBinary) {
+      yield* Effect.log(`[desktop-artifact] Reusing cached ${helper} (${rustTarget}).`);
     }
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  const destinationDirectory = path.join(input.stageResourcesDir, helper);
   const destinationPath = path.join(destinationDirectory, executableName);
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
@@ -2443,7 +2460,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     yield* runCommand(
       ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
       {
-        label: "lipo resource monitor universal binary",
+        label: `lipo ${helper} universal binary`,
         verbose: input.verbose,
       },
     );
@@ -2453,6 +2470,9 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     yield* fs.chmod(destinationPath, 0o755);
   }
 });
+
+export const stageResourceMonitor = (input: DesktopRustHelperBuild) =>
+  stageDesktopRustHelper(input, "resource-monitor");
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
@@ -2869,7 +2889,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
-      ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
+      ...(platform === "win"
+        ? [
+            ...WINDOWS_SERVER_EXTRA_RESOURCES,
+            { from: "apps/desktop/prod-resources/guest-host", to: "guest-host" },
+          ]
+        : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
@@ -3494,6 +3519,15 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
+  const guestHostResource = "guest-host/t3-guest-host.exe";
+  if (!(yield* isFile(path.join(resourcesDir, guestHostResource)))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "guest-host-missing",
+      packagedAppDir,
+      missingFiles: [guestHostResource],
+    });
+  }
+
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
   const [hasWslArchive, hasWslArchiveHash] = yield* Effect.all([
@@ -3990,13 +4024,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
-  yield* stageResourceMonitor({
+  const rustHelperBuild = {
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,
     verbose: options.verbose,
-  });
+  };
+  yield* stageResourceMonitor(rustHelperBuild);
+  if (options.platform === "win") {
+    yield* stageDesktopRustHelper(rustHelperBuild, "guest-host");
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
