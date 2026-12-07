@@ -1,10 +1,17 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { minuteTick } from "@t3tools/client-runtime/clock";
+import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
+  UsageLimitSourceId,
   type AuthSessionState,
+  type ServerProvider,
+  type UsageLimitSourceSnapshot,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
   type VcsRef,
@@ -13,6 +20,11 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
+import stylesheet from "~/index.css?inline";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import type { ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
 
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
@@ -24,7 +36,30 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  refreshLimits: vi.fn(),
 }));
+
+vi.mock(import("~/state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      refreshProviders: { ...actual.serverEnvironment.refreshProviders, run: state.refreshLimits },
+    },
+  };
+});
+vi.mock(import("~/state/presentation"), async (original) => {
+  const actual = await original();
+  const connected = Atom.make("connected" as const);
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      connectionPhaseAtom: (() => connected) as never,
+    },
+  };
+});
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
 const t3File = vi.hoisted(() => ({
@@ -103,6 +138,20 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
                 EnvironmentId.make("environment"),
                 {
                   scratchWorkspaceRoot: SCRATCH_ROOT,
+                  settings: {
+                    providerInstances: {
+                      work: {
+                        driver: "codex",
+                        config: { setupMode: "managed" },
+                        usageAccess: "allowed",
+                      },
+                      personal: {
+                        driver: "codex",
+                        config: { setupMode: "managed" },
+                        usageAccess: "denied",
+                      },
+                    },
+                  },
                   environment: { capabilities: { pullRequests: true } },
                 },
               ],
@@ -170,7 +219,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -195,6 +244,8 @@ function setup(input: {
   draftId?: DraftId;
 }) {
   state.configLoaded = input.configLoaded ?? true;
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  state.refreshLimits.mockReset().mockReturnValue(Effect.succeed({ providers: [] }));
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
@@ -258,6 +309,14 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  popover = false,
+  usage = {
+    providerInstanceId: null,
+    providers: [],
+    sources: [],
+    model: null,
+    contextWindow: null,
+  },
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -269,6 +328,8 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  popover?: boolean;
+  usage?: ThreadDetailsUsageInput;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -282,7 +343,7 @@ function Panel({
         measureDetailsCard: noop,
         detailsCardTopInset: 0,
         preferredDetailsCard: placement,
-        detailsCardPlacement: placement,
+        detailsCardPlacement: popover ? null : placement,
       }}
     >
       <ThreadDetailsPanel
@@ -325,7 +386,7 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
+        usage={usage}
         taskList={null}
       />
     </ChatCanvasContext>
@@ -383,4 +444,164 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("loads the permitted local CLI on first open and keeps selected Codex accounts separate", async () => {
+  const checkedAt = "2030-12-07T08:00:00Z";
+  using clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(checkedAt));
+  using minute = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2030-12-07T08:00");
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: { currentBranch: "main", refs: [] },
+  });
+  // The real panel is anchored to the chat header; its width sets the popover's upper bound.
+  fixture.anchor.current.style.cssText =
+    "position:absolute;top:32px;left:32px;right:32px;height:40px";
+  await using viewport = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  viewport.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1100, 720);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { usage: true, context: true },
+  });
+  const work: ServerProvider = {
+    instanceId: ProviderInstanceId.make("work"),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "ChatGPT Work",
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", subscriptionSharing: true, email: "work@example.test" },
+    checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "unsupported", message: "Track usage in ChatGPT." },
+      externalUsage: { label: "ChatGPT usage", url: CHATGPT_USAGE_URL },
+    },
+  };
+  const weekly = {
+    id: "secondary",
+    kind: "weekly",
+    label: "Weekly",
+    usedPercent: 17,
+    resetsAt: "2030-12-07T10:00:00Z",
+  } as const;
+  const cli: UsageLimitSourceSnapshot = {
+    id: UsageLimitSourceId.make("codex-cli-"),
+    kind: "codexCli",
+    label: "Codex CLI",
+    checkedAt,
+    accounts: [],
+    quotaAccounts: [{ id: "local", label: "cli@example.test · Pro", windows: [weekly] }],
+  };
+  const native: ServerProvider = {
+    ...work,
+    instanceId: ProviderInstanceId.make("native"),
+    displayName: "Codex",
+    auth: { status: "authenticated", email: "native@example.test", label: "Pro" },
+    usageLimits: {
+      checkedAt,
+      windows: [
+        { ...weekly, usedPercent: 30 },
+        { id: "primary", kind: "session", label: "Session", usedPercent: 8 },
+      ],
+    },
+  };
+  const personal = { ...work, instanceId: ProviderInstanceId.make("personal") };
+  const antigravity: ServerProvider = {
+    ...native,
+    instanceId: ProviderInstanceId.make("agy"),
+    driver: ProviderDriverKind.make("antigravity"),
+    usageLimits: {
+      checkedAt,
+      windows: [{ ...weekly, id: "gemini-weekly", label: "Gemini weekly", usedPercent: 22 }],
+    },
+  };
+  const contextWindow = deriveLatestContextWindowSnapshot([], {
+    usedTokens: 3000,
+    maxTokens: 10000,
+    updatedAt: checkedAt,
+  });
+  const panel = (
+    provider: ServerProvider,
+    sources: readonly UsageLimitSourceSnapshot[],
+    popover = true,
+  ) => (
+    <>
+      <style>{stylesheet}</style>
+      <Panel
+        popover={popover}
+        fixture={fixture}
+        withScripts
+        isGitRepo
+        usage={{
+          providerInstanceId: provider.instanceId,
+          model: null,
+          providers: [work, personal, native, antigravity],
+          sources,
+          contextWindow,
+        }}
+      />
+    </>
+  );
+  await using screen = await render(panel(work, []));
+  expect(state.refreshLimits).not.toHaveBeenCalled();
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true));
+  const card = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(card.getByRole("combobox", { name: /^Branch:/ })).toBeVisible();
+  await expect.element(card.getByText("Context", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(state.refreshLimits).toHaveBeenCalledOnce());
+  expect(state.refreshLimits.mock.calls[0]?.[1]).toEqual({
+    environmentId: threadRef.environmentId,
+    input: { limitsOnly: true, fresh: false },
+  });
+  await screen.rerender(panel(work, [cli]));
+  const cliMeter = card.getByRole("link", { name: "Weekly: 83% left" });
+  await expect.element(cliMeter).toBeVisible();
+  await expect.element(cliMeter).toHaveAccessibleDescription(/cli@example.test.*Resets in 2h/);
+  const track = cliMeter.element().children[1]!;
+  expect(
+    track.firstElementChild!.getBoundingClientRect().width / track.getBoundingClientRect().width,
+  ).toBeCloseTo(0.83, 2);
+  await expect.element(card.getByText("Codex CLI", { exact: true })).toBeVisible();
+  await expect.element(card.getByRole("button", { name: "Manage usage" })).toBeVisible();
+  await expect
+    .element(card.getByRole("button", { name: "Manage usage" }))
+    .toHaveAccessibleDescription(/work@example.test.*Track usage in ChatGPT/);
+  expect(card.getByRole("link", { name: /% left/ }).all()).toHaveLength(1);
+  await page.screenshot({
+    path: "../../../../../tmp/thread-codex-managed.png",
+    element: card.element(),
+  });
+  await screen.rerender(panel(personal, [cli]));
+  await expect.element(card.getByRole("button", { name: "Manage usage" })).toBeVisible();
+  await expect.element(card.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
+  await screen.rerender(panel(native, [cli], false));
+  const session = page.getByRole("link", { name: "Session: 92% left" });
+  await expect.element(session).toBeVisible();
+  await expect.element(session).toHaveAccessibleDescription(/native@example.test/);
+  await expect.element(page.getByRole("link", { name: "Weekly: 70% left" })).toBeVisible();
+  expect(page.getByRole("link", { name: /% left/ }).all()).toHaveLength(2);
+  await expect.element(page.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
+  await screen.rerender(panel(antigravity, [cli], false));
+  await expect.element(page.getByRole("link", { name: "Gemini weekly: 78% left" })).toBeVisible();
+  expect(page.getByRole("link", { name: /% left/ }).all()).toHaveLength(1);
+  await screen.rerender(
+    panel(work, [{ ...cli, quotaAccounts: [], error: "No subscription limits reported." }], false),
+  );
+  await expect.element(page.getByRole("link", { name: /% left/ })).not.toBeInTheDocument();
+  expect(state.refreshLimits).toHaveBeenCalledOnce();
+  clock.mockReturnValue(Date.parse("2030-12-07T08:06:00Z"));
+  minute.mockReturnValue("2030-12-07T08:06");
+  await screen.rerender(panel(work, [cli]));
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true));
+  await expect.element(cliMeter).toBeVisible();
+  await vi.waitFor(() => expect(state.refreshLimits).toHaveBeenCalledTimes(2));
 });
