@@ -397,7 +397,10 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    readonly guestOrigins?: Stream.Stream<ReadonlyArray<string>>;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -452,15 +455,29 @@ const withLateConfigDiscovery = <E, R>(
     Stream.catchCause(() => Stream.empty),
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
+  const guestOrigins = (options?.guestOrigins ?? Stream.empty).pipe(
+    Stream.map((origins) => ({ type: "guestOriginsChanged" as const, origins })),
+  );
 
   return Stream.merge(
-    labelledUpdates,
+    Stream.merge(labelledUpdates, guestOrigins),
     Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
+          case "guestOriginsChanged": {
+            if (sameJsonValue(current.independentGuestOrigins ?? [], event.origins))
+              return [current, []];
+            const { independentGuestOrigin: _previous, ...rest } = current;
+            const next = {
+              ...rest,
+              independentGuestOrigins: event.origins,
+              ...(event.origins[0] ? { independentGuestOrigin: event.origins[0] } : {}),
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -2452,7 +2469,10 @@ export const layerWsRpc = (
           currentSettings,
           settingsClient,
         );
-        const independentGuestOrigin = yield* guestShares.independentOrigin;
+        const independentGuestOrigins = Option.getOrElse(
+          yield* Stream.runHead(guestShares.independentOrigins),
+          () => [] as ReadonlyArray<string>,
+        );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: options.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2511,7 +2531,10 @@ export const layerWsRpc = (
             ),
           },
           settings,
-          ...(independentGuestOrigin === null ? {} : { independentGuestOrigin }),
+          independentGuestOrigins,
+          ...(independentGuestOrigins[0] === undefined
+            ? {}
+            : { independentGuestOrigin: independentGuestOrigins[0] }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
@@ -4566,7 +4589,10 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
-                { discoveryDeltas: input.discoveryDeltas === true },
+                {
+                  discoveryDeltas: input.discoveryDeltas === true,
+                  guestOrigins: guestShares.independentOrigins,
+                },
               );
               const events = Stream.concat(
                 rpcInitialItems([

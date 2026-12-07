@@ -32,6 +32,8 @@ import * as NetAddress from "effect/net/NetAddress";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Net from "@t3tools/shared/Net";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -230,6 +232,35 @@ it.effect(
         assert.equal((yield* get(path)).status, 404, path);
       }
       assert.equal(yield* (yield* get("/guest")).text, "guest entry");
+      const ready = yield* SubscriptionRef.make<ReadonlyArray<string>>([]);
+      const second = "https://second.example.test";
+      const port = yield* (yield* Net.NetService).findAvailablePort(0, "127.0.0.1");
+      yield* fs.writeFileString(dir + "/guest-ingress.json", JSON.stringify({ origin, port }));
+      yield* IndependentGuestIngress.supervise(dir, address.port, dir, ready).pipe(
+        TestClock.withLive,
+        Effect.forkScoped,
+      );
+      const awaitOrigins = (length: number) =>
+        SubscriptionRef.changes(ready).pipe(
+          Stream.filter((list) => list.length === length),
+          Stream.runHead,
+        );
+      yield* awaitOrigins(1);
+      const secondPort = yield* (yield* Net.NetService).findAvailablePort(0, "127.0.0.1");
+      yield* fs.writeFileString(
+        dir + "/guest-hosts.json",
+        JSON.stringify({ version: 1, hosts: [{ origin: second, port: secondPort }] }),
+      );
+      yield* awaitOrigins(2);
+      assert.deepEqual(yield* SubscriptionRef.get(ready), [origin, second]);
+      assert.equal(
+        (yield* client.get(`http://127.0.0.1:${port}/guest`)).headers["x-t3-guest-origin"],
+        origin,
+      );
+      assert.equal(
+        (yield* client.get(`http://127.0.0.1:${secondPort}/guest`)).headers["x-t3-guest-origin"],
+        second,
+      );
       assert.equal((yield* get("/assets/guest.js")).status, 200);
       const post = (path: string, body: unknown, cookie = "", requestOrigin = origin) =>
         client.post(backend + path, {
@@ -241,6 +272,21 @@ it.effect(
       yield* Ref.set(hostname, null);
       const independent = yield* guestShares.create({ threadId, route: "independent" });
       const invite = new URL(independent.url).hash.slice(1);
+      const reopen = yield* guestShares.create({
+        threadId,
+        route: "independent",
+        hostname: independent.share.host,
+        expectedShareId: independent.share.id,
+        reuseExisting: true,
+      });
+      assert.equal(reopen.url, independent.url);
+      assert.isTrue(
+        Exit.isFailure(
+          yield* Effect.exit(
+            guestShares.create({ threadId, route: "independent", expectedShareId: null }),
+          ),
+        ),
+      );
       assert.equal(new URL(independent.url).origin, origin);
       assert.isTrue(
         Exit.isFailure(yield* Effect.exit(guestShares.redeem({ credential: invite, name: "Sam" }))),
@@ -295,11 +341,16 @@ it.effect(
       );
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(layerTest, FetchHttpClient.layer, NodeHttpServer.layerHttpServices),
+        Layer.mergeAll(
+          layerTest,
+          FetchHttpClient.layer,
+          NodeHttpServer.layerHttpServices,
+          Net.layer,
+        ),
       ),
       Effect.provideService(
-        GuestShareService.IndependentGuestOrigin,
-        Effect.succeed("https://guest.example.test"),
+        GuestShareService.IndependentGuestOrigins,
+        Stream.make(["https://guest.example.test"]),
       ),
     ),
 );
@@ -313,6 +364,112 @@ it.effect("cannot create a separate invite without its own ready listener", () =
     );
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "keeps guest sessions scoped to their thread and accepting listener across host additions",
+  () =>
+    Effect.gen(function* () {
+      const hosts = ["a.example.test", "b.example.test"];
+      const guests = yield* GuestShareService.GuestShareService;
+      const open = Effect.fnUntraced(function* (name: string, host: string) {
+        const id = ThreadId.make(name);
+        yield* shareThreadFor(id);
+        const { url, share } = yield* guests.create({
+          threadId: id,
+          route: "independent",
+          hostname: host,
+        });
+        const session = yield* guests
+          .redeem({ name: "Guest", credential: new URL(url).hash.slice(1) })
+          .pipe(Effect.provideService(GuestShareService.AcceptingGuestRoute, { hostname: host }));
+        return { id, share, session: session.token };
+      });
+      const one = yield* open("thread:one", hosts[0]!);
+      const two = yield* open("thread:two", hosts[0]!);
+      const three = yield* open("thread:three", hosts[1]!);
+      const secondaryEvents = yield* guests
+        .stream(three.session)
+        .pipe(
+          Effect.provideService(GuestShareService.AcceptingGuestRoute, {
+            hostname: three.share.host,
+          }),
+        );
+      const opened = yield* Deferred.make<void>();
+      const watching = yield* secondaryEvents.pipe(
+        Stream.tap(() => Deferred.succeed(opened, undefined)),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(opened);
+      yield* TestClock.adjust("31 seconds");
+      assert.isUndefined(
+        watching.pollUnsafe(),
+        "the secondary host must survive the access recheck",
+      );
+      yield* Fiber.interrupt(watching);
+      assert.notEqual(one.share.id, two.share.id);
+      assert.notEqual(two.share.id, three.share.id);
+      for (const guest of [one, two, three]) {
+        const listener = { hostname: guest.share.host };
+        yield* guests
+          .check(guest.session)
+          .pipe(Effect.provideService(GuestShareService.AcceptingGuestRoute, listener));
+        assert.isTrue(
+          Exit.isFailure(
+            yield* guests.check(guest.session).pipe(
+              Effect.provideService(GuestShareService.AcceptingGuestRoute, {
+                hostname: hosts.find((host) => host !== listener.hostname)!,
+              }),
+              Effect.exit,
+            ),
+          ),
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* guests
+              .submit(
+                guest.session,
+                { shareId: guest === one ? two.share.id : one.share.id, text: "Review" },
+                [],
+              )
+              .pipe(
+                Effect.provideService(GuestShareService.AcceptingGuestRoute, listener),
+                Effect.exit,
+              ),
+          ),
+        );
+      }
+      assert.isTrue(
+        Exit.isFailure(
+          yield* Effect.exit(
+            guests.create({ threadId: one.id, hostname: "missing.test", route: "independent" }),
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provideService(
+        GuestShareService.IndependentGuestOrigins,
+        Stream.make(["https://a.example.test", "https://b.example.test"]),
+      ),
+    ),
+);
+
+it("retains the legacy listener and rejects overlapping or invalid listener entries", () => {
+  const legacy = { origin: "https://legacy.example.test", port: 5001 };
+  const fresh = { origin: "https://second.example.test", port: 5002 };
+  const registry = JSON.stringify({
+    version: 1,
+    hosts: [{ ...legacy, port: 5000 }, { ...fresh, port: 5001 }, { ...fresh, port: 3773 }, fresh],
+  });
+  assert.deepEqual(
+    [...IndependentGuestIngress.guestListeners(JSON.stringify(legacy), registry, 3773)],
+    [
+      [legacy.origin, 5001],
+      [fresh.origin, 5002],
+    ],
+  );
+});
 
 it.effect("spends an invite once and ends the guest stream when the owner stops sharing", () =>
   Effect.gen(function* () {

@@ -1095,6 +1095,7 @@ export const ServerConfig = Schema.Struct({
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   /** Present when the separate guest-only listener is ready on this environment. */
   independentGuestOrigin: Schema.optionalKey(Schema.String),
+  independentGuestOrigins: Schema.optionalKey(Schema.Array(Schema.String)),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and

@@ -8,6 +8,49 @@ vi.mock("electron", () => ({}));
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
+import { configure as configureGuestHost } from "./methods/guestHosts.ts";
+import { DesktopGuestHosts, ownsGuestPort } from "../app/DesktopGuestHosts.ts";
+import { DesktopEnvironment } from "../app/DesktopEnvironment.ts";
+
+it.effect(
+  "limits guest host setup to the installed local owner and validates the dedicated listener PID",
+  () =>
+    Effect.gen(function* () {
+      const configure = vi.fn(() =>
+        Effect.succeed({ configured: false, hostname: null, port: null, hosts: [] }),
+      );
+      const input = { hostname: "one.example.test" };
+      const invoke = (url: string, raw: unknown = input) =>
+        configureGuestHost
+          .handler(raw, { sender: { id: 1 }, senderFrame: { url } })
+          .pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(DesktopEnvironment, { platform: "win32", isPackaged: true }),
+                Layer.mock(DesktopGuestHosts, { configure }),
+              ),
+            ),
+          );
+      for (const url of [
+        "https://one.example.test/guest",
+        "t3code://app/guest",
+        "t3code-dev://app/",
+      ]) {
+        assert.isTrue(yield* Effect.isFailure(invoke(url)));
+      }
+      assert.isTrue(
+        yield* Effect.isFailure(invoke("t3code://app/settings/access", { apiToken: "synthetic" })),
+      );
+      assert.equal(configure.mock.calls.length, 0);
+      yield* invoke("t3code://app/settings/access");
+      assert.equal(configure.mock.calls.length, 1);
+      const sockets =
+        "  TCP    127.0.0.1:5100  0.0.0.0:0  LISTENING  721\n  TCP    0.0.0.0:5101  0.0.0.0:0  LISTENING  721";
+      assert.isTrue(ownsGuestPort(sockets, 5100, 721));
+      assert.isFalse(ownsGuestPort(sockets, 5101, 721));
+      assert.isFalse(ownsGuestPort(sockets, 5100, 722));
+    }),
+);
 
 it.effect("answers only the main window's top frame", () =>
   Effect.gen(function* () {

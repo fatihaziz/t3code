@@ -3711,6 +3711,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.close"),
+    expectedShareId: Schema.optionalKey(GuestShareId),
     commandId: CommandId,
     threadId: ThreadId,
   }),
@@ -4208,6 +4209,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.open"),
+    expectedShareId: Schema.optionalKey(Schema.NullOr(GuestShareId)),
     commandId: CommandId,
     threadId: ThreadId,
     shareId: GuestShareId,

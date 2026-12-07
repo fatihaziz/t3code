@@ -3,6 +3,11 @@ import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
+import * as Stream from "effect/Stream";
+import * as Scope from "effect/Scope";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -12,6 +17,91 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "e
 import * as Mime from "effect/http/Mime";
 import { AcceptingGuestRoute } from "./GuestShareService.ts";
 import * as GuestHttp from "./http.ts";
+import { parseIndependentGuestConfig } from "../config.ts";
+
+const decodeRegistry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      hosts: Schema.Array(Schema.Unknown),
+    }),
+  ),
+);
+
+export function guestListeners(legacy: string, registry: string, ownerPort: number) {
+  const entries = decodeRegistry(registry);
+  const hosts = new Map<string, number>();
+  const ports = new Set<number>();
+  for (const raw of [
+    legacy,
+    ...Option.getOrElse(entries, () => ({ hosts: [] })).hosts.map((entry) => JSON.stringify(entry)),
+  ]) {
+    const config = parseIndependentGuestConfig(raw, ownerPort);
+    if (!config || hosts.has(config.origin) || ports.has(config.port)) continue;
+    hosts.set(config.origin, config.port);
+    ports.add(config.port);
+  }
+  return hosts;
+}
+
+export const supervise = Effect.fn("guest.superviseListeners")(function* (
+  stateDir: string,
+  ownerPort: number,
+  staticDir: string,
+  origins: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const scope = yield* Effect.scope;
+  const active = new Map<string, { port: number; scope: Scope.Closeable }>();
+  const read = (name: string) =>
+    fs.readFileString(path.join(stateDir, name)).pipe(Effect.orElseSucceed(() => ""));
+  const refresh = Effect.gen(function* () {
+    const [legacy, registry] = yield* Effect.all([
+      read("guest-ingress.json"),
+      read("guest-hosts.json"),
+    ]);
+    const wanted = guestListeners(legacy, registry, ownerPort);
+    for (const [origin, listener] of active) {
+      if (wanted.get(origin) === listener.port) continue;
+      active.delete(origin);
+      yield* Scope.close(listener.scope, Exit.void);
+    }
+    for (const [origin, port] of wanted) {
+      if (active.has(origin)) continue;
+      const child = yield* Scope.fork(scope);
+      const result = yield* serve({ origin, port }, staticDir).pipe(
+        Scope.provide(child),
+        Effect.exit,
+      );
+      if (Exit.isSuccess(result)) active.set(origin, { port, scope: child });
+      else {
+        yield* Scope.close(child, Exit.void);
+        yield* Effect.logWarning("Could not bind guest listener", { origin, port });
+      }
+    }
+    const ready = [...wanted.keys()].filter((origin) => active.has(origin));
+    const previous = yield* SubscriptionRef.get(origins);
+    if (
+      previous.length !== ready.length ||
+      ready.some((origin, index) => origin !== previous[index])
+    ) {
+      yield* SubscriptionRef.set(origins, ready);
+    }
+  });
+  const watching = yield* Deferred.make<void>();
+  const events = fs
+    .watch(stateDir, { onReady: () => Deferred.doneUnsafe(watching, Exit.void) })
+    .pipe(
+      Stream.filter((event) =>
+        ["guest-ingress.json", "guest-hosts.json"].includes(path.basename(event.path)),
+      ),
+      Stream.debounce("100 millis"),
+    );
+  yield* Stream.merge(Stream.fromEffect(Deferred.await(watching)), events).pipe(
+    Stream.runForEach(() => refresh),
+  );
+});
 
 const GuestBuildManifest = Schema.fromJsonString(
   Schema.Record(
@@ -75,6 +165,7 @@ export const serve = Effect.fn("guest.serveIndependent")(function* (
       contentType: "text/html; charset=utf-8",
       headers: {
         "cache-control": "no-store",
+        "x-t3-guest-origin": config.origin,
         "referrer-policy": "no-referrer",
         "content-security-policy": "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       },
@@ -111,7 +202,9 @@ export const serve = Effect.fn("guest.serveIndependent")(function* (
         request.headers.origin !== undefined &&
         request.headers.origin !== config.origin
           ? Effect.succeed(HttpServerResponse.empty({ status: 403 }))
-          : Effect.provideService(handler, AcceptingGuestRoute, "independent"),
+          : Effect.provideService(handler, AcceptingGuestRoute, {
+              hostname: new URL(config.origin).host,
+            }),
       ),
   }).pipe(Layer.provide(Layer.succeed(HttpServer.HttpServer, server)), Layer.fresh, Layer.build);
   return server.address;

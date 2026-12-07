@@ -112,6 +112,12 @@ export function decideGuestShareCommand(input: {
 
   switch (command.type) {
     case "thread.guest-share.open": {
+      if (
+        command.expectedShareId !== undefined &&
+        command.expectedShareId !== (share?.id ?? null)
+      ) {
+        return Result.fail("The current guest link changed. Reopen sharing to continue.");
+      }
       if (thread.archivedAt !== null) return Result.fail("Archived threads cannot be shared.");
       if (share?.messages.some((message) => message.status === "pending")) {
         return Result.fail("Answer or dismiss waiting guest messages before replacing this link.");
@@ -127,6 +133,8 @@ export function decideGuestShareCommand(input: {
       });
     }
     case "thread.guest-share.close":
+      if (command.expectedShareId !== undefined && command.expectedShareId !== share?.id)
+        return Result.fail("The current guest link changed. Reopen sharing to continue.");
       return share === null ? Result.succeed(thread) : withShare(null);
     case "thread.guest-share.redeem": {
       if (share === null || share.id !== command.shareId || isExpired(share, now)) {

@@ -62,6 +62,9 @@ export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefi
 export const GuestShareCreateInput = Schema.Struct({
   threadId: ThreadId,
   route: Schema.optionalKey(GuestShareRoute),
+  hostname: Schema.optionalKey(TrimmedNonEmptyString),
+  expectedShareId: Schema.optionalKey(Schema.NullOr(GuestShareId)),
+  reuseExisting: Schema.optionalKey(Schema.Boolean),
 });
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
