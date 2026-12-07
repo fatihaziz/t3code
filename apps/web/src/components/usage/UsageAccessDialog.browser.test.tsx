@@ -131,7 +131,8 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
               kind: "weekly",
               label: "Weekly",
               usedPercent: 17,
-              resetsAt: "2026-10-25T18:00:00.000Z",
+              windowDurationMins: 10080,
+              resetsAt: "2026-11-01T04:00:00.000Z",
             },
           ],
         },
@@ -145,11 +146,23 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
   const meter = screen.getByRole("meter", { name: "Weekly" });
   await expect.element(meter).toHaveAttribute("aria-valuenow", "83");
   const track = meter.element();
-  const width = track.getBoundingClientRect().width;
+  const { left, width } = track.getBoundingClientRect();
   expect(width).toBeGreaterThan(0);
-  expect(track.firstElementChild!.getBoundingClientRect().width / width).toBeCloseTo(0.83, 2);
+  const fill = track.querySelector<HTMLElement>('[style*="width: 83%"]')!;
+  const stripes = track.querySelector<HTMLElement>('[style*="repeating-linear-gradient"]')!;
+  const tick = track.querySelector<HTMLElement>('span[style*="left:"]')!;
+  expect(fill.getBoundingClientRect().width / width).toBeCloseTo(0.83, 2);
+  expect(stripes.getBoundingClientRect().width / width).toBeCloseTo(0.17, 2);
+  const line = tick.getBoundingClientRect();
+  expect((line.left + line.width / 2 - left) / width).toBeCloseTo(0.93, 2);
+  expect(line.height).toBeGreaterThan(0);
+  await expect
+    .element(meter)
+    .toHaveAttribute("aria-valuetext", "83% left · 93% of the window left");
   await expect.element(screen.getByText("83%", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("↻ 2h 0m", { exact: true })).toBeVisible();
+  const badge = screen.getByText("↻ 6d 12h", { exact: true });
+  await expect.element(badge).toBeVisible();
+  expect(badge.element().getBoundingClientRect().right).toBeLessThan(line.left);
   await expect.element(screen.getByText("Session", { exact: true })).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("heading", { name: "Codex", exact: true }))
@@ -162,6 +175,23 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
     .element(screen.getByText("View usage in ChatGPT with your connected account."))
     .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Manage usage" })).toBeVisible();
+  await screen.rerender(
+    limits({
+      ...source,
+      quotaAccounts: [
+        {
+          id: "local",
+          label: "cli@example.test · Pro",
+          windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 20 }],
+        },
+      ],
+    }),
+  );
+  const untimed = screen.getByRole("meter", { name: "Session" });
+  await expect.element(untimed).toHaveAttribute("aria-valuenow", "80");
+  expect(
+    untimed.element().querySelector('[style*="repeating-linear-gradient"], span[style*="left:"]'),
+  ).toBeNull();
   await screen.rerender(limits({ ...source, error: "No subscription limits reported." }));
   await expect.element(screen.getByRole("meter")).not.toBeInTheDocument();
   await expect
