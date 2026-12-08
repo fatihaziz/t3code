@@ -1,7 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
   CommandId,
   EnvironmentId,
+  GuestShareId,
   MessageId,
   RunId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -24,7 +30,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
@@ -41,6 +47,14 @@ import {
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+
+const sessions = Atom.family((_id: EnvironmentId) =>
+  Atom.make<AsyncResult.AsyncResult<AuthSessionState, never>>(AsyncResult.initial()),
+);
+vi.mock("./session.ts", async (original) => ({
+  ...(await original<typeof import("./session.ts")>()),
+  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
+}));
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
@@ -272,6 +286,61 @@ describe("history loading", () => {
     }),
   );
 });
+
+it.effect.each(["approve", "close"] as const)(
+  "dispatches guest share %s only with all three grants on this environment",
+  (decision) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const shareId = GuestShareId.make("invited");
+      const run = () =>
+        decision === "approve"
+          ? h.commands.approveGuestShare.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, shareId },
+            })
+          : h.commands.closeGuestShare.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, expectedShareId: shareId },
+            });
+      const required = [
+        AuthAccessWriteScope,
+        AuthOrchestrationOperateScope,
+        AuthOrchestrationReadScope,
+      ];
+      h.registry.mount(sessions(ENVIRONMENT_ID));
+      const grant = (permissions: typeof required) =>
+        h.registry.set(
+          sessions(ENVIRONMENT_ID),
+          AsyncResult.success({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "test",
+            },
+            scopes: permissions,
+            permissions,
+          }),
+        );
+      for (const missing of required) {
+        grant(required.filter((scope) => scope !== missing));
+        expect(yield* run().pipe(Effect.flip)).toMatchObject({ requiredScope: missing });
+      }
+      expect(yield* Queue.size(h.requests)).toBe(0);
+      grant(required);
+      const submitted = yield* Effect.forkChild(run(), { startImmediately: true });
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: `thread.guest-share.${decision}`,
+        threadId: THREAD_ID,
+        ...(decision === "approve" ? { shareId } : { expectedShareId: shareId }),
+      });
+      yield* Deferred.succeed(request.reply, { sequence: 20 });
+      expect(yield* Fiber.join(submitted)).toEqual({ sequence: 20 });
+    }),
+);
 
 describe("interrupt turn", () => {
   // A stale cached item has nothing left to interrupt, so the server can reject Stop.

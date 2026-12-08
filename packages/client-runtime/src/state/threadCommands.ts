@@ -25,6 +25,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
+  withEnvironmentRpcPermissions,
   environmentConnectionAtom,
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
@@ -285,13 +286,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     approveGuestShare: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:approve-guest-share",
-      execute: approveGuestShare,
+      execute: (input: Parameters<typeof approveGuestShare>[0], registry) =>
+        approveGuestShare(input).pipe(withEnvironmentRpcPermissions(runtime, registry)),
       scheduler,
       concurrency,
     }),
     closeGuestShare: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:close-guest-share",
-      execute: closeGuestShare,
+      execute: (input: Parameters<typeof closeGuestShare>[0], registry) =>
+        closeGuestShare(input).pipe(withEnvironmentRpcPermissions(runtime, registry)),
       scheduler,
       concurrency,
     }),
