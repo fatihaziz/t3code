@@ -4,6 +4,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -73,5 +74,44 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+});
+
+describe("T3 session hygiene and handoff instructions", () => {
+  it("stays under Codex's 4,000-byte per-section cap and reaches every provider builder", () => {
+    for (const nativeSubagents of [true, false]) {
+      const sections = t3CodeOrchestrationSections(nativeSubagents);
+      for (const section of sections) {
+        assert.isAtMost(Buffer.byteLength(section, "utf8"), 4_000);
+      }
+      const hygiene = sections.find((section) =>
+        section.startsWith("### Session hygiene and handoff"),
+      );
+      assert.isDefined(hygiene);
+      assert.include(hygiene, "180K–200K");
+      assert.include(hygiene, "Technical decisions");
+      assert.include(hygiene, "git diff");
+      assert.include(hygiene, "Ghost Reverts");
+    }
+
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "### Session hygiene and handoff");
+    assert.include(t3OrchestrationSystemPrompt(true, false), "### Session hygiene and handoff");
+    assert.include(
+      t3AcpPromptWithInstructions({
+        prompt: "Continue.",
+        state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false },
+      }),
+      "### Session hygiene and handoff",
+    );
+    assert.include(
+      t3OrchestrationPrompt({
+        prompt: "Continue.",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        orchestrationDelivered: false,
+        deviceInstructionsDelivered: false,
+      }),
+      "### Session hygiene and handoff",
+    );
   });
 });

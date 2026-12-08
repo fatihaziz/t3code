@@ -1,5 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { formatContextWindowTokens } from "~/lib/contextWindow";
+import { parseEfficientContextLimitInput } from "~/lib/contextRotation";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -531,6 +534,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt`Render math`]
       : []),
+    ...(settings.efficientContextLimitTokens !==
+    DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens
+      ? [gt`Efficient context limit`]
+      : []),
     ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
       ? [gt`Panel animations`]
       : []),
@@ -730,6 +737,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
+      efficientContextLimitTokens: DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
@@ -2038,6 +2046,16 @@ export function ThreadsSettingsPanel() {
       <ProjectDefaultsSettings category="general" />
 
       {!isProjectScope ? (
+        <SettingsSection id="context" title={gt`Context`}>
+          <EfficientContextLimitRow
+            settingProps={setting("efficient-context-limit")}
+            value={settings.efficientContextLimitTokens}
+            onChange={(next) => updateSettings({ efficientContextLimitTokens: next })}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>
           <SnoozePresetsRow />
         </SettingsSection>
@@ -2577,5 +2595,88 @@ export function AboutSettingsPanel() {
         />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function EfficientContextLimitRow({
+  settingProps,
+  value,
+  onChange,
+}: {
+  readonly settingProps: { readonly id: string; readonly title: string };
+  readonly value: number | null;
+  readonly onChange: (next: number | null) => void;
+}) {
+  const gt = useGT();
+  const formattingLocale = useFormattingLocale();
+  const formatted = value !== null ? formatContextWindowTokens(value, formattingLocale) : "";
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+
+  const displayed = draft ?? formatted;
+
+  const commit = (raw: string, revertOnInvalid: boolean) => {
+    const parsed = parseEfficientContextLimitInput(raw);
+    if (!parsed.ok) {
+      if (revertOnInvalid) {
+        setDraft(null);
+        setInvalid(false);
+      } else {
+        setInvalid(true);
+      }
+      return;
+    }
+    setDraft(null);
+    setInvalid(false);
+    if (parsed.value !== value) {
+      onChange(parsed.value);
+    }
+  };
+
+  return (
+    <SettingsRow
+      {...settingProps}
+      description={gt`Warn and offer a handoff summary before context reaches this limit, avoiding compaction drain and Ghost Reverts. Enter 20k–1m (for example 180k), or leave empty to turn off.`}
+      resetAction={
+        value !== DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset efficient context limit to default`}
+            onClick={() => {
+              setDraft(null);
+              setInvalid(false);
+              onChange(DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens);
+            }}
+          />
+        ) : null
+      }
+      control={
+        <Input
+          size="sm"
+          className="w-28 text-end"
+          value={displayed}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (invalid) setInvalid(false);
+          }}
+          onBlur={() => {
+            if (draft !== null) commit(draft, true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit(displayed, false);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setDraft(null);
+              setInvalid(false);
+            }
+          }}
+          placeholder={gt`Off`}
+          spellCheck={false}
+          aria-label={gt`Efficient context limit`}
+          aria-invalid={invalid || undefined}
+        />
+      }
+    />
   );
 }
