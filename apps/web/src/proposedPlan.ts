@@ -1,7 +1,9 @@
 import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { msg } from "gt-react";
+import type { OrchestrationV2RunAttempt, PlanId, RunId } from "@t3tools/contracts";
 
 import { m, type MessageResolver } from "./i18n/messages";
+import type { TimelineEntry } from "./session-logic";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
   planMarkdown: string,
@@ -73,6 +75,63 @@ function sanitizePlanFileSegment(input: string): string {
 }
 
 export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
+
+export interface PlanReply {
+  readonly rowId: string;
+  readonly markdown: string;
+  readonly planId?: PlanId;
+}
+
+export function findPlanReply(
+  entries: ReadonlyArray<TimelineEntry>,
+  runId: RunId,
+  attempt: OrchestrationV2RunAttempt | undefined,
+): PlanReply | null {
+  const proposal = entries.findLast(
+    (entry) =>
+      entry.kind === "proposed-plan" &&
+      entry.proposedPlan.runId === runId &&
+      entry.projectedItem?.visibility === "local" &&
+      (!attempt || entry.attempt?.id === attempt.id),
+  );
+  if (proposal?.kind === "proposed-plan") {
+    const plan = proposal.proposedPlan;
+    const item = proposal.projectedItem?.item;
+    return item?.type === "proposed_plan" &&
+      item.status === "completed" &&
+      !item.streaming &&
+      plan.status === "active" &&
+      plan.planMarkdown.trim()
+      ? { rowId: proposal.id, markdown: plan.planMarkdown, planId: plan.id }
+      : null;
+  }
+  if (attempt?.startedModes?.interactionMode !== "plan" || attempt.status !== "completed")
+    return null;
+  let fallback: PlanReply | null = null;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]!;
+    if (
+      entry.kind !== "message" ||
+      entry.attempt?.id !== attempt.id ||
+      entry.projectedItem?.visibility !== "local"
+    )
+      continue;
+    const item = entry.projectedItem.item;
+    if (
+      item.type === "assistant_message" &&
+      item.runId === runId &&
+      item.status === "completed" &&
+      !item.streaming &&
+      item.delivery !== "async" &&
+      (item.providerThreadId === null || item.providerThreadId === attempt.providerThreadId) &&
+      entry.message.text.trim().length > 0
+    ) {
+      if (item.phase === "final_answer") return { rowId: entry.id, markdown: entry.message.text };
+      if (item.phase === undefined) fallback ??= { rowId: entry.id, markdown: entry.message.text };
+    }
+  }
+  return fallback;
+}
 
 export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {
   const title = proposedPlanTitle(planMarkdown);

@@ -254,6 +254,11 @@ export interface FakeThread {
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly interactionMode?: OrchestrationV2ThreadShell["interactionMode"];
+  readonly runtimeMode?: OrchestrationV2ThreadShell["runtimeMode"];
+  readonly attempts?: OrchestrationV2ThreadProjection["attempts"];
+  readonly nodes?: OrchestrationV2ThreadProjection["nodes"];
+  readonly plans?: OrchestrationV2ThreadProjection["plans"];
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
 }
@@ -296,8 +301,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
-    runtimeMode: "full-access",
-    interactionMode: "default",
+    runtimeMode: thread.runtimeMode ?? "full-access",
+    interactionMode: thread.interactionMode ?? "default",
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
@@ -373,15 +378,15 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       deletedAt: thread.deleted ? AT : null,
     },
     runs: [...thread.runs],
-    attempts: [],
-    nodes: [],
+    attempts: thread.attempts ?? [],
+    nodes: thread.nodes ?? [],
     subagents: [],
     providerSessions: [],
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
     messages: [],
-    plans: [],
+    plans: thread.plans ?? [],
     turnItems: [...thread.items],
     checkpointScopes: [],
     checkpoints: [],

@@ -52,6 +52,14 @@ Shortcuts while a turn is running:
 
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
 
+## Respond to a plan
+
+On web and desktop, **Accept** below the latest Plan reply starts implementation
+in the same thread with its current permissions. **Rethink** asks the agent for
+another plan. To request a specific change, type it in the regular composer and
+send it. To leave planning without sending a message, open the model picker
+and turn off **Plan**.
+
 ## Queue messages offline on mobile
 
 Mobile keeps local copies of draft attachments so you can preview them and queue messages offline. Uploads resume on reconnect, and drafts/queued messages survive app restarts and T3 Connect sign-out (restored when signing back into the same account).

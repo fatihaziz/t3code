@@ -117,6 +117,7 @@ export type TimelineEntry = (
       readonly kind: "proposed-plan";
       readonly createdAt: string;
       readonly proposedPlan: ProposedPlan;
+      readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
     }
   | {
       readonly id: string;
@@ -720,6 +721,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "proposed-plan",
         createdAt,
+        projectedItem: row,
         historyOrdinal: item.ordinal,
         proposedPlan,
         ...attemptMetadata,

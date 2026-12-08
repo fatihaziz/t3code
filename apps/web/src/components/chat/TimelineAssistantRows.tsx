@@ -13,7 +13,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { CheckIcon, GitForkIcon, ReplyIcon, RotateCcwIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -31,6 +31,28 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+function PlanReplyActions({ rowId }: { rowId: string }) {
+  const { planReply } = use(TimelineRowCtx);
+  if (planReply?.rowId !== rowId) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      <Button type="button" size="sm" onClick={() => planReply.onAction("accept", planReply)}>
+        <CheckIcon aria-hidden="true" />
+        <T>Accept</T>
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => planReply.onAction("rethink", planReply)}
+      >
+        <RotateCcwIcon aria-hidden="true" />
+        <T>Rethink</T>
+      </Button>
+    </div>
+  );
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -91,6 +113,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        <PlanReplyActions rowId={row.id} />
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
@@ -375,6 +398,7 @@ export function ProposedPlanTimelineRow({
           listRef: ctx.listRef,
         }}
       />
+      <PlanReplyActions rowId={row.id} />
     </div>
   );
 }

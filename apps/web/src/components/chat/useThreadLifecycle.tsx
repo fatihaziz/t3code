@@ -20,6 +20,7 @@ import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  type PlanId,
   type EnvironmentId,
   type ProviderDriverKind,
   type ScopedThreadRef,
@@ -548,12 +549,26 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     messages,
   );
 
-  const sendStandaloneCommand = async (text: string, failureMessage: string) => {
+  const sendStandaloneCommand = async (
+    text: string,
+    failureMessage: string,
+    planAction?: { interactionMode: ProviderInteractionMode; planId?: PlanId },
+  ) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
     const context = composerRef.current?.getSendContext();
     if (!context?.providerAvailable) return;
+    if (
+      planAction &&
+      (context.interactionMode !== "plan" ||
+        composerRef.current?.validateProviderInput(text) !== true)
+    )
+      return;
 
     const threadId = activeThread.id;
+    const interactionMode = planAction?.interactionMode ?? context.interactionMode;
+    // Mode and message are separate commands. A refused Accept must leave the next typed send in Plan.
+    if (planAction?.interactionMode === "default")
+      useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, "plan");
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
@@ -578,7 +593,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       createdAt,
       ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
       runtimeMode,
-      interactionMode: context.interactionMode,
+      interactionMode,
     });
     const result =
       settingsResult._tag === "Failure"
@@ -590,7 +605,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
               message: { messageId, role: "user", text, attachments: [] },
               modelSelection: context.selectedModelSelection,
               runtimeMode,
-              interactionMode: context.interactionMode,
+              interactionMode,
+              ...(planAction ? { dispatchMode: "start" as const } : {}),
+              ...(planAction?.planId
+                ? { sourceProposedPlan: { threadId, planId: planAction.planId } }
+                : {}),
               createdAt,
             },
           });
@@ -605,6 +624,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         setThreadError(threadId, thrownErrorMessage(error, m) ?? failureMessage);
       }
     } else {
+      if (planAction?.interactionMode === "default")
+        useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, interactionMode);
       clearUsageLimitsFor(routeThreadKey);
     }
     sendInFlightRef.current = false;

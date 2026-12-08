@@ -1,7 +1,18 @@
 import stylesheet from "~/index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  PlanId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -31,6 +42,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -631,6 +643,277 @@ it("starts a swarm from an empty Hive by prefilling the existing draft", async (
   await expect.element(editor).toHaveTextContent("/swarm Inspect this change");
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
+
+const planTable = "| Step | File |\n| --- | --- |\n| Check imports | module.ts |";
+const formalMarkdown = "# Proposed change\n\n1. Update the module.";
+
+function settledPlan(name: string, formal = false) {
+  const history = threadWithHistory(name, 2);
+  const latest = history.runs[1]!;
+  const rootNodeId = NodeId.make(name + "-root");
+  const attempt = {
+    id: RunAttemptId.make(name + "-attempt"),
+    runId: latest.id,
+    rootNodeId,
+    attemptOrdinal: 1,
+    providerInstanceId: latest.providerInstanceId,
+    providerThreadId: ProviderThreadId.make(name),
+    providerTurnId: null,
+    reason: "initial",
+    status: "completed",
+    startedAt: latest.startedAt,
+    completedAt: latest.completedAt,
+    startedModes: { interactionMode: "plan", runtimeMode: "approval-required" },
+  } as const;
+  const note = {
+    ...assistantItem(history.id, latest.id, name + "-note", 3, "Checking the module."),
+    nodeId: NodeId.make(name + "-note"),
+    phase: "commentary",
+  } as const;
+  const final = {
+    ...assistantItem(history.id, latest.id, name + "-final", 4, planTable),
+    nodeId: NodeId.make(name + "-final"),
+    phase: "final_answer",
+  } as const;
+  const planId = PlanId.make(name + "-plan");
+  const proposal = {
+    ...final,
+    type: "proposed_plan",
+    id: TurnItemId.make(name + "-proposal"),
+    ordinal: 5,
+    nodeId: NodeId.make(name + "-proposal"),
+    planId,
+    markdown: formalMarkdown,
+  } as const;
+  const thread: FakeThread = {
+    ...history,
+    interactionMode: "plan",
+    runtimeMode: "approval-required",
+    runs: [history.runs[0]!, { ...latest, activeAttemptId: attempt.id }],
+    attempts: [attempt],
+    nodes: [note, final, ...(formal ? [proposal] : [])].map((item) => ({
+      id: item.nodeId,
+      threadId: history.id,
+      runId: latest.id,
+      parentNodeId: rootNodeId,
+      rootNodeId,
+      kind: item.type === "assistant_message" ? "assistant_message" : "plan",
+      status: "completed",
+      countsForRun: true,
+      providerThreadId: attempt.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: latest.startedAt,
+      completedAt: latest.completedAt,
+    })),
+    items: [...history.items.slice(0, -1), note, final, ...(formal ? [proposal] : [])],
+    plans: formal
+      ? [
+          {
+            id: planId,
+            threadId: history.id,
+            runId: latest.id,
+            nodeId: proposal.nodeId,
+            kind: "proposed_plan",
+            status: "active",
+            markdown: formalMarkdown,
+          },
+        ]
+      : [],
+  };
+  return { thread, latest, final, attempt, planId };
+}
+
+async function mountPlanThread(thread: FakeThread) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  return render(<AppRoot router={router} />, { router: false });
+}
+
+it.each(["Accept", "Accept proposal", "Rethink", "Feedback"] as const)(
+  "a reopened Plan reply handles %s in the current thread with the existing permissions",
+  async (action) => {
+    const formal = action === "Accept proposal";
+    const { thread, final, planId } = settledPlan("plan-" + action.replace(" ", "-"), formal);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    await using _app = await mountPlanThread(thread);
+    const accept = page.getByRole("button", { name: "Accept", exact: true });
+    const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+    await expect.element(rethink).toBeVisible();
+    expect(accept.elements()).toHaveLength(1);
+    expect(rethink.elements()).toHaveLength(1);
+    const row = accept.element().closest("[data-timeline-row-kind]");
+    expect(row?.getAttribute("data-timeline-row-kind")).toBe(formal ? "proposed-plan" : "message");
+    if (!formal) expect(row?.getAttribute("data-message-id")).toBe(final.messageId);
+    const editor = page.getByTestId("composer-editor");
+    await editor.click();
+    await insertText("Keep the public API");
+    if (action === "Feedback") {
+      await userEvent.keyboard("{Enter}");
+    } else {
+      using _uploads = acceptAttachmentUploads();
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "saved.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+      const button = (action === "Rethink" ? rethink : accept).element();
+      if (!(button instanceof HTMLButtonElement)) throw new Error("Expected a plan action button");
+      await act(() => {
+        button.click();
+        button.click();
+      });
+    }
+    const sends = () =>
+      dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    const message = sends()[0]!;
+    expect(message).toMatchObject({ threadId: thread.id, attachments: [] });
+    const modes = dispatchedCommands().filter(
+      (command) => command.type === "thread.interaction-mode.set",
+    );
+    expect(
+      dispatchedCommands().filter((command) => command.type === "thread.runtime-mode.set"),
+    ).toEqual([]);
+    if (action.startsWith("Accept")) {
+      expect(message.text).toBe(
+        "PLEASE IMPLEMENT THIS PLAN:\n" + (formal ? formalMarkdown : planTable),
+      );
+      expect(message.sourcePlanRef).toEqual(formal ? { threadId: thread.id, planId } : undefined);
+      expect(modes.map((command) => command.interactionMode)).toEqual(["default"]);
+      await vi.waitFor(() =>
+        expect(
+          useComposerDraftStore
+            .getState()
+            .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))?.interactionMode,
+        ).toBe("default"),
+      );
+      expect(dispatchedCommands().indexOf(modes[0]!)).toBeLessThan(
+        dispatchedCommands().indexOf(message),
+      );
+    } else {
+      expect(modes).toEqual([]);
+      expect(message.sourcePlanRef).toBeUndefined();
+      if (action === "Feedback") expect(message.text).toBe("Keep the public API");
+      else expect(message.text).toMatch(/revised plan.*do not implement/i);
+    }
+    if (action !== "Feedback") {
+      expect(editor.element().textContent).toContain("Keep the public API");
+      await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+    }
+  },
+);
+
+it("turning Plan off dismisses reply actions without dispatching", async () => {
+  const { thread } = settledPlan("exit-plan");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await mountPlanThread(thread);
+  const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+  await expect.element(rethink).toBeVisible();
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("Expected model picker");
+  await userEvent.click(picker);
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(rethink).not.toBeInTheDocument();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+});
+
+it.each(["running", "failed", "default", "user_input", "command"] as const)(
+  "a %s turn keeps the Plan reply actions out of the timeline",
+  async (state) => {
+    const { thread, latest, attempt, final } = settledPlan("blocked-plan-" + state);
+    const fixture = { ...thread };
+    if (state === "running" || state === "failed") {
+      fixture.runs = [thread.runs[0]!, { ...thread.runs[1]!, status: state }];
+    } else if (state === "default") {
+      fixture.attempts = [
+        { ...attempt, startedModes: { ...attempt.startedModes, interactionMode: "default" } },
+      ];
+    } else {
+      const requestId = RuntimeRequestId.make(state);
+      fixture.runtimeRequests = [
+        {
+          id: requestId,
+          kind: state,
+          status: "pending",
+          nodeId: attempt.rootNodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          responseCapability: { type: "message" },
+          createdAt: latest.requestedAt,
+          resolvedAt: null,
+        },
+      ];
+      const base = {
+        ...final,
+        id: TurnItemId.make(state),
+        ordinal: 5,
+        requestId,
+        nodeId: attempt.rootNodeId,
+      };
+      fixture.items = [
+        ...thread.items,
+        state === "command"
+          ? {
+              ...base,
+              type: "approval_request",
+              requestKind: "command",
+              prompt: "Check the module?",
+            }
+          : {
+              ...base,
+              type: "user_input_request",
+              questions: [
+                {
+                  id: "q",
+                  header: "Module",
+                  question: "Which module?",
+                  options: [{ label: "Core", description: "Core module" }],
+                  multiSelect: false,
+                },
+              ],
+            },
+      ];
+    }
+    using _environment = installFakeEnvironment([fixture], { acceptCommands: true });
+    await using _app = await mountPlanThread(fixture);
+    await expect.element(page.getByText("Check imports", { exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: "Rethink", exact: true }).elements()).toHaveLength(0);
+    if (state === "user_input")
+      await expect.element(page.getByText("Which module?").first()).toBeVisible();
+    if (state === "command")
+      await expect.element(page.getByText("Check the module?").first()).toBeVisible();
+    if (state === "running") {
+      await page.getByTestId("composer-editor").click();
+      await insertText("Include the tests in the plan");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(dispatchedCommands()).toContainEqual(
+          expect.objectContaining({
+            type: "message.dispatch",
+            threadId: thread.id,
+            text: "Include the tests in the plan",
+          }),
+        ),
+      );
+      expect(
+        dispatchedCommands().some((command) => command.type === "thread.interaction-mode.set"),
+      ).toBe(false);
+    }
+  },
+);
 
 it("/plan switches the picker and sends the task in provider plan mode", async () => {
   const thread = threadWithHistory("plan-command", 1);
