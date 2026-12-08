@@ -894,9 +894,19 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
-export const TurnSpeedOption = Schema.Union([
+const SpeedSelection = Schema.Union([
   Schema.Struct({ id: Schema.Literal("serviceTier"), value: TrimmedNonEmptyString }),
   Schema.Struct({ id: Schema.Literal("fastMode"), value: Schema.Boolean }),
+]);
+export const TurnSpeedOption = Schema.Union([
+  SpeedSelection,
+  Schema.Struct({
+    effort: Schema.Struct({
+      id: Schema.Literals(["reasoningEffort", "effort", "thinking", "variant"]),
+      value: TrimmedNonEmptyString,
+    }),
+    speed: Schema.optional(SpeedSelection),
+  }),
 ]);
 export type TurnSpeedOption = typeof TurnSpeedOption.Type;
 

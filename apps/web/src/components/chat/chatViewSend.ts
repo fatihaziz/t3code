@@ -424,6 +424,7 @@ export function resolveMultipleModelTargets(input: {
       selection.model,
       provider.models,
       input.submissionIntent,
+      selection.instanceId,
     );
     return {
       ...(turnSpeed ? { turnSpeed } : {}),

@@ -867,7 +867,13 @@ it.effect("sends a selected held message once and preserves the remaining queue 
           text,
           attachments: [],
           modelSelection: runSelection,
-          turnSpeed: text === "selected" ? { id: "serviceTier", value: "priority" } : undefined,
+          turnSpeed:
+            text === "selected"
+              ? {
+                  speed: { id: "serviceTier", value: "priority" },
+                  effort: { id: "effort", value: "max" },
+                }
+              : undefined,
           dispatchMode: { type: "queue_after_active" },
           createdBy: "user",
           creationSource: "web",
@@ -922,7 +928,10 @@ it.effect("sends a selected held message once and preserves the remaining queue 
       assert.equal(started[1]?.message.messageId, selected.userMessageId);
       assert.deepEqual(started[1]?.modelSelection, {
         ...runSelection,
-        options: [...runSelection.options, { id: "serviceTier", value: "priority" }],
+        options: [
+          { id: "effort", value: "max" },
+          { id: "serviceTier", value: "priority" },
+        ],
       });
       assert.deepEqual(after.thread.modelSelection, runSelection);
       assert.deepEqual(steered, []);

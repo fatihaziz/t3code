@@ -452,6 +452,15 @@ it("sends the draft once at the fastest speed, then sends normally and leaves th
                   { id: "ultrafast", label: "Ultrafast" },
                 ],
               },
+              {
+                id: "reasoningEffort",
+                type: "select",
+                label: "Reasoning",
+                options: [
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "ultra", label: "Ultra" },
+                ],
+              },
             ],
           },
         })),
@@ -477,7 +486,10 @@ it("sends the draft once at the fastest speed, then sends normally and leaves th
   await vi.waitFor(() => expect(sends()).toHaveLength(1));
   expect(sends()[0]).toMatchObject({
     text: "Speed draft",
-    turnSpeed: { id: "serviceTier", value: "ultrafast" },
+    turnSpeed: {
+      speed: { id: "serviceTier", value: "ultrafast" },
+      effort: { id: "reasoningEffort", value: "ultra" },
+    },
   });
   await expect.element(editor).toHaveTextContent("");
   await userEvent.click(editor);

@@ -20,9 +20,16 @@ export function withTurnSpeed(
   speed: TurnSpeedOption | undefined,
 ): ModelSelection {
   if (!speed) return selection;
+  const overrides =
+    "effort" in speed ? [speed.effort, ...(speed.speed ? [speed.speed] : [])] : [speed];
   return {
     ...selection,
-    options: [...(selection.options ?? []).filter((option) => option.id !== speed.id), speed],
+    options: [
+      ...(selection.options ?? []).filter(
+        (option) => !overrides.some((override) => override.id === option.id),
+      ),
+      ...overrides,
+    ],
   };
 }
 

@@ -65,20 +65,48 @@ it("chooses the fastest advertised speed only for a speed submission", () => {
   const ultra = { id: "ultrafast", label: "Ultrafast" };
   const speeds = (choices: (typeof fast)[]) =>
     modelWith([selectDescriptor("serviceTier", choices)]);
+  const instance = ProviderInstanceId.make("codex");
+  const fastest = (models: ReadonlyArray<ServerProviderModel>) =>
+    composerTurnSpeed(PROVIDER, MODEL, models, "fastest", instance);
+  expect(fastest(speeds([standard, fast, ultra]))).toEqual({
+    id: "serviceTier",
+    value: "ultrafast",
+  });
+  expect(fastest(speeds([standard, fast]))).toEqual({ id: "serviceTier", value: "priority" });
   expect(
-    composerTurnSpeed(PROVIDER, MODEL, speeds([standard, fast, ultra]), "fastest")?.value,
-  ).toBe("ultrafast");
-  expect(composerTurnSpeed(PROVIDER, MODEL, speeds([standard, fast]), "fastest")?.value).toBe(
-    "priority",
-  );
-  expect(
-    composerTurnSpeed(PROVIDER, MODEL, speeds([standard, fast]), "foreground"),
+    composerTurnSpeed(PROVIDER, MODEL, speeds([standard, fast]), "foreground", instance),
   ).toBeUndefined();
-  expect(
-    composerTurnSpeed(PROVIDER, MODEL, modelWith([booleanDescriptor("fastMode")]), "fastest")
-      ?.value,
-  ).toBe(true);
-  expect(composerTurnSpeed(PROVIDER, MODEL, modelWith([]), "fastest")).toBeUndefined();
+  expect(fastest(modelWith([booleanDescriptor("fastMode")]))).toEqual({
+    id: "fastMode",
+    value: true,
+  });
+  expect(fastest(modelWith([]))).toBeUndefined();
+});
+
+it("selects the measured Astra effort only on the matching route and falls back to supported effort", () => {
+  const levels = ["medium", "max", "xhigh", "ultra"].map((id) => ({
+    id,
+    label: id,
+    isDefault: id === "medium",
+  }));
+  const model = {
+    ...modelWith([selectDescriptor("reasoningEffort", levels)])[0]!,
+    slug: "gpt-6.2-astra",
+  };
+  for (const [instance, value] of [
+    ["codex", "xhigh"],
+    ["other-codex", "ultra"],
+  ] as const) {
+    expect(
+      composerTurnSpeed(
+        PROVIDER,
+        model.slug,
+        [model],
+        "fastest",
+        ProviderInstanceId.make(instance),
+      ),
+    ).toEqual({ effort: { id: "reasoningEffort", value } });
+  }
 });
 
 describe("getComposerProviderState", () => {

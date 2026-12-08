@@ -1738,6 +1738,7 @@ export function useComposerSend(input: ComposerSendInput) {
             ctxSelectedModel,
             ctxSelectedProviderModels,
             submissionIntent,
+            ctxSelectedModelSelection.instanceId,
           ),
           runtimeMode,
           interactionMode,
