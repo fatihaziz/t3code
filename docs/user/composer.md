@@ -60,6 +60,10 @@ another plan. To request a specific change, type it in the regular composer and
 send it. To leave planning without sending a message, open the model picker
 and turn off **Plan**.
 
+Opening a saved thread also shows these controls when its latest completed
+reply has a recorded Plan mode or a structured proposal. Both buttons keep
+any text or attachments already in the composer for your next message.
+
 ## Queue messages offline on mobile
 
 Mobile keeps local copies of draft attachments so you can preview them and queue messages offline. Uploads resume on reconnect, and drafts/queued messages survive app restarts and T3 Connect sign-out (restored when signing back into the same account).
