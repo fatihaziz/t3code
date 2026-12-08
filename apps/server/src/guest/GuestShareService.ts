@@ -4,6 +4,7 @@ import {
   CommandId,
   GUEST_SHARE_TTL_MS,
   GuestMessageId,
+  MessageId,
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
@@ -139,6 +140,14 @@ const SessionClaims = Schema.Struct({
 type SessionClaims = typeof SessionClaims.Type;
 const decodeSessionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(SessionClaims));
 
+/** The service verifies the signature. The HTTP route also binds the cookie to the requested share. */
+export function guestSessionForShare(token: string, shareId: string): string {
+  const claims = decodeSessionClaims(
+    Buffer.from(token.split(".", 1)[0] ?? "", "base64url").toString("utf8"),
+  );
+  return Option.isSome(claims) && claims.value.shareId === shareId ? token : "";
+}
+
 const inactive = new GuestShareAccessError({ reason: "inactive" });
 
 /** The accepting router sets this. Neither a Host header nor a guest request selects its route. */
@@ -166,6 +175,9 @@ export class GuestShareService extends Context.Service<
     >;
     /** Succeeds while the session can still open its share. */
     readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
+    readonly sessionStatus: (
+      session: string,
+    ) => Effect.Effect<"pending" | "approved", GuestShareAccessError>;
     /** Stores the guest's files as the thread's attachments and records the message with them. */
     readonly submit: (
       session: string,
@@ -362,7 +374,7 @@ const make = Effect.gen(function* () {
   /** Every guest read is bound to the route and host on which the owner issued the invite. */
   const authorize = Effect.fn("GuestShareService.authorize")(function* (
     token: string,
-    kind: "invite" | "session",
+    kind: "invite" | "session" | "status",
   ) {
     const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
     if (Option.isNone(claims)) {
@@ -381,7 +393,8 @@ const make = Effect.gen(function* () {
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
-      (kind === "session" && share.guestName === null) ||
+      (kind !== "invite" && share.guestName === null) ||
+      (kind === "session" && share.approvedAt === undefined) ||
       (accepting === "connect"
         ? (share.route ?? "connect") !== "connect"
         : share.route !== "independent" || accepting.hostname !== share.host) ||
@@ -465,6 +478,10 @@ const make = Effect.gen(function* () {
   const check = Effect.fn("GuestShareService.check")(function* (session: string) {
     yield* authorize(session, "session");
   });
+  const sessionStatus = Effect.fn("GuestShareService.sessionStatus")(function* (session: string) {
+    const { share } = yield* authorize(session, "status");
+    return share.approvedAt === undefined ? ("pending" as const) : ("approved" as const);
+  });
 
   const uploadFailed = new GuestShareAccessError({ reason: "rejected" });
   const removeStored = (attachments: ReadonlyArray<ChatAttachment>) =>
@@ -485,9 +502,8 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Checks the files and stores them as the thread's attachments, so a message can wait longer
-   * than the day the pending-upload sweep allows. Send uses them as they are; dismissing the
-   * message or ending the share deletes them.
+   * Validates the files before copying them into the thread's attachment store. Accepted runs
+   * retain these copies when the share ends.
    */
   const storeUploads = Effect.fn("GuestShareService.storeUploads")(function* (
     threadId: ThreadId,
@@ -544,16 +560,46 @@ const make = Effect.gen(function* () {
     if (request.text === "" && uploads.length === 0) {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
+    const guestMessageId = GuestMessageId.make(request.clientMessageId ?? (yield* random.uuidV4()));
+    const id = CommandId.make(`server:guest-share:submit:${share.id}:${guestMessageId}`);
+    const messageId = MessageId.make(`message:${id}`);
+    const acceptedMessage = orchestrator
+      .getMessagesById(thread.id, [messageId])
+      .pipe(Effect.map((messages) => messages.get(messageId)));
+    if (
+      request.clientMessageId !== undefined &&
+      (yield* acceptedMessage.pipe(Effect.mapError(() => inactive)))
+    )
+      return;
     const attachments = yield* storeUploads(thread.id, uploads);
-    yield* dispatchGuestCommand({
+    const result = yield* dispatchGuestCommand({
       type: "thread.guest-message.submit",
-      commandId: yield* commandId("submit"),
+      commandId: id,
       threadId: thread.id,
       shareId: share.id,
-      guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
+      guestMessageId,
       text: request.text,
       ...(attachments.length === 0 ? {} : { attachments }),
-    }).pipe(Effect.onError(() => removeStored(attachments)));
+    }).pipe(
+      Effect.onError(() =>
+        attachments.length === 0
+          ? Effect.void
+          : acceptedMessage.pipe(
+              Effect.flatMap((message) =>
+                removeStored(
+                  attachments.filter(
+                    (file) => !message?.attachments.some((accepted) => accepted.id === file.id),
+                  ),
+                ),
+              ),
+              Effect.ignore,
+            ),
+      ),
+    );
+    if (result.replayed) {
+      yield* removeStored(attachments);
+      return;
+    }
     yield* analytics.record("feature.used", {
       feature: "guest_message.submit",
       variant: attachments.length === 0 ? "text_only" : "with_files",
@@ -900,6 +946,7 @@ const make = Effect.gen(function* () {
     create,
     redeem,
     check,
+    sessionStatus,
     submit,
     stream,
     render,

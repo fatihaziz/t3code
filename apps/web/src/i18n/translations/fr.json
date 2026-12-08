@@ -1,10 +1,35 @@
 {
+  "8b8af3c34a43e219": [["guestName"], " souhaite rejoindre ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " attend votre autorisation"],
+  "efe7838e919d703a": "Une fois que vous aurez accepté l’invité, il pourra lire le fil, y compris la sortie des commandes et le raisonnement de l’agent, et écrire directement à l’agent.",
+  "5bb44a80ca813e83": "Traitez les messages en attente avant de remplacer le lien.",
+  "c57fc99eb9c18745": "En attente de l’accord du propriétaire",
+  "a3bc41bed97ac579": "Demander à rejoindre le fil",
+  "b96b129301e33698": "Le propriétaire verra votre nom. Une fois votre demande acceptée, vous pourrez lire le fil et écrire à l’agent.",
+  "71a4d5b465450bea": "Connectez-vous à T3 Connect pour partager un fil. Une fois que vous aurez accepté un invité, il pourra suivre le fil et écrire directement à l’agent.",
+  "b5b906abc9376a2b": [
+    "Une fois que vous aurez accepté un invité, il pourra suivre le fil et écrire directement à l’agent. Pour utiliser T3 Connect, connectez-vous et associez cette machine dans",
+    " ",
+    { "t": "Link", "i": 1, "c": "Partage et accès" },
+    ". La désactivation arrête tous les liens invités."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Autoriser et envoyer ", ["count"], " message en attente"],
+        "other": ["Autoriser et envoyer ", ["count"], " messages en attente"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Autoriser",
+  "b3b64259d6648e1d": "Refuser",
   "ff96685beb22bae8": "Nom d’hôte invité",
   "0cee0cefb270b3f9": "Confirmer le remplacement",
   "a99d0703887d1c7b": "Remplacer le lien",
   "3d00c88d6589d315": "Générer un lien",
   "4658ab51282de2b9": "Utiliser cette route par défaut pour ce projet",
-  "7119b8fd06f91414": "Envoyez ou ignorez les messages en attente avant de remplacer le lien.",
   "f83c1b4c0d9c17c4": "Remplacer le lien met fin à la session de l’invité actuel.",
   "e3af35af3aed4bb5": "Copier le lien existant",
   "7d351f2e006182b8": "Noms d’hôte Cloudflare pour les invités",
@@ -9933,7 +9958,6 @@
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
   "1b8e5125412bfefb": "Partager avec un invité",
-  "356ec2ce33231586": "L’invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l’agent. Chaque message qu’il envoie attend votre validation.",
   "abd89e9eefedf11b": "Terminé",
   "18d166056c1ab6ff": "Arrêter le partage",
   "7a2d510eac9e4587": "Lien invité expiré",
@@ -12767,9 +12791,6 @@
   "9d6809340878123a": "Fichiers à joindre",
   "da213f610a6cea88": "Envoyer",
   "cca4308fd3271348": "Rejoindre un fil partagé",
-  "5ff008032f77bf33": "Rejoindre",
-  "bbdf85f06b8cc315": "Le propriétaire voit votre nom et approuve chaque message avant qu’il parvienne à l’agent.",
-  "dc1543f009a27f50": "Le propriétaire approuve chaque message",
   "adbd941b0bcc0657": ["Encore ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Encore ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Joignez jusqu’à ", ["count"], " fichiers à un message."],
@@ -17562,7 +17583,6 @@
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
-  "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
@@ -17580,16 +17600,6 @@
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
-  "ec7623deed751c05": [
-    "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Nécessite T3 Connect : connectez-vous et associez cette machine dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Partage et accès"
-    },
-    ". La désactivation arrête tous les liens invités."
-  ],
   "bff0033ea41eb38e": [
     "Permet aux agents d’ici de travailler sur vos autres machines, et aux leurs de travailler ici. Activez l’option sur chaque machine, puis associez-les dans",
     " ",

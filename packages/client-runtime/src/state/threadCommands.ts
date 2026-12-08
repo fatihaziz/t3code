@@ -31,6 +31,7 @@ import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
+  approveGuestShare,
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
@@ -279,6 +280,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
       execute: deleteThread,
+      scheduler,
+      concurrency,
+    }),
+    approveGuestShare: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:approve-guest-share",
+      execute: approveGuestShare,
       scheduler,
       concurrency,
     }),

@@ -11,8 +11,8 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
+ * A guest share lets one approved browser read and send messages to one thread.
+ * The thread projection holds this public state; the
  * credentials are derived from the share id with a server key and never stored.
  */
 export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ export const GUEST_RESOLVED_MESSAGE_LIMIT = 20;
 /** Files a guest can attach to one message, and their total size. */
 export const GUEST_MESSAGE_MAX_ATTACHMENTS = 4;
 export const GUEST_MESSAGE_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-/** Total size of the files in a share's waiting messages, so a guest cannot fill the disk. */
+/** Total attachment size in the share's unfinished turns and legacy pending messages. */
 export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 
 export const ThreadGuestMessageStatus = Schema.Literals(["pending", "sent", "dismissed"]);
@@ -52,9 +52,22 @@ export const ThreadGuestShare = Schema.Struct({
   expiresAt: IsoDateTime,
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
+  approvedAt: Schema.optionalKey(IsoDateTime),
   messages: Schema.Array(ThreadGuestMessage),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
+
+export const PendingGuestConnection = Schema.Struct({
+  shareId: GuestShareId,
+  guestName: TrimmedNonEmptyString,
+  expiresAt: IsoDateTime,
+});
+
+export function pendingGuestConnection(share: ThreadGuestShare | null | undefined) {
+  return share?.guestName && share.approvedAt === undefined
+    ? { shareId: share.id, guestName: share.guestName, expiresAt: share.expiresAt }
+    : undefined;
+}
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
@@ -125,6 +138,7 @@ export const GuestSubmitRequest = Schema.Struct({
       of reaching the new one. */
   shareId: GuestShareId,
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  clientMessageId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 

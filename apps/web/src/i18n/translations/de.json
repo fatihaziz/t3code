@@ -1,10 +1,35 @@
 {
+  "8b8af3c34a43e219": [["guestName"], " möchte ", ["threadTitle"], " beitreten"],
+  "95705aaa5b056a42": [["guestName"], " wartet auf Einlass"],
+  "efe7838e919d703a": "Sobald du den Gast zulässt, kann er den Thread einschließlich Befehlsausgabe und Überlegungen des Agenten lesen und Nachrichten direkt an den Agenten senden.",
+  "5bb44a80ca813e83": "Entscheide über die wartenden Nachrichten, bevor du den Link ersetzt.",
+  "c57fc99eb9c18745": "Warten auf die Freigabe durch den Eigentümer",
+  "a3bc41bed97ac579": "Beitritt anfragen",
+  "b96b129301e33698": "Der Eigentümer sieht deinen Namen. Sobald er dich zulässt, kannst du den Thread lesen und dem Agenten schreiben.",
+  "71a4d5b465450bea": "Melde dich bei T3 Connect an, um einen Thread zu teilen. Sobald du einen Gast zulässt, kann er den Thread verfolgen und dem Agenten direkt schreiben.",
+  "b5b906abc9376a2b": [
+    "Sobald du einen Gast zulässt, kann er den Thread verfolgen und dem Agenten direkt schreiben. Um T3 Connect zu nutzen, melde dich an und verknüpfe diesen Rechner unter",
+    " ",
+    { "t": "Link", "i": 1, "c": "Freigabe & Zugriff" },
+    ". Beim Ausschalten werden alle Gastlinks beendet."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zulassen und ", ["count"], " wartende Nachricht senden"],
+        "other": ["Zulassen und ", ["count"], " wartende Nachrichten senden"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Erlauben",
+  "b3b64259d6648e1d": "Ablehnen",
   "ff96685beb22bae8": "Gast-Hostname",
   "0cee0cefb270b3f9": "Ersetzen bestätigen",
   "a99d0703887d1c7b": "Link ersetzen",
   "3d00c88d6589d315": "Link erstellen",
   "4658ab51282de2b9": "Diese Route für dieses Projekt als Standard verwenden",
-  "7119b8fd06f91414": "Sende oder verwirf ausstehende Nachrichten, bevor du den Link ersetzt.",
   "f83c1b4c0d9c17c4": "Wenn du den Link ersetzt, endet die aktuelle Gastsitzung.",
   "e3af35af3aed4bb5": "Vorhandenen Link kopieren",
   "7d351f2e006182b8": "Cloudflare-Hostnamen für Gäste",
@@ -9958,7 +9983,6 @@
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
   "1b8e5125412bfefb": "Mit Gast teilen",
-  "356ec2ce33231586": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
@@ -12822,9 +12846,6 @@
   "9d6809340878123a": "Anzuhängende Dateien",
   "da213f610a6cea88": "Senden",
   "cca4308fd3271348": "Einem geteilten Thread beitreten",
-  "5ff008032f77bf33": "Beitreten",
-  "bbdf85f06b8cc315": "Der Besitzer sieht deinen Namen und genehmigt jede Nachricht, bevor der Agent sie erhält.",
-  "dc1543f009a27f50": "Der Besitzer genehmigt jede Nachricht",
   "adbd941b0bcc0657": ["Noch ", ["hours"], " Std."],
   "ef237bd6b17dbad7": ["Noch ", ["minutes"], " Min."],
   "9c9580fffa6eb6c2": ["Hänge bis zu ", ["count"], " Dateien an eine Nachricht an."],
@@ -17561,7 +17582,6 @@
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
-  "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
@@ -17579,16 +17599,6 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
-  "ec7623deed751c05": [
-    "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Erfordert T3 Connect: Melde dich an und verknüpfe diesen Rechner unter",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Freigabe & Zugriff"
-    },
-    ". Beim Ausschalten werden alle Gastlinks beendet."
-  ],
   "bff0033ea41eb38e": [
     "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
     " ",

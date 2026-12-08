@@ -129,7 +129,7 @@ function GuestLinksRowWithSignIn() {
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}
-      description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
+      description={gt`Sign in to T3 Connect to share a thread. Once you allow a guest to join, they can watch the thread and send messages directly to the agent.`}
       control={
         <Button size="sm" variant="outline" onClick={openAuthPrompt}>
           <T>Sign in</T>
@@ -167,13 +167,13 @@ function GuestLinksRow({ independent = false }: { independent?: boolean }) {
       description={
         independent ? (
           <T>
-            The guest sees the thread as you do, including command output and the agent&apos;s
-            reasoning. Each message they send waits for you.
+            Once you allow the guest to join, they can see the thread, including command output and
+            the agent&apos;s reasoning, and send messages directly to the agent.
           </T>
         ) : (
           <T>
-            Share a thread with a guest who watches it live in a browser and sends messages you
-            approve. Needs T3 Connect: sign in and link this machine in{" "}
+            After you approve a guest, they can read the thread and message the agent. To use T3
+            Connect, sign in and link this machine in{" "}
             <Link to="/settings/access" className="underline underline-offset-2">
               Sharing & access
             </Link>

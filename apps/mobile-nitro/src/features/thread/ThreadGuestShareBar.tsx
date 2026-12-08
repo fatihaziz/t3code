@@ -7,7 +7,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  pendingGuestConnection,
+  pendingGuestMessageCount,
   type ChatAttachment,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -15,12 +19,13 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -67,41 +72,120 @@ export function ThreadGuestShareBar(props: {
   const theme = useTheme();
   const m = useMessages();
   const share = useThreadGuestShare(threadRef);
+  const environmentId = threadRef?.environmentId ?? null;
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const canReadThread = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canManageShare = props.canOperateThread && canWriteAccess && canReadThread;
   const [busy, setBusy] = useState(false);
-  const [expiredAt, setExpiredAt] = useState<string | null>(null);
-  const expiresAt = share?.expiresAt;
+  const inFlight = useRef(false);
+  const expired = useDeadlinePassed(share === null ? null : Date.parse(share.expiresAt));
+  if (threadRef === null || !share) return null;
 
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    const timer = setTimeout(
-      () => setExpiredAt(expiresAt),
-      Math.max(0, Date.parse(expiresAt) - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [expiresAt]);
-
-  if (!share) return null;
-  const disabled = busy || !props.canOperateThread;
+  const pending = expired ? undefined : pendingGuestConnection(share);
+  const updateShare = async (action: "allow" | "decline" | "stop") => {
+    if (
+      !canManageShare ||
+      inFlight.current ||
+      (action !== "stop" && Date.parse(share.expiresAt) <= Date.now())
+    ) {
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      const result =
+        action === "allow"
+          ? await runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.approveGuestShare,
+              {
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId, shareId: share.id },
+              },
+              { reportFailure: false },
+            )
+          : await runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.closeGuestShare,
+              {
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId, expectedShareId: share.id },
+              },
+              { reportFailure: false },
+            );
+      alertOnFailure(
+        action === "allow"
+          ? mNow(msg("Could not allow guest"))
+          : action === "decline"
+            ? mNow(msg("Could not decline guest"))
+            : mNow(msg("Could not stop sharing")),
+        result,
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
 
   const stopSharing = async () => {
-    if (disabled) return;
     const confirmed = await confirm({
       title: m(msg("Stop sharing?")),
       message: m(msg("The guest loses access and the link stops working.")),
       confirmText: m(msg("Stop sharing")),
       destructive: true,
     });
-    if (!confirmed) return;
-    setBusy(true);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.closeGuestShare,
-      { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } },
-      { reportFailure: false },
-    );
-    setBusy(false);
-    alertOnFailure(mNow(msg("Could not stop sharing")), result);
+    if (confirmed) await updateShare("stop");
   };
+
+  if (pending !== undefined) {
+    return (
+      <View layout={{ gap: 8, paddingLeft: 4, paddingRight: 4, paddingBottom: 4 }}>
+        <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+          <Icon name="person.2" size={14} color={theme.muted} />
+          <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+              {m(msg`${{ guestName: pending.guestName }} wants to join this thread`)}
+            </Text>
+            <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+              {m(
+                msg(
+                  "You approve access once. The guest can then read this thread, including command output and agent reasoning, and send messages that run the agent here.",
+                ),
+              )}
+            </Text>
+            {pendingGuestMessageCount(share) > 0 ? (
+              <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                {m(msg("Allow also sends any waiting messages to the agent."))}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+        {canManageShare ? (
+          <View layout={{ flexDirection: "row", gap: 8 }}>
+            <View layout={{ flex: 1, minWidth: 0 }}>
+              <Button
+                label={m(msg("Decline"))}
+                icon="xmark"
+                fullWidth
+                disabled={busy}
+                onPress={() => void updateShare("decline")}
+              />
+            </View>
+            <View layout={{ flex: 1, minWidth: 0 }}>
+              <Button
+                label={m(msg("Allow"))}
+                icon="checkmark"
+                tone="primary"
+                fullWidth
+                disabled={busy}
+                onPress={() => void updateShare("allow")}
+              />
+            </View>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -116,7 +200,7 @@ export function ThreadGuestShareBar(props: {
     >
       <Icon name="person.2" size={12} color={theme.muted} />
       <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>
-        {expiredAt === share.expiresAt
+        {expired
           ? m(msg("Guest link expired"))
           : share.guestName === null
             ? m(msg("Guest link active"))
@@ -124,9 +208,10 @@ export function ThreadGuestShareBar(props: {
       </Text>
       <Button
         label={m(msg("Stop sharing"))}
+        icon="xmark"
         tone="text"
         compact
-        disabled={disabled}
+        disabled={busy || !canManageShare}
         onPress={() => void stopSharing()}
       />
     </View>

@@ -1,10 +1,35 @@
 {
+  "8b8af3c34a43e219": [["guestName"], " wants to join ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " is waiting to join"],
+  "efe7838e919d703a": "Once you allow the guest to join, they can see the thread, including command output and the agent's reasoning, and send messages directly to the agent.",
+  "5bb44a80ca813e83": "Resolve the waiting messages before replacing the link.",
+  "c57fc99eb9c18745": "Waiting for the owner to let you in",
+  "a3bc41bed97ac579": "Request to join",
+  "b96b129301e33698": "The owner will see your name. Once they let you in, you can read the thread and message the agent.",
+  "71a4d5b465450bea": "Sign in to T3 Connect to share a thread. Once you allow a guest to join, they can watch the thread and send messages directly to the agent.",
+  "b5b906abc9376a2b": [
+    "After you approve a guest, they can read the thread and message the agent. To use T3 Connect, sign in and link this machine in",
+    " ",
+    { "t": "Link", "i": 1, "c": "Sharing & access" },
+    ". Turning it off stops every guest link."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Allow and send ", ["count"], " waiting message"],
+        "other": ["Allow and send ", ["count"], " waiting messages"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Allow",
+  "b3b64259d6648e1d": "Decline",
   "ff96685beb22bae8": "Guest hostname",
   "0cee0cefb270b3f9": "Confirm replacement",
   "a99d0703887d1c7b": "Replace link",
   "3d00c88d6589d315": "Generate link",
   "4658ab51282de2b9": "Use this route by default for this project",
-  "7119b8fd06f91414": "Send or dismiss waiting messages before replacing the link.",
   "f83c1b4c0d9c17c4": "Replacing the link ends the current guest session.",
   "e3af35af3aed4bb5": "Copy existing link",
   "7d351f2e006182b8": "Cloudflare guest hostnames",
@@ -9708,7 +9733,6 @@
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
   "1b8e5125412bfefb": "Share with guest",
-  "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
@@ -12494,9 +12518,6 @@
   "9d6809340878123a": "Files to attach",
   "da213f610a6cea88": "Send",
   "cca4308fd3271348": "Join a shared thread",
-  "5ff008032f77bf33": "Join",
-  "bbdf85f06b8cc315": "The owner sees your name and approves each message before the agent gets it.",
-  "dc1543f009a27f50": "The owner approves each message",
   "adbd941b0bcc0657": [["hours"], "h left"],
   "ef237bd6b17dbad7": [["minutes"], "m left"],
   "9c9580fffa6eb6c2": ["Attach up to ", ["count"], " files to a message."],
@@ -17274,7 +17295,6 @@
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
-  "53d1365efb943e75": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
   "1c1929d5704758d3": "Linked environments",
   "612cd1682e2c6ea7": "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
@@ -17292,16 +17312,6 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
   "81db114dcfa23e26": "Agent feedback",
-  "ec7623deed751c05": [
-    "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Sharing & access"
-    },
-    ". Turning it off stops every guest link."
-  ],
   "bff0033ea41eb38e": [
     "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
     " ",

@@ -1,6 +1,6 @@
 # Guest links
 
-Share a single thread with a teammate in their browser—no account required. Guests see messages and agent activity stream live, and any message they send waits for your approval before running.
+Share a single thread with a teammate in their browser. You approve their connection once. They can then follow the thread live and send prompts directly to its agent.
 
 ## Prerequisites and sharing
 
@@ -10,9 +10,12 @@ Share a single thread with a teammate in their browser—no account required. Gu
 1. Open the thread and choose **Share** in the header. You can also use **Share with guest** in the thread menu.
 2. Choose the hostname or **T3 Connect**. Select **Use this route by default for this project** to remember it for future invitations. You can pick a different hostname for any thread.
 3. Choose **Generate link** and send the link to one person. The recipient can open it in their Android browser. Each invitation opens only its thread, works in one browser, and expires after 24 hours.
-4. Guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**.
+4. The guest enters a display name. A notification in your T3 window shows the name and the thread they want to join. Choose **Allow** to open the thread for that browser, or **Decline** to end the invitation. You can also answer from the shared thread.
+5. Once admitted, the guest can send text and files. Their name appears alongside each prompt. Prompts run with the thread's current tool permissions and join the queue if the agent is busy. Reloading the page keeps the browser's approval until the share ends.
 
-Choose **Stop sharing** anytime to revoke immediately. Archiving the thread or generating a new link ends the current link on either route. Send or dismiss waiting guest messages before replacing the link. Unlinking T3 Connect only interrupts links issued through T3 Connect.
+Choose **Stop sharing** to revoke access. Archiving the thread or generating a new link also ends the current share. Each new invitation requires its own approval, including invitations on the same hostname. Unlinking T3 Connect only interrupts links issued through T3 Connect.
+
+If someone joined before you upgraded, the connection request shows how many messages are already waiting. Choosing **Allow** also sends those messages in order.
 
 ## Separate HTTPS guest route
 
@@ -36,4 +39,4 @@ Restart the host with the packaged web client. The guest hostname appears in the
 
 - **Visible**: Thread messages, files, agent replies, images, reasoning, plans, questions, and command output. Anything the agent printed is visible—only share threads you're comfortable exposing.
 - **Restricted**: No diffs, file browser, model switching, forking, reverting, or answering approvals/questions.
-- **Attachments**: Up to 4 files (10 MB total) per message (PNG, JPEG, GIF, WebP images + other files), up to 20 MB total across pending unapproved messages. Dismissing or ending the link deletes pending files.
+- Each prompt can include up to four files totaling 10 MB. The guest can send images or other files after admission.

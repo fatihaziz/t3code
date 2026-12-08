@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   GuestMessageId,
   GuestShareId,
   MessageId,
@@ -19,6 +20,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -104,17 +106,54 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     yield* redeem("redeem-1");
     assert.isTrue(Exit.isFailure(yield* Effect.exit(redeem("redeem-2"))));
 
-    yield* orchestrator.dispatch({
-      type: "thread.guest-message.submit",
-      commandId: CommandId.make("submit-1"),
-      threadId,
-      shareId,
-      guestMessageId,
-      text: "Why not keep the old cache?",
-    });
-    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 1);
-
+    // Replay the projected event written by the previous server after a guest submission.
+    const legacy = yield* projections.getThread(threadId);
+    const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          type: "thread.guest-share-updated",
+          id: EventId.make("legacy-guest-message"),
+          threadId,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            ...legacy,
+            guestShare: {
+              ...legacy.guestShare!,
+              messages: [
+                {
+                  id: guestMessageId,
+                  text: "Send this first",
+                  status: "pending",
+                  submittedAt: DateTime.formatIso(now),
+                },
+                {
+                  id: GuestMessageId.make("guest:second"),
+                  text: "Why not keep the old cache?",
+                  status: "pending",
+                  submittedAt: DateTime.formatIso(now),
+                },
+                {
+                  id: GuestMessageId.make("guest:third"),
+                  text: "One more question",
+                  status: "pending",
+                  submittedAt: DateTime.formatIso(now),
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    assert.equal(
+      (yield* projections.getThreadShell(threadId))?.pendingGuestConnection?.shareId,
+      shareId,
+    );
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
+    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 3);
+
     const replacement = orchestrator.dispatch({
       type: "thread.guest-share.open",
       commandId: CommandId.make("replace-pending-share"),
@@ -125,31 +164,43 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     });
     assert.isTrue(Exit.isFailure(yield* Effect.exit(replacement)));
     assert.equal((yield* projections.getThread(threadId)).guestShare?.id, shareId);
-    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 1);
+    yield* sendGuestMessage(orchestrator, "owner-sends-first");
+    assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 2);
 
-    yield* sendGuestMessage(orchestrator, "send-1");
+    const approve = (id: string) =>
+      orchestrator.dispatch({
+        type: "thread.guest-share.approve",
+        threadId,
+        shareId,
+        commandId: CommandId.make(id),
+      });
+    yield* approve("approve-legacy");
+    yield* approve("approve-legacy");
+    yield* approve("approve-legacy-again");
+    assert.isUndefined((yield* projections.getThreadShell(threadId))?.pendingGuestConnection);
     const projection = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(
       projection.thread.guestShare?.messages.map((message) => message.status),
-      ["sent"],
+      ["sent", "sent", "sent"],
     );
-    const sent = projection.messages.find((message) => message.id === MessageId.make("send-1"));
-    assert.equal(
-      sent?.text,
-      "Message from guest Sam, sent by the owner:\n\nWhy not keep the old cache?",
+    assert.deepEqual(
+      projection.messages.map((m) => m.context?.guest?.text),
+      ["Send this first", "Why not keep the old cache?", "One more question"],
     );
+    const sent = projection.messages[1];
+    assert.equal(sent?.text, "Message from guest Sam:\n\nWhy not keep the old cache?");
     assert.deepEqual(sent?.context?.guest, {
-      guestMessageId,
+      guestMessageId: GuestMessageId.make("guest:second"),
       name: "Sam",
       text: "Why not keep the old cache?",
       shareId,
     });
-    assert.lengthOf(projection.runs, 1);
+    assert.lengthOf(projection.runs, 3);
     assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 0);
 
     // A second owner device clicking Send must not start another turn.
     assert.isTrue(Exit.isFailure(yield* Effect.exit(sendGuestMessage(orchestrator, "send-2"))));
-    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 3);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -176,17 +227,10 @@ it.effect("rejects guest messages until the link is redeemed and after archive",
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("brings a settled thread back when its guest sends a request", () =>
+it.effect("brings a settled thread back when a guest asks to connect", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "thread.guest-share.redeem",
-      commandId: CommandId.make("redeem"),
-      threadId,
-      shareId,
-      guestName: "Sam",
-    });
     yield* orchestrator.dispatch({
       type: "thread.settle",
       commandId: CommandId.make("settle"),
@@ -197,12 +241,11 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
       "settled",
     );
     yield* orchestrator.dispatch({
-      type: "thread.guest-message.submit",
-      commandId: CommandId.make("submit"),
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem"),
       threadId,
       shareId,
-      guestMessageId,
-      text: "Why?",
+      guestName: "Sam",
     });
     const { thread } = yield* projections.getThreadProjection(threadId);
     assert.isNull(thread.settledOverride);

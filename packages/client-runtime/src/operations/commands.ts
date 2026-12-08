@@ -32,6 +32,7 @@ import {
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
+  type GuestShareId,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -590,7 +591,7 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
 });
 
 export interface CloseGuestShareInput extends ThreadCommandInput {
-  readonly expectedShareId?: import("@t3tools/contracts").GuestShareId;
+  readonly expectedShareId?: GuestShareId;
 }
 export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
   input: CloseGuestShareInput,
@@ -600,6 +601,17 @@ export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.expectedShareId === undefined ? {} : { expectedShareId: input.expectedShareId }),
+  });
+});
+
+export const approveGuestShare = Effect.fn("EnvironmentCommands.approveGuestShare")(function* (
+  input: ThreadCommandInput & { readonly shareId: GuestShareId },
+) {
+  return yield* dispatch({
+    type: "thread.guest-share.approve",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    shareId: input.shareId,
   });
 });
 

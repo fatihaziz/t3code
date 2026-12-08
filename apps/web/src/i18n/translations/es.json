@@ -1,10 +1,35 @@
 {
+  "8b8af3c34a43e219": [["guestName"], " quiere unirse a ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " espera permiso para unirse"],
+  "efe7838e919d703a": "Cuando permitas que el invitado se una, podrá ver el hilo, incluidos los resultados de los comandos y el razonamiento del agente, y enviar mensajes directamente al agente.",
+  "5bb44a80ca813e83": "Resuelve los mensajes pendientes antes de reemplazar el enlace.",
+  "c57fc99eb9c18745": "Esperando a que el propietario te permita entrar",
+  "a3bc41bed97ac579": "Solicitar acceso",
+  "b96b129301e33698": "El propietario verá tu nombre. Cuando te permita entrar, podrás leer el hilo y escribirle al agente.",
+  "71a4d5b465450bea": "Inicia sesión en T3 Connect para compartir un hilo. Cuando permitas que un invitado se una, podrá seguir el hilo y escribirle directamente al agente.",
+  "b5b906abc9376a2b": [
+    "Cuando permitas que un invitado se una, podrá seguir el hilo y escribirle directamente al agente. Para usar T3 Connect, inicia sesión y vincula este equipo en",
+    " ",
+    { "t": "Link", "i": 1, "c": "Compartir y acceso" },
+    ". Al desactivarlo se detienen todos los enlaces de invitado."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Permitir y enviar ", ["count"], " mensaje pendiente"],
+        "other": ["Permitir y enviar ", ["count"], " mensajes pendientes"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Permitir",
+  "b3b64259d6648e1d": "Rechazar",
   "ff96685beb22bae8": "Nombre de host para invitados",
   "0cee0cefb270b3f9": "Confirmar sustitución",
   "a99d0703887d1c7b": "Sustituir enlace",
   "3d00c88d6589d315": "Generar enlace",
   "4658ab51282de2b9": "Usar esta ruta por defecto en este proyecto",
-  "7119b8fd06f91414": "Envía o descarta los mensajes pendientes antes de sustituir el enlace.",
   "f83c1b4c0d9c17c4": "Al sustituir el enlace se cierra la sesión del invitado actual.",
   "e3af35af3aed4bb5": "Copiar enlace existente",
   "7d351f2e006182b8": "Nombres de host de Cloudflare para invitados",
@@ -9863,7 +9888,6 @@
   "ff14af278ec777a8": ["Descartar el mensaje de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar el mensaje de ", ["guestName"]],
   "1b8e5125412bfefb": "Compartir con un invitado",
-  "356ec2ce33231586": "El invitado ve el hilo igual que tú, incluida la salida de los comandos y el razonamiento del agente. Cada mensaje que envía espera tu aprobación.",
   "abd89e9eefedf11b": "Listo",
   "18d166056c1ab6ff": "Dejar de compartir",
   "7a2d510eac9e4587": "El enlace de invitado caducó",
@@ -12687,9 +12711,6 @@
   "9d6809340878123a": "Archivos que adjuntar",
   "da213f610a6cea88": "Enviar",
   "cca4308fd3271348": "Unirse a un hilo compartido",
-  "5ff008032f77bf33": "Unirse",
-  "bbdf85f06b8cc315": "El propietario ve tu nombre y aprueba cada mensaje antes de que le llegue al agente.",
-  "dc1543f009a27f50": "El propietario aprueba cada mensaje",
   "adbd941b0bcc0657": ["Quedan ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Quedan ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Adjunta hasta ", ["count"], " archivos a un mensaje."],
@@ -17470,7 +17491,6 @@
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
   "d15c3375b72fa1de": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
   "6601877529f4e924": "Filas de carpeta en dos líneas",
-  "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "8d64869059ad6f90": "Enlaces de invitado",
   "1c1929d5704758d3": "Entornos vinculados",
   "612cd1682e2c6ea7": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
@@ -17488,16 +17508,6 @@
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "c883c4e2a030429c": "Las máquinas seleccionadas usan distintos modos de comentarios de agentes.",
   "81db114dcfa23e26": "Comentarios de agentes",
-  "ec7623deed751c05": [
-    "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Requiere T3 Connect: inicia sesión y vincula esta máquina en",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Compartir y acceso"
-    },
-    ". Al desactivarlo se detienen todos los enlaces de invitado."
-  ],
   "bff0033ea41eb38e": [
     "Permite que los agentes de aquí trabajen en tus otras máquinas, y los de ellas aquí. Actívalo en cada máquina y luego vincúlalas en",
     " ",

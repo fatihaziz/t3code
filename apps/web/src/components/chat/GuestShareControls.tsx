@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  pendingGuestMessageCount,
   type ChatAttachment,
   type GuestMessageId,
   type ScopedThreadRef,
@@ -45,6 +46,8 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
+import { GuestAdmissionActions } from "./GuestAdmission";
+import { canManageGuestShare, useCanManageGuestShare } from "./guestShareAvailability";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialogThreadAtom } from "./guestShareDialogState";
 
@@ -169,8 +172,8 @@ function GuestShareDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
+              Once you allow the guest to join, they can see the thread, including command output
+              and the agent&apos;s reasoning, and send messages directly to the agent.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -228,14 +231,14 @@ function GuestShareDialog({
             <div className="mt-2 space-y-2 text-sm">
               {pending ? (
                 <p>
-                  <T>Send or dismiss waiting messages before replacing the link.</T>
+                  <T>Resolve the waiting messages before replacing the link.</T>
                 </p>
               ) : replaceId === activeShare.id ? (
                 <p>
                   <T>Replacing the link ends the current guest session.</T>
                 </p>
               ) : null}
-              <GuestRevokeButton threadRef={threadRef} share={activeShare} />
+              <GuestShareOwnerActions threadRef={threadRef} share={activeShare} />
               {config?.independentGuestOrigins &&
                 !expired &&
                 activeShare.guestName === null &&
@@ -309,27 +312,40 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
   const share = useThreadGuestShare(threadRef);
   if (!share) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 text-muted-foreground text-xs">
       <UserIcon aria-hidden className="size-3.5" />
       <GuestShareStatus share={share} />
-      <GuestRevokeButton threadRef={threadRef} share={share} />
+      <GuestShareOwnerActions threadRef={threadRef} share={share} />
     </div>
   );
 }
 
-function GuestRevokeButton({
+function GuestShareOwnerActions({
   threadRef,
   share,
 }: {
   threadRef: ScopedThreadRef;
   share: ThreadGuestShare;
 }) {
-  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
-    label: "stop guest share",
-  });
+  const canManage = useCanManageGuestShare(threadRef.environmentId);
+  const closeGuestShare = useOrchestrationCommand(
+    threadEnvironment.closeGuestShare,
+    { label: "stop guest share" },
+    canManageGuestShare,
+  );
   const [closing, setClosing] = useState(false);
-  if (!canOperate) return null;
+  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  if (!canManage) return null;
+  if (!expired && share.guestName !== null && !share.approvedAt) {
+    return (
+      <GuestAdmissionActions
+        {...threadRef}
+        shareId={share.id}
+        expiresAt={share.expiresAt}
+        waitingCount={pendingGuestMessageCount(share)}
+      />
+    );
+  }
   return (
     <Button
       size="xs"
@@ -363,15 +379,16 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   return (
     <span>
       {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
+        ? share.approvedAt
+          ? gt`${{ guestName: share.guestName }} is a guest`
+          : gt`${{ guestName: share.guestName }} is waiting to join`
         : gt`Guest link active`}
     </span>
   );
 }
 
 /**
- * A guest's messages wait at the end of the timeline until the owner sends or dismisses each one.
- * Sent ones then show in the timeline as normal user messages with the guest's name.
+ * Keep earlier proposals visible until the owner admits the guest or dismisses the proposal.
  */
 export function GuestPendingMessages({
   threadRef,
@@ -471,14 +488,16 @@ export function GuestPendingMessages({
                 >
                   <T>Dismiss</T>
                 </Button>
-                <Button
-                  size="xs"
-                  disabled={busy}
-                  aria-label={gt`Send message from ${{ guestName }}`}
-                  onClick={() => void resolve(message.id, "send")}
-                >
-                  <T>Send</T>
-                </Button>
+                {share.approvedAt ? (
+                  <Button
+                    size="xs"
+                    disabled={busy}
+                    aria-label={gt`Send message from ${{ guestName }}`}
+                    onClick={() => void resolve(message.id, "send")}
+                  >
+                    <T>Send</T>
+                  </Button>
+                ) : null}
               </div>
             ) : null}
           </li>

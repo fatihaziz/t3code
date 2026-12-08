@@ -4,6 +4,7 @@ import {
   GUEST_RESOLVED_MESSAGE_LIMIT,
   type GuestMessageAttribution,
   type GuestMessageId,
+  type GuestShareId,
   type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
@@ -19,6 +20,7 @@ export type GuestShareCommand = Extract<
     readonly type:
       | "thread.guest-share.open"
       | "thread.guest-share.redeem"
+      | "thread.guest-share.approve"
       | "thread.guest-share.close"
       | "thread.guest-message.submit"
       | "thread.guest-message.dismiss";
@@ -29,12 +31,27 @@ export type GuestShareCommand = Extract<
 export const GUEST_FAILURE = {
   inactive: "This guest link is no longer active.",
   used: "This guest link was already used.",
-  busy: "Wait for the owner to answer your earlier messages.",
-  filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
+  busy: "Wait for an earlier guest message to finish.",
+  filesBusy: "Wait for an earlier guest message to finish before attaching more files.",
 } as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
   DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt);
+
+export function redeemedGuestShare(
+  thread: OrchestrationV2AppThread,
+  shareId: GuestShareId,
+  now: DateTime.Utc,
+) {
+  const share = thread.guestShare;
+  return thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    share?.id === shareId &&
+    share.guestName !== null &&
+    !isExpired(share, now)
+    ? share
+    : null;
+}
 
 const pendingAttachments = (share: ThreadGuestShare | null) =>
   share?.messages.flatMap((message) =>
@@ -104,6 +121,9 @@ export function decideGuestShareCommand(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly command: GuestShareCommand;
   readonly now: DateTime.Utc;
+  readonly unfinishedGuestMessages?: ReadonlyArray<{
+    readonly attachments: ReadonlyArray<{ readonly sizeBytes: number }>;
+  }>;
 }): Result.Result<OrchestrationV2AppThread, string> {
   const { thread, command, now } = input;
   const share = thread.guestShare ?? null;
@@ -141,28 +161,51 @@ export function decideGuestShareCommand(input: {
         return Result.fail(GUEST_FAILURE.inactive);
       }
       if (share.guestName !== null) return Result.fail(GUEST_FAILURE.used);
-      return withShare({ ...share, guestName: command.guestName });
+      const guestShare = { ...share, guestName: command.guestName };
+      return thread.settledOverride === "settled"
+        ? Result.succeed({
+            ...thread,
+            guestShare,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: now,
+            updatedAt: now,
+          })
+        : withShare(guestShare);
     }
-    case "thread.guest-message.submit": {
-      if (
-        share === null ||
-        share.id !== command.shareId ||
-        share.guestName === null ||
-        isExpired(share, now)
-      ) {
+    case "thread.guest-share.approve": {
+      const share = redeemedGuestShare(thread, command.shareId, now);
+      if (!share) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
-      if (
-        share.messages.filter((message) => message.status === "pending").length >=
-        GUEST_PENDING_MESSAGE_LIMIT
-      ) {
+      return share.approvedAt === undefined
+        ? withShare({
+            ...share,
+            approvedAt: DateTime.formatIso(now),
+            messages: trimResolved(
+              share.messages.map((message) =>
+                message.status === "pending" ? { ...message, status: "sent" } : message,
+              ),
+            ),
+          })
+        : Result.succeed(thread);
+    }
+    case "thread.guest-message.submit": {
+      const share = redeemedGuestShare(thread, command.shareId, now);
+      if (!share?.approvedAt) {
+        return Result.fail(GUEST_FAILURE.inactive);
+      }
+      const unfinished = input.unfinishedGuestMessages ?? [];
+      const legacyPending = share.messages.filter((message) => message.status === "pending");
+      if (unfinished.length + legacyPending.length >= GUEST_PENDING_MESSAGE_LIMIT) {
         return Result.fail(GUEST_FAILURE.busy);
       }
       const attachments = command.attachments ?? [];
-      const pendingBytes = [...pendingAttachments(share), ...attachments].reduce(
-        (total, attachment) => total + attachment.sizeBytes,
-        0,
-      );
+      const pendingBytes = [
+        ...unfinished.flatMap((message) => message.attachments),
+        ...pendingAttachments(share),
+        ...attachments,
+      ].reduce((total, attachment) => total + attachment.sizeBytes, 0);
       if (attachments.length > 0 && pendingBytes > GUEST_PENDING_ATTACHMENT_BYTES_LIMIT) {
         return Result.fail(GUEST_FAILURE.filesBusy);
       }
@@ -173,13 +216,13 @@ export function decideGuestShareCommand(input: {
           {
             id: command.guestMessageId,
             text: command.text,
-            status: "pending",
+            status: "sent",
             submittedAt: DateTime.formatIso(now),
             ...(attachments.length === 0 ? {} : { attachments }),
           },
         ]),
       };
-      // A request needs the owner, so a settled thread comes back as a new message brings it.
+      // A direct guest turn wakes a settled thread just like an owner's turn.
       return thread.settledOverride === "settled"
         ? Result.succeed({
             ...thread,
