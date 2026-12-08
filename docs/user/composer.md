@@ -54,14 +54,22 @@ Slash commands (such as `/compact` or `/context`) wait for the current turn to f
 
 ## Respond to a plan
 
-On web and desktop, **Accept** below the latest Plan reply starts implementation
-in the same thread with its current permissions. **Rethink** asks the agent for
-another plan. To request a specific change, type it in the regular composer and
-send it. To leave planning without sending a message, open the model picker
-and turn off **Plan**.
+On web and desktop, **Accept** below the latest Plan reply runs that plan in
+the same thread with its current permissions. By default, the agent coordinates
+workers using the provider's advertised `/swarm` command or T3 delegates.
+Hive opens after the request is accepted and shows workers as they appear.
+
+Open the arrow beside **Accept** to choose **Accept as Orchestrator** or
+**Accept as Worker**. Each choice starts the plan immediately. Worker asks the
+agent to implement it directly in this thread without delegation. The choice
+applies only to that plan.
+
+**Rethink** asks for another plan. To request a specific change, type it in
+the composer and send it. To leave planning without sending a message, open
+the model picker and turn off **Plan**.
 
 Opening a saved thread also shows these controls when its latest completed
-reply has a recorded Plan mode or a structured proposal. Both buttons keep
+reply has a recorded Plan mode or a structured proposal. The plan actions keep
 any text or attachments already in the composer for your next message.
 
 ## Queue messages offline on mobile

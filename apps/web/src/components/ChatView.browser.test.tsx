@@ -4,7 +4,10 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
   PlanId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -647,8 +650,8 @@ it("starts a swarm from an empty Hive by prefilling the existing draft", async (
 const planTable = "| Step | File |\n| --- | --- |\n| Check imports | module.ts |";
 const formalMarkdown = "# Proposed change\n\n1. Update the module.";
 
-function settledPlan(name: string, formal = false) {
-  const history = threadWithHistory(name, 2);
+function settledPlan(name: string, formal = false, modelSelection?: FakeThread["modelSelection"]) {
+  const history = threadWithHistory(name, 2, modelSelection);
   const latest = history.runs[1]!;
   const rootNodeId = NodeId.make(name + "-root");
   const attempt = {
@@ -726,27 +729,65 @@ function settledPlan(name: string, formal = false) {
   return { thread, latest, final, attempt, planId };
 }
 
-async function mountPlanThread(thread: FakeThread) {
+async function mountPlanThread(
+  thread: FakeThread,
+  router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] })),
+) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
   await router.load();
   return render(<AppRoot router={router} />, { router: false });
 }
 
-it.each(["Accept", "Accept proposal", "Rethink", "Feedback"] as const)(
+it.each(["Accept", "Accept as Orchestrator", "Accept as Worker", "Rethink", "Feedback"] as const)(
   "a reopened Plan reply handles %s in the current thread with the existing permissions",
   async (action) => {
-    const formal = action === "Accept proposal";
-    const { thread, final, planId } = settledPlan("plan-" + action.replace(" ", "-"), formal);
-    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    const native = action === "Accept as Orchestrator";
+    const formal = native || action === "Accept as Worker";
+    await using viewport = new AsyncDisposableStack();
+    const { innerWidth, innerHeight } = window;
+    viewport.defer(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1280, 800);
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const nativeModel = {
+      instanceId: ProviderInstanceId.make("opencode"),
+      model: "openai/gpt-5.4",
+    };
+    const { thread, final, planId, latest, attempt } = settledPlan(
+      "plan-" + action.replaceAll(" ", "-"),
+      formal,
+      native ? nativeModel : undefined,
+    );
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      ...(native
+        ? {
+            settings: {
+              providerInstances: { opencode: { driver: "opencode", enabled: true, config: {} } },
+            },
+            providers: [
+              {
+                ...CODEX_PROVIDER,
+                instanceId: nativeModel.instanceId,
+                driver: "opencode",
+                showInteractionModeToggle: true,
+                models: [{ ...CODEX_PROVIDER.models[0], slug: nativeModel.model }],
+                slashCommands: [{ name: "Swarm" }],
+              },
+            ],
+          }
+        : {}),
+    });
     await using _app = await mountPlanThread(thread);
     const accept = page.getByRole("button", { name: "Accept", exact: true });
     const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+    const chooser = page.getByRole("button", { name: "Plan acceptance options" });
+    const hive = page.getByRole("dialog", { name: "Hive" });
     await expect.element(rethink).toBeVisible();
     expect(accept.elements()).toHaveLength(1);
     expect(rethink.elements()).toHaveLength(1);
@@ -768,12 +809,35 @@ it.each(["Accept", "Accept proposal", "Rethink", "Feedback"] as const)(
           new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
         );
       await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
-      const button = (action === "Rethink" ? rethink : accept).element();
-      if (!(button instanceof HTMLButtonElement)) throw new Error("Expected a plan action button");
-      await act(() => {
-        button.click();
-        button.click();
-      });
+      if (formal) {
+        const trigger = chooser.element() as HTMLButtonElement;
+        trigger.focus();
+        await userEvent.keyboard("{ArrowDown}");
+        const orchestrator = page.getByRole("menuitem", { name: /Accept as Orchestrator/ });
+        const worker = page.getByRole("menuitem", { name: "Accept as Worker" });
+        await expect.element(orchestrator).toHaveFocus();
+        if (native) await page.screenshot({ path: "__screenshots__/plan-accept-options.png" });
+        await userEvent.keyboard("{Escape}");
+        await expect.element(chooser).toHaveFocus();
+        expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(
+          false,
+        );
+        await userEvent.keyboard("{ArrowDown}");
+        await expect.element(orchestrator).toHaveFocus();
+        if (action === "Accept as Worker") {
+          await userEvent.keyboard("{ArrowDown}");
+          await expect.element(worker).toHaveFocus();
+        }
+        await userEvent.keyboard("{Enter}");
+      } else {
+        const button = (action === "Rethink" ? rethink : accept).element();
+        if (!(button instanceof HTMLButtonElement))
+          throw new Error("Expected a plan action button");
+        await act(() => {
+          button.click();
+          button.click();
+        });
+      }
     }
     const sends = () =>
       dispatchedCommands().filter((command) => command.type === "message.dispatch");
@@ -787,9 +851,13 @@ it.each(["Accept", "Accept proposal", "Rethink", "Feedback"] as const)(
       dispatchedCommands().filter((command) => command.type === "thread.runtime-mode.set"),
     ).toEqual([]);
     if (action.startsWith("Accept")) {
-      expect(message.text).toBe(
-        "PLEASE IMPLEMENT THIS PLAN:\n" + (formal ? formalMarkdown : planTable),
-      );
+      const body = "PLEASE IMPLEMENT THIS PLAN:\n" + (formal ? formalMarkdown : planTable);
+      expect(message.text.endsWith(body)).toBe(true);
+      expect(message.dispatchMode.type).toBe("start_immediately");
+      if (native) expect(message.text).toBe("/Swarm " + body);
+      else if (action === "Accept") expect(message.text).toMatch(/^Use T3 Code's delegate_task/);
+      else
+        expect(message.text).toMatch(/^Implement .* in this thread without delegating this turn/);
       expect(message.sourcePlanRef).toEqual(formal ? { threadId: thread.id, planId } : undefined);
       expect(modes.map((command) => command.interactionMode)).toEqual(["default"]);
       await vi.waitFor(() =>
@@ -808,12 +876,108 @@ it.each(["Accept", "Accept proposal", "Rethink", "Feedback"] as const)(
       if (action === "Feedback") expect(message.text).toBe("Keep the public API");
       else expect(message.text).toMatch(/revised plan.*do not implement/i);
     }
+    if (action === "Accept" || native) {
+      await expect.element(hive).toBeVisible();
+      await expect.element(hive.getByText("No agents yet")).toBeVisible();
+      const agent = {
+        id: NodeId.make("observed-worker"),
+        threadId: thread.id,
+        runId: latest.id,
+        parentNodeId: attempt.rootNodeId,
+        origin: native ? ("provider_native" as const) : ("app_owned" as const),
+        createdBy: "agent" as const,
+        driver: ProviderDriverKind.make(native ? "opencode" : "codex"),
+        providerInstanceId: latest.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: ThreadId.make("observed-worker-thread"),
+        nativeTaskRef: null,
+        prompt: "",
+        title: "Check imports",
+        model: null,
+        status: "running" as const,
+        result: null,
+        startedAt: latest.requestedAt,
+        completedAt: null,
+        updatedAt: latest.requestedAt,
+      };
+      await act(() => emitThreadEvent(thread.id, { type: "subagent.updated", payload: agent }));
+      await hive.getByRole("button", { name: /Agents/ }).click();
+      await expect.element(hive.getByRole("button", { name: /Check imports/ })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await act(() =>
+        emitThreadEvent(thread.id, {
+          type: "subagent.updated",
+          payload: { ...agent, status: "completed" },
+        }),
+      );
+    }
+    await expect.element(hive).not.toBeInTheDocument();
     if (action !== "Feedback") {
       expect(editor.element().textContent).toContain("Keep the public API");
       await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
     }
   },
 );
+
+it("keeps Hive closed and the draft in Plan when acceptance is refused", async () => {
+  const { thread } = settledPlan("refused-plan", true);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using _app = await mountPlanThread(thread);
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await rejectPendingCommand("Dispatch refused.");
+  await expect.element(page.getByText("Dispatch refused.").first()).toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.interactionMode,
+  ).toBe("plan");
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+});
+
+it("stays on the new thread when an earlier plan acceptance finishes", async () => {
+  const { thread } = settledPlan("leaving-plan");
+  const other = settledPlan("next-plan").thread;
+  using _environment = installFakeEnvironment([thread, other], { acceptCommands: true });
+  const submitted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  using _rpc = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) => {
+      if (command.type === "message.dispatch") {
+        submitted.resolve();
+        return Effect.promise(() => release.promise).pipe(Effect.as({ sequence: 1 }));
+      }
+      return Effect.succeed({ sequence: 1 });
+    },
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await using _app = await mountPlanThread(thread, router);
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await submitted.promise;
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: other.id },
+    }),
+  );
+  await expect.element(page.getByText("next-plan: question 1")).toBeVisible();
+  release.resolve();
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+        ?.interactionMode,
+    ).toBe("default"),
+  );
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+  await expect.element(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+});
 
 it("turning Plan off dismisses reply actions without dispatching", async () => {
   const { thread } = settledPlan("exit-plan");

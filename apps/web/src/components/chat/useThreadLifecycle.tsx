@@ -552,7 +552,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const sendStandaloneCommand = async (
     text: string,
     failureMessage: string,
-    planAction?: { interactionMode: ProviderInteractionMode; planId?: PlanId },
+    planAction?: {
+      interactionMode: ProviderInteractionMode;
+      planId?: PlanId;
+      onSuccess?: () => void;
+    },
   ) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
     const context = composerRef.current?.getSendContext();
@@ -627,6 +631,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (planAction?.interactionMode === "default")
         useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, interactionMode);
       clearUsageLimitsFor(routeThreadKey);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) planAction?.onSuccess?.();
     }
     sendInFlightRef.current = false;
   };

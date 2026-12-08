@@ -1,4 +1,8 @@
 {
+  "240f88bb3594aec3": "Accept as Orchestrator",
+  "c7f629c7f4dcebc3": "Plan acceptance options",
+  "affaa9baf4210546": "Default",
+  "5b9ff2bfebfc4344": "Accept as Worker",
   "1ce32298d5826604": "Rethink",
   "8b8af3c34a43e219": [["guestName"], " wants to join ", ["threadTitle"]],
   "95705aaa5b056a42": [["guestName"], " is waiting to join"],

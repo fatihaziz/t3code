@@ -4694,8 +4694,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {(composerAttachButton || props.hiveControl) && !dictationTakesFooter ? (
-                  <div className="me-2 flex shrink-0 items-center gap-0.5">
+                {composerAttachButton || props.hiveControl ? (
+                  <div
+                    className={cn(
+                      "me-2 flex shrink-0 items-center gap-0.5",
+                      dictationTakesFooter && "hidden",
+                    )}
+                  >
                     {composerAttachButton}
                     {props.hiveControl}
                   </div>

@@ -302,6 +302,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
@@ -346,7 +347,7 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
-import { PLAN_IMPLEMENTATION_PROMPT_PREFIX, type PlanReply } from "../proposedPlan";
+import { planImplementationPrompt, type PlanReply, type PlanReplyAction } from "../proposedPlan";
 import { offersPlanMode } from "./chat/composerTaskCommand";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -587,6 +588,7 @@ export default function ChatView(props: ChatViewProps) {
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
+  const openHiveRef = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
@@ -3457,14 +3459,21 @@ export default function ChatView(props: ChatViewProps) {
           (run) => run.id === activeLatestRun.runId && !run.delegatedCompletion,
         )
       : undefined;
-  const onPlanAction = (action: "accept" | "rethink", reply: PlanReply) => {
-    if (!planRun) return;
-    if (action === "accept") {
+  const onPlanAction = (action: PlanReplyAction, reply: PlanReply) => {
+    if (!planRun || !activeProviderStatus) return;
+    if (action !== "rethink") {
       void sendStandaloneCommand(
-        PLAN_IMPLEMENTATION_PROMPT_PREFIX + reply.markdown,
+        planImplementationPrompt(
+          action,
+          reply.markdown,
+          resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd),
+        ),
         m(msg("Failed to send message.")),
         {
           interactionMode: "default",
+          ...(action === "orchestrator" && openHiveRef.current
+            ? { onSuccess: openHiveRef.current }
+            : {}),
           ...(reply.planId ? { planId: reply.planId } : {}),
         },
       );
@@ -3912,6 +3921,7 @@ export default function ChatView(props: ChatViewProps) {
   const hiveControl = isServerThread ? (
     <SwarmHive
       key={scopedThreadKey(routeThreadRef)}
+      openRef={openHiveRef}
       threadRef={routeThreadRef}
       onPrepareSwarm={
         composerMounted &&

@@ -4,6 +4,7 @@ import type { OrchestrationV2RunAttempt, PlanId, RunId } from "@t3tools/contract
 
 import { m, type MessageResolver } from "./i18n/messages";
 import type { TimelineEntry } from "./session-logic";
+import { delegationPrompt } from "./components/chat/composerTaskCommand";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
   planMarkdown: string,
@@ -74,7 +75,30 @@ function sanitizePlanFileSegment(input: string): string {
   return sanitized.length > 0 ? sanitized : "plan";
 }
 
-export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
+const planPrefix = "PLEASE IMPLEMENT THIS PLAN:\n";
+const workerPrefix =
+  "Implement this plan directly in this thread without delegating this turn.\n\n" + planPrefix;
+const orchestratorPrefix = delegationPrompt("orchestrate", planPrefix);
+
+export type PlanReplyAction = "orchestrator" | "worker" | "rethink";
+
+export function planImplementationPrompt(
+  role: Exclude<PlanReplyAction, "rethink">,
+  markdown: string,
+  commands: ReadonlyArray<{ readonly name: string }>,
+): string {
+  if (role === "worker") return workerPrefix + markdown;
+  const swarm = commands.find((command) => command.name.toLowerCase() === "swarm");
+  return (swarm ? `/${swarm.name} ${planPrefix}` : orchestratorPrefix) + markdown;
+}
+
+export function isPlanImplementationPrompt(text: string): boolean {
+  return (
+    text.startsWith(workerPrefix) ||
+    text.startsWith(orchestratorPrefix) ||
+    text.replace(/^\/swarm /i, "").startsWith(planPrefix)
+  );
+}
 
 export interface PlanReply {
   readonly rowId: string;
