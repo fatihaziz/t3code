@@ -7,12 +7,24 @@ import {
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type TurnSpeedOption,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
+
+export function withTurnSpeed(
+  selection: ModelSelection,
+  speed: TurnSpeedOption | undefined,
+): ModelSelection {
+  if (!speed) return selection;
+  return {
+    ...selection,
+    options: [...(selection.options ?? []).filter((option) => option.id !== speed.id), speed],
+  };
+}
 
 export function modelSelectionCommandType(
   currentInstanceId: ProviderInstanceId,

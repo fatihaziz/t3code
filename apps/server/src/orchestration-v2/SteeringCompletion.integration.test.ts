@@ -867,6 +867,7 @@ it.effect("sends a selected held message once and preserves the remaining queue 
           text,
           attachments: [],
           modelSelection: runSelection,
+          turnSpeed: text === "selected" ? { id: "serviceTier", value: "priority" } : undefined,
           dispatchMode: { type: "queue_after_active" },
           createdBy: "user",
           creationSource: "web",
@@ -919,7 +920,11 @@ it.effect("sends a selected held message once and preserves the remaining queue 
       );
       assert.equal(started[1]?.runId, selected.id);
       assert.equal(started[1]?.message.messageId, selected.userMessageId);
-      assert.deepEqual(started[1]?.modelSelection, runSelection);
+      assert.deepEqual(started[1]?.modelSelection, {
+        ...runSelection,
+        options: [...runSelection.options, { id: "serviceTier", value: "priority" }],
+      });
+      assert.deepEqual(after.thread.modelSelection, runSelection);
       assert.deepEqual(steered, []);
       assert.lengthOf(
         after.messages.filter((message) => message.id === selected.userMessageId),
@@ -1672,7 +1677,12 @@ it.effect.each(declinedSteerTimings)(
           messageId,
           text: "follow up",
           attachments: [],
-          ...(timing === "queued-model" ? { modelSelection: steerSelection } : {}),
+          ...(timing === "queued-model"
+            ? {
+                modelSelection: steerSelection,
+                turnSpeed: { id: "serviceTier" as const, value: "ultrafast" },
+              }
+            : {}),
           dispatchMode: { type: "steer_active", targetRunId: first.runId },
           createdBy: "user",
           creationSource: "web",
@@ -1698,6 +1708,7 @@ it.effect.each(declinedSteerTimings)(
         assert.equal(queued?.userMessageId, messageId);
         if (timing === "queued-model") {
           assert.deepEqual(queued?.modelSelection, steerSelection);
+          assert.deepEqual(queued?.queuedTurnSpeed, { id: "serviceTier", value: "ultrafast" });
           assert.deepEqual(
             pending.runs
               .filter((run) => run.status === "queued")

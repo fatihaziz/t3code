@@ -93,7 +93,7 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual, withTurnSpeed } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -3307,6 +3307,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        queuedTurnSpeed: undefined,
+        modelSelection: withTurnSpeed(queuedRun.modelSelection, queuedRun.queuedTurnSpeed),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -3908,6 +3910,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
+        turnSpeed: steer?.turnSpeed,
         ...(message.followsThreadSelection === true
           ? {}
           : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
@@ -6921,7 +6924,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  const dispatchSteerIntoRun = Effect.fn("Orchestrator.dispatchSteerIntoRun")(function* (input: {
+  const dispatchSteerIntoRun = Effect.fn("Orchestrator.dispatchSteerIntoRun")(function* (draft: {
     readonly command: Extract<
       OrchestrationV2Command,
       { readonly type: "message.dispatch" | "queued-message.promote-to-steer" }
@@ -6942,6 +6945,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | "turnItems"
     >;
     readonly modelSelection: ModelSelection;
+    readonly turnSpeed?: OrchestrationV2Run["queuedTurnSpeed"];
     readonly targetRunId: OrchestrationV2Run["id"];
     readonly messageId: OrchestrationV2ConversationMessage["id"];
     readonly text: string;
@@ -6957,6 +6961,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
   }) {
+    const input = {
+      ...draft,
+      modelSelection: withTurnSpeed(draft.modelSelection, draft.turnSpeed),
+    };
+    const steerCarriesSelection =
+      draft.delegatedCompletion === undefined && draft.notification === undefined;
+    const threadSelectionChanged =
+      steerCarriesSelection &&
+      !modelSelectionsEqual(draft.projection.thread.modelSelection, draft.modelSelection);
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
       return yield* new OrchestratorDispatchError({
@@ -7207,14 +7220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
-      // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
-      const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
-      if (
-        steerCarriesSelection &&
-        (instanceChanged ||
-          !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection))
-      ) {
+      if (threadSelectionChanged) {
         yield* emitEvent({
           type: instanceChanged ? "thread.provider-switched" : "thread.model-selection-updated",
           threadId: input.command.threadId,
@@ -7223,7 +7229,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: {
             ...input.projection.thread,
             providerInstanceId: input.modelSelection.instanceId,
-            modelSelection: input.modelSelection,
+            modelSelection: draft.modelSelection,
             updatedAt: now,
           },
         });
@@ -7260,7 +7266,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
-            ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
+            ...(steerCarriesSelection
+              ? { modelSelection: draft.modelSelection, turnSpeed: draft.turnSpeed }
+              : {}),
             steerFollowUpAfterRunOrdinal: Math.max(
               0,
               ...input.projection.runs.map((run) => run.ordinal),
@@ -7563,7 +7571,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...currentRootNode, status: "interrupted", completedAt: now },
       });
     }
-    if (selectionChanged) {
+    if (threadSelectionChanged) {
       yield* emitEvent({
         type: providerInstanceChanged
           ? "thread.provider-switched"
@@ -7574,7 +7582,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...input.projection.thread,
           providerInstanceId: input.modelSelection.instanceId,
-          modelSelection: input.modelSelection,
+          modelSelection: draft.modelSelection,
           updatedAt: now,
         },
       });
@@ -8552,6 +8560,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? modelSelection
             : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
               modelSelection),
+        turnSpeed:
+          delegatedCompletion === undefined && notification === undefined
+            ? command.turnSpeed
+            : undefined,
         delegatedCompletion,
         ...(notification === undefined ? {} : { notification }),
         targetRunId: dispatchMode.targetRunId,
@@ -8809,6 +8821,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        queuedTurnSpeed: command.turnSpeed,
         providerThreadId: queuedProviderThread.id,
         userMessageId: command.messageId,
         rootNodeId,
@@ -9255,7 +9268,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         ordinal,
         providerInstanceId: modelSelection.instanceId,
-        modelSelection,
+        modelSelection: withTurnSpeed(modelSelection, command.turnSpeed),
         providerThreadId,
         userMessageId: command.messageId,
         rootNodeId,
@@ -13306,6 +13319,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effects,
       projection,
       modelSelection,
+      turnSpeed: queuedRun.queuedTurnSpeed,
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
       text: queuedMessage.text,
@@ -13607,7 +13621,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let updatedRun =
       command.modelSelection === undefined
         ? queuedRun
-        : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+        : {
+            ...queuedRun,
+            modelSelection,
+            providerInstanceId: modelSelection.instanceId,
+            queuedTurnSpeed: modelSelectionsEqual(modelSelection, queuedRun.modelSelection)
+              ? queuedRun.queuedTurnSpeed
+              : undefined,
+          };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({

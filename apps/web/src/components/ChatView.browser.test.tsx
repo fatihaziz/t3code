@@ -21,6 +21,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
+  CODEX_PROVIDER,
   PROJECT_ID,
   answerRpc,
   assistantItem,
@@ -427,6 +428,74 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+});
+
+it("sends the draft once at the fastest speed, then sends normally and leaves the queue head available", async () => {
+  const history = threadWithHistory("speed-shortcut", 2);
+  const head = { ...history.runs[1]!, status: "queued" as const, queueHeld: true };
+  using _environment = installFakeEnvironment([{ ...history, runs: [history.runs[0]!, head] }], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        models: CODEX_PROVIDER.models.map((model) => ({
+          ...model,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "serviceTier",
+                type: "select",
+                label: "Speed",
+                options: [
+                  { id: "default", label: "Standard", isDefault: true },
+                  { id: "priority", label: "Fast" },
+                  { id: "ultrafast", label: "Ultrafast" },
+                ],
+              },
+            ],
+          },
+        })),
+      },
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Speed draft");
+  const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  const chord = `{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`;
+  await userEvent.keyboard(chord);
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sends()).toHaveLength(1));
+  expect(sends()[0]).toMatchObject({
+    text: "Speed draft",
+    turnSpeed: { id: "serviceTier", value: "ultrafast" },
+  });
+  await expect.element(editor).toHaveTextContent("");
+  await userEvent.click(editor);
+  await insertText("Ordinary draft");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sends()).toHaveLength(2));
+  expect(sends()[1]?.text).toBe("Ordinary draft");
+  expect(sends()[1]?.turnSpeed).toBeUndefined();
+  expect(sends()[0]?.modelSelection).toEqual(sends()[1]?.modelSelection);
+  expect(dispatchedCommands().some((command) => command.type === "queued-run.start")).toBe(false);
+  await userEvent.click(editor);
+  await userEvent.keyboard(chord);
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "queued-run.start", runId: head.id }),
+    ),
+  );
+  expect(sends()).toHaveLength(2);
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {

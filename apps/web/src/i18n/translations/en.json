@@ -18872,17 +18872,18 @@
   "67684646fd3d0740": "Also include skills in the / command menu. Skills always appear when you type $.",
   "5330d83faeb09d76": "Reset skills in slash menu to default",
   "35e215c75ee4d42c": "Follow-ups",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Send at fastest speed for this turn",
+  "3333894194152db9": [
     "Queue follow-ups while the agent runs or steer the current run. Press ",
     ["modifier"],
     " + Enter for single-line prompts or ",
     ["modifier"],
-    " + Shift + Enter for multiline prompts to do the opposite for one message."
+    " + Alt + Shift + Enter for multiline prompts to do the opposite for one message."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Queue follow-ups while the agent runs or steer the current run. Press ",
     ["modifier"],
-    " + Shift + Enter to do the opposite for one message."
+    " + Alt + Shift + Enter to do the opposite for one message."
   ],
   "8c117d69555d4a8d": [
     "Queue follow-ups while the agent runs or steer the current run. Press ",

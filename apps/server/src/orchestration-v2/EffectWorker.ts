@@ -1,4 +1,5 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
+import { withTurnSpeed } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -374,7 +375,12 @@ export const layerExecutor: Layer.Layer<
                 messageId: effect.request.messageId,
                 ...(effect.request.modelSelection === undefined
                   ? {}
-                  : { modelSelection: effect.request.modelSelection }),
+                  : {
+                      modelSelection: withTurnSpeed(
+                        effect.request.modelSelection,
+                        effect.request.turnSpeed,
+                      ),
+                    }),
               })
               .pipe(
                 Effect.tap(() =>
@@ -434,6 +440,7 @@ export const layerExecutor: Layer.Layer<
                             }
                           : {}),
                         text: message.text,
+                        turnSpeed: effect.request.turnSpeed,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
                         ...(error.steerDeclined && effect.request.modelSelection !== undefined

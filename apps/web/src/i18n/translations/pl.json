@@ -20539,17 +20539,18 @@
   "67684646fd3d0740": "Uwzględnij też umiejętności w menu poleceń /. Umiejętności pojawiają się zawsze, gdy wpisujesz $.",
   "5330d83faeb09d76": "Zresetuj umiejętności w menu slash do domyślnych",
   "35e215c75ee4d42c": "Kontynuacje",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Wyślij tę turę z maksymalną szybkością",
+  "3333894194152db9": [
     "Kolejkuj kontynuacje, gdy agent pracuje, albo steruj bieżącym uruchomieniem. Naciśnij ",
     ["modifier"],
     " + Enter dla promptów jednolinijkowych lub ",
     ["modifier"],
-    " + Shift + Enter dla wielowierszowych, aby zrobić odwrotność dla jednej wiadomości."
+    " + Alt + Shift + Enter dla wielowierszowych, aby zrobić odwrotność dla jednej wiadomości."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Kolejkuj kontynuacje, gdy agent pracuje, albo steruj bieżącym uruchomieniem. Naciśnij ",
     ["modifier"],
-    " + Shift + Enter, aby zrobić odwrotność dla jednej wiadomości."
+    " + Alt + Shift + Enter, aby zrobić odwrotność dla jednej wiadomości."
   ],
   "8c117d69555d4a8d": [
     "Kolejkuj kontynuacje, gdy agent pracuje, albo steruj bieżącym uruchomieniem. Naciśnij ",

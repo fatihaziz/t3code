@@ -516,7 +516,7 @@ describe("isSidebarToggleShortcut", () => {
 });
 
 describe("composer and pull request shortcuts", () => {
-  it.each(["MacIntel"])(
+  it.each(["MacIntel", "Win32"])(
     "reserves the alternate send chord for the focused composer on %s",
     (platform) => {
       const modifier = {
@@ -535,7 +535,7 @@ describe("composer and pull request shortcuts", () => {
             platform,
             context,
           }),
-          composerRequiresModifier ? "composer.sendAlternate" : "thread.steerQueuedMessage",
+          "composer.sendFastest",
         );
         assert.strictEqual(
           shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "composer.sendAlternate", {
@@ -543,7 +543,10 @@ describe("composer and pull request shortcuts", () => {
             context,
           }),
           formatShortcutLabel(
-            modShortcut("enter", { shiftKey: composerRequiresModifier }),
+            modShortcut("enter", {
+              shiftKey: composerRequiresModifier,
+              altKey: composerRequiresModifier,
+            }),
             platform,
           ),
         );
@@ -559,7 +562,7 @@ describe("composer and pull request shortcuts", () => {
             platform,
             context: { ...context, turnRunning: false },
           }),
-          composerRequiresModifier ? "composer.sendAndNextThread" : "thread.steerQueuedMessage",
+          "composer.sendFastest",
         );
       }
     },
@@ -664,7 +667,7 @@ describe("composer and pull request shortcuts", () => {
 
     assert.strictEqual(
       resolveShortcutCommand(
-        event({ key: "Enter", metaKey: true, shiftKey: true }),
+        event({ key: "Enter", metaKey: true, shiftKey: true, altKey: true }),
         DEFAULT_RESOLVED_KEYBINDINGS,
         options,
       ),

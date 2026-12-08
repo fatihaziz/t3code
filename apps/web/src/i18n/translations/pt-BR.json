@@ -19122,17 +19122,18 @@
   "67684646fd3d0740": "Inclui também as skills no menu de comandos /. As skills sempre aparecem quando você digita $.",
   "5330d83faeb09d76": "Redefinir as skills no menu de barra para o padrão",
   "35e215c75ee4d42c": "Mensagens de acompanhamento",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Enviar este turno na velocidade máxima",
+  "3333894194152db9": [
     "Enfileire mensagens de acompanhamento enquanto o agente trabalha ou direcione a execução atual. Pressione ",
     ["modifier"],
     " + Enter em prompts de uma linha ou ",
     ["modifier"],
-    " + Shift + Enter em prompts de várias linhas para fazer o contrário em uma mensagem."
+    " + Alt + Shift + Enter em prompts de várias linhas para fazer o contrário em uma mensagem."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Enfileire mensagens de acompanhamento enquanto o agente trabalha ou direcione a execução atual. Pressione ",
     ["modifier"],
-    " + Shift + Enter para fazer o contrário em uma mensagem."
+    " + Alt + Shift + Enter para fazer o contrário em uma mensagem."
   ],
   "8c117d69555d4a8d": [
     "Enfileire mensagens de acompanhamento enquanto o agente trabalha ou direcione a execução atual. Pressione ",

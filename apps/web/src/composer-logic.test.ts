@@ -135,14 +135,14 @@ describe("composerSubmissionIntentForKey", () => {
           isDraftThread: true,
           event: { ...enter, ctrlKey: true, shiftKey: true },
         }),
-      ).toBeNull();
+      ).toBe("fastest");
       expect(
         composerSubmissionIntentForKey({
           ...custom,
           isRunning: true,
           event: { ...enter, ctrlKey: true, shiftKey: true },
         }),
-      ).toBeNull();
+      ).toBe("fastest");
       expect(
         composerSubmissionIntentForKey({ ...custom, event: { ...enter, key: "b", altKey: true } }),
       ).toBeNull();

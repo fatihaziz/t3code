@@ -18987,17 +18987,18 @@
   "67684646fd3d0740": "Ta även med färdigheter i kommandomenyn /. Färdigheter visas alltid när du skriver $.",
   "5330d83faeb09d76": "Återställ färdigheter i snedstrecksmenyn till standard",
   "35e215c75ee4d42c": "Uppföljningar",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Skicka den här turen med högsta hastighet",
+  "3333894194152db9": [
     "Köa uppföljningar medan agenten körs eller styr om den pågående körningen. Tryck ",
     ["modifier"],
     " + Enter för promptar på en rad eller ",
     ["modifier"],
-    " + Shift + Enter för promptar på flera rader för att göra tvärtom för ett meddelande."
+    " + Alt + Shift + Enter för promptar på flera rader för att göra tvärtom för ett meddelande."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Köa uppföljningar medan agenten körs eller styr om den pågående körningen. Tryck ",
     ["modifier"],
-    " + Shift + Enter för att göra tvärtom för ett meddelande."
+    " + Alt + Shift + Enter för att göra tvärtom för ett meddelande."
   ],
   "8c117d69555d4a8d": [
     "Köa uppföljningar medan agenten körs eller styr om den pågående körningen. Tryck ",

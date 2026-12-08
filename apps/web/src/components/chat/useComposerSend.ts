@@ -1,3 +1,4 @@
+import { composerTurnSpeed } from "./composerProviderState";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1231,6 +1232,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const multipleTargets: MultipleModelTarget[] = [];
     for (const resolved of resolveMultipleModelTargets({
       selections: multipleModelSelections ?? [],
+      submissionIntent,
       providerInstanceEntries,
       messageText: messageTextForSend,
       ...(commandToSend && commandToSend.name !== "plan"
@@ -1731,6 +1733,12 @@ export function useComposerSend(input: ComposerSendInput) {
           },
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
+          turnSpeed: composerTurnSpeed(
+            ctxSelectedProvider,
+            ctxSelectedModel,
+            ctxSelectedProviderModels,
+            submissionIntent,
+          ),
           runtimeMode,
           interactionMode,
           dispatchMode: turnDispatchMode,

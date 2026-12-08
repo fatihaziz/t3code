@@ -19092,17 +19092,18 @@
   "67684646fd3d0740": "Incluye también las skills en el menú de comandos /. Las skills siempre aparecen al escribir $.",
   "5330d83faeb09d76": "Restablecer las skills del menú de barra al valor predeterminado",
   "35e215c75ee4d42c": "Seguimientos",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Enviar este turno a la máxima velocidad",
+  "3333894194152db9": [
     "Pon en cola los seguimientos mientras el agente trabaja o redirige la ejecución actual. Pulsa ",
     ["modifier"],
     " + Enter en prompts de una línea o ",
     ["modifier"],
-    " + Shift + Enter en prompts de varias líneas para hacer lo contrario con un mensaje."
+    " + Alt + Shift + Enter en prompts de varias líneas para hacer lo contrario con un mensaje."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Pon en cola los seguimientos mientras el agente trabaja o redirige la ejecución actual. Pulsa ",
     ["modifier"],
-    " + Shift + Enter para hacer lo contrario con un mensaje."
+    " + Alt + Shift + Enter para hacer lo contrario con un mensaje."
   ],
   "8c117d69555d4a8d": [
     "Pon en cola los seguimientos mientras el agente trabaja o redirige la ejecución actual. Pulsa ",

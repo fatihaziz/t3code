@@ -209,7 +209,12 @@ describe("createShortcutKeybindingsAtom", () => {
             withReorderedSteer.keybindings(),
             {
               platform,
-              context: { composerFocus: true, turnRunning: true, composerRequiresModifier },
+              context: {
+                composerFocus: true,
+                composerEmpty: true,
+                turnRunning: true,
+                composerRequiresModifier,
+              },
             },
           ),
         ).toBe("thread.steerQueuedMessage");
@@ -219,7 +224,12 @@ describe("createShortcutKeybindingsAtom", () => {
             withReorderedSteer.keybindings(),
             {
               platform,
-              context: { composerFocus: true, turnRunning: false, composerRequiresModifier },
+              context: {
+                composerFocus: true,
+                composerEmpty: true,
+                turnRunning: false,
+                composerRequiresModifier,
+              },
             },
           ),
         ).toBe("thread.steerQueuedMessage");
@@ -263,7 +273,12 @@ describe("createShortcutKeybindingsAtom", () => {
         );
         expect(
           resolveShortcutCommand(
-            { key: "Enter", ...modifier, shiftKey: composerRequiresModifier, altKey: false },
+            {
+              key: "Enter",
+              ...modifier,
+              shiftKey: composerRequiresModifier,
+              altKey: composerRequiresModifier,
+            },
             emptyOverrides.keybindings(),
             {
               platform,
