@@ -70,7 +70,9 @@ the model picker and turn off **Plan**.
 
 Opening a saved thread also shows these controls when its latest completed
 reply has a recorded Plan mode or a structured proposal. The plan actions keep
-any text or attachments already in the composer for your next message.
+any text or attachments already in the composer for your next message. If you
+switch to another provider first, **Accept** and **Rethink** run on that
+provider as a [portable handoff](./portable-handoffs.md).
 
 ## Queue messages offline on mobile
 

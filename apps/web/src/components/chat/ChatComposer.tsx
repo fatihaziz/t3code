@@ -429,6 +429,8 @@ export interface ChatComposerHandle {
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
+    providerSendBlockReason: string | null;
+    runtimeModeCeilingDenial: string | undefined;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -4095,6 +4097,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
+        providerSendBlockReason,
+        runtimeModeCeilingDenial,
         selectedProvider,
         selectedModel,
         selectedProviderModels,
@@ -4182,6 +4186,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind,
       noProviderAvailable,
       providerSendBlockReason,
+      runtimeModeCeilingDenial,
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,

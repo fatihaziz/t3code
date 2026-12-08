@@ -783,7 +783,7 @@ it.each(["Accept", "Accept as Orchestrator", "Accept as Worker", "Rethink", "Fee
           }
         : {}),
     });
-    await using _app = await mountPlanThread(thread);
+    await using _app = await mountDesktopPlanThread(thread);
     const accept = page.getByRole("button", { name: "Accept", exact: true });
     const rethink = page.getByRole("button", { name: "Rethink", exact: true });
     const chooser = page.getByRole("button", { name: "Plan acceptance options" });
@@ -936,6 +936,295 @@ it("keeps Hive closed and the draft in Plan when acceptance is refused", async (
     useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
       ?.interactionMode,
   ).toBe("plan");
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+});
+
+const ANTIGRAVITY_INSTANCE_ID = ProviderInstanceId.make("antigravity");
+const ANTIGRAVITY_MODEL = "gemini-2.5-pro";
+const ANTIGRAVITY_MODEL_NAME = "Gemini 2.5 Pro";
+
+function makeAntigravityProvider(
+  authStatus: "authenticated" | "unauthenticated" = "authenticated",
+) {
+  return {
+    ...CODEX_PROVIDER,
+    instanceId: ANTIGRAVITY_INSTANCE_ID,
+    driver: "antigravity",
+    displayName: "Antigravity",
+    showInteractionModeToggle: false,
+    auth: { status: authStatus },
+    models: [
+      { ...CODEX_PROVIDER.models[0]!, slug: ANTIGRAVITY_MODEL, name: ANTIGRAVITY_MODEL_NAME },
+    ],
+    slashCommands: [{ name: "swarm" }],
+  };
+}
+
+function withCodexProviderThread(settled: ReturnType<typeof settledPlan>): FakeThread {
+  const { thread, latest, attempt } = settled;
+  return {
+    ...thread,
+    providerThreads: [
+      {
+        id: attempt.providerThreadId!,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: latest.providerInstanceId,
+        providerSessionId: null,
+        appThreadId: thread.id,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: `native-${thread.id}`,
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 2,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [],
+        contextUsage: null,
+        nativeMetadata: null,
+        goal: null,
+        createdAt: latest.requestedAt,
+        updatedAt: latest.requestedAt,
+      },
+    ],
+  };
+}
+
+async function mountDesktopPlanThread(thread: FakeThread) {
+  const stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  stack.use(await mountPlanThread(thread));
+  return stack;
+}
+
+async function switchComposerToAntigravity() {
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("Expected model picker");
+  await userEvent.click(picker);
+  await userEvent.type(page.getByPlaceholder("Search models..."), ANTIGRAVITY_MODEL_NAME);
+  await page.getByRole("option", { name: ANTIGRAVITY_MODEL_NAME, exact: false }).click();
+  await expect
+    .element(page.getByRole("button", { name: ANTIGRAVITY_MODEL_NAME, exact: false }))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+}
+
+it.each([
+  { action: "Accept" as const, formal: false },
+  { action: "Accept as Orchestrator" as const, formal: true },
+  { action: "Accept as Worker" as const, formal: true },
+  { action: "Rethink" as const, formal: false },
+])(
+  "handles %s on a Codex Plan reply after switching the composer to Antigravity",
+  async ({ action, formal }) => {
+    const settled = settledPlan("handoff-plan-" + action.replaceAll(" ", "-"), formal);
+    const thread = withCodexProviderThread(settled);
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      settings: {
+        providerInstances: {
+          antigravity: { driver: "antigravity", enabled: true, config: {} },
+        },
+      },
+      providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+    });
+    await using _app = await mountDesktopPlanThread(thread);
+    await switchComposerToAntigravity();
+
+    const editor = page.getByTestId("composer-editor");
+    await editor.click();
+    await insertText("Keep the public API");
+    using _uploads = acceptAttachmentUploads();
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([PNG], "saved.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+
+    if (formal) {
+      const chooser = page.getByRole("button", { name: "Plan acceptance options" });
+      (chooser.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{ArrowDown}");
+      const orchestrator = page.getByRole("menuitem", { name: /Accept as Orchestrator/ });
+      const worker = page.getByRole("menuitem", { name: "Accept as Worker" });
+      await expect.element(orchestrator).toHaveFocus();
+      if (action === "Accept as Worker") {
+        await userEvent.keyboard("{ArrowDown}");
+        await expect.element(worker).toHaveFocus();
+      }
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await page.getByRole("button", { name: action, exact: true }).click();
+    }
+
+    const sends = () =>
+      dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    const message = sends()[0]!;
+    expect(message).toMatchObject({
+      threadId: thread.id,
+      attachments: [],
+      modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_MODEL },
+      dispatchMode: { type: "start_immediately" },
+    });
+    expect(
+      dispatchedCommands().filter((command) => command.type === "thread.runtime-mode.set"),
+    ).toEqual([]);
+    const modes = dispatchedCommands().filter(
+      (command) => command.type === "thread.interaction-mode.set",
+    );
+    const hive = page.getByRole("dialog", { name: "Hive" });
+    if (action === "Rethink") {
+      expect(modes).toEqual([]);
+      expect(message.sourcePlanRef).toBeUndefined();
+      expect(message.text).toMatch(/revised plan.*do not implement/i);
+      expect(hive.elements()).toHaveLength(0);
+    } else {
+      const body = "PLEASE IMPLEMENT THIS PLAN:\n" + (formal ? formalMarkdown : planTable);
+      expect(message.text).toBe(
+        action === "Accept as Worker"
+          ? `Implement this plan directly in this thread without delegating this turn.\n\n${body}`
+          : `/swarm ${body}`,
+      );
+      expect(message.sourcePlanRef).toEqual(
+        formal ? { threadId: thread.id, planId: settled.planId } : undefined,
+      );
+      expect(modes.map((command) => command.interactionMode)).toEqual(["default"]);
+      expect(dispatchedCommands().indexOf(modes[0]!)).toBeLessThan(
+        dispatchedCommands().indexOf(message),
+      );
+      await vi.waitFor(() =>
+        expect(
+          useComposerDraftStore
+            .getState()
+            .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))?.interactionMode,
+        ).toBe("default"),
+      );
+      if (action === "Accept as Worker") {
+        expect(hive.elements()).toHaveLength(0);
+      } else {
+        await expect.element(hive).toBeVisible();
+        await userEvent.keyboard("{Escape}");
+      }
+    }
+    expect(editor.element().textContent).toContain("Keep the public API");
+    await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+  },
+);
+
+it("exposes Accept and Rethink on a completed Antigravity plan reply", async () => {
+  const settled = settledPlan("antigravity-plan-reply", false, {
+    instanceId: ANTIGRAVITY_INSTANCE_ID,
+    model: ANTIGRAVITY_MODEL,
+  });
+  using _environment = installFakeEnvironment([settled.thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+  });
+  await using _app = await mountDesktopPlanThread(settled.thread);
+  const accept = page.getByRole("button", { name: "Accept", exact: true });
+  const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+  await expect.element(accept).toBeVisible();
+  await expect.element(rethink).toBeVisible();
+  await accept.click();
+
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sends()).toHaveLength(1));
+  expect(sends()[0]!).toMatchObject({
+    threadId: settled.thread.id,
+    modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_MODEL },
+    text: `/swarm PLEASE IMPLEMENT THIS PLAN:\n${planTable}`,
+    dispatchMode: { type: "start_immediately" },
+  });
+  expect(
+    dispatchedCommands()
+      .filter((command) => command.type === "thread.interaction-mode.set")
+      .map((command) => command.interactionMode),
+  ).toEqual(["default"]);
+  await expect.element(page.getByRole("dialog", { name: "Hive" })).toBeVisible();
+});
+
+it("keeps Hive closed and the draft in Plan when Antigravity handoff acceptance is refused", async () => {
+  const settled = settledPlan("refused-antigravity-handoff", true);
+  const thread = withCodexProviderThread(settled);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+  });
+  await using _app = await mountPlanThread(thread);
+  await switchComposerToAntigravity();
+
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await rejectPendingCommand("Dispatch refused.");
+  await expect.element(page.getByText("Dispatch refused.").first()).toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.interactionMode,
+  ).toBe("plan");
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+});
+
+it("surfaces providerSendBlockReason when an unauthenticated Antigravity destination blocks Plan acceptance", async () => {
+  const settled = settledPlan("blocked-antigravity-handoff", true);
+  const thread = withCodexProviderThread(settled);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore
+    .getState()
+    .setModelSelection(
+      threadRef,
+      { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_MODEL },
+      { explicit: true },
+    );
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider("unauthenticated")],
+  });
+  await using _app = await mountPlanThread(thread);
+  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  const blockMessage = "Sign in to Antigravity in provider settings before sending.";
+  expect(page.getByText(blockMessage).elements()).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.element(page.getByText(blockMessage).first()).toBeVisible();
+  expect(
+    dispatchedCommands().filter(
+      (command) =>
+        command.type === "message.dispatch" || command.type === "thread.interaction-mode.set",
+    ),
+  ).toEqual([]);
   expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
 });
 

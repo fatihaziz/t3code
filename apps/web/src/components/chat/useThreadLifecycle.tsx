@@ -560,13 +560,26 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   ) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
     const context = composerRef.current?.getSendContext();
-    if (!context?.providerAvailable) return;
-    if (
-      planAction &&
-      (context.interactionMode !== "plan" ||
-        composerRef.current?.validateProviderInput(text) !== true)
-    )
+    if (!context) return;
+    if (!context.providerAvailable) {
+      if (planAction) {
+        setThreadError(activeThread.id, context.providerSendBlockReason ?? failureMessage);
+      }
       return;
+    }
+    if (planAction) {
+      if (context.runtimeModeCeilingDenial) {
+        setThreadError(activeThread.id, context.runtimeModeCeilingDenial);
+        return;
+      }
+      const inPlanMode = context.planModeAvailable
+        ? context.interactionMode === "plan"
+        : (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+            ?.interactionMode ?? activeThread.interactionMode) === "plan";
+      if (!inPlanMode || composerRef.current?.validateProviderInput(text) !== true) {
+        return;
+      }
+    }
 
     const threadId = activeThread.id;
     const interactionMode = planAction?.interactionMode ?? context.interactionMode;
@@ -576,7 +589,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
-    beginLocalDispatch();
+    beginLocalDispatch(
+      context.selectedModelSelection?.instanceId
+        ? { providerInstanceId: context.selectedModelSelection.instanceId }
+        : undefined,
+    );
     setThreadError(threadId, null);
     setOptimisticUserMessages((messages) => [
       ...messages,

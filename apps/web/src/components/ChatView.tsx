@@ -302,7 +302,6 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
-  resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
@@ -348,7 +347,6 @@ import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { planImplementationPrompt, type PlanReply, type PlanReplyAction } from "../proposedPlan";
-import { offersPlanMode } from "./chat/composerTaskCommand";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -3442,7 +3440,6 @@ export default function ChatView(props: ChatViewProps) {
     composerSendBlockReason === null &&
     composerMounted &&
     clientSettingsHydrated &&
-    offersPlanMode(activeProviderStatus ?? undefined) &&
     threadStatus === "live" &&
     !isWorking &&
     !isResuming &&
@@ -3460,20 +3457,16 @@ export default function ChatView(props: ChatViewProps) {
         )
       : undefined;
   const onPlanAction = (action: PlanReplyAction, reply: PlanReply) => {
-    if (!planRun || !activeProviderStatus) return;
+    if (!planRun) return;
+    const sendContext = composerRef.current?.getSendContext();
+    if (!sendContext) return;
     if (action !== "rethink") {
       void sendStandaloneCommand(
-        planImplementationPrompt(
-          action,
-          reply.markdown,
-          resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd),
-        ),
+        planImplementationPrompt(action, reply.markdown, sendContext.providerSlashCommands),
         m(msg("Failed to send message.")),
         {
           interactionMode: "default",
-          ...(action === "orchestrator" && openHiveRef.current
-            ? { onSuccess: openHiveRef.current }
-            : {}),
+          ...(action === "orchestrator" ? { onSuccess: () => openHiveRef.current?.() } : {}),
           ...(reply.planId ? { planId: reply.planId } : {}),
         },
       );
