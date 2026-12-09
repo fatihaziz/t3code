@@ -1,6 +1,12 @@
 import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { msg } from "gt-react";
-import type { OrchestrationV2RunAttempt, PlanId, RunId } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  PlanId,
+  ProviderInteractionMode,
+  RunId,
+} from "@t3tools/contracts";
 
 import { m, type MessageResolver } from "./i18n/messages";
 import type { TimelineEntry } from "./session-logic";
@@ -104,6 +110,55 @@ export interface PlanReply {
   readonly rowId: string;
   readonly markdown: string;
   readonly planId?: PlanId;
+}
+
+const RECOVERABLE_TRAILING_RUN_STATUSES = new Set([
+  "interrupted",
+  "failed",
+  "cancelled",
+  "rolled_back",
+]);
+
+/**
+ * Resolves the completed run whose plan can still be accepted or rethought.
+ * Trailing interrupted/failed/cancelled/rolled-back runs do not hide an earlier
+ * completed plan, and an active formal proposed plan stays actionable even if
+ * interactionMode switched out of Plan.
+ */
+export function resolveActionablePlanRun(input: {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly plans: ReadonlyArray<{
+    readonly kind: string;
+    readonly status: string;
+    readonly runId: RunId | null;
+  }>;
+  readonly interactionMode: ProviderInteractionMode | null | undefined;
+}): OrchestrationV2Run | undefined {
+  let latestCompleted: OrchestrationV2Run | undefined;
+  for (let index = input.runs.length - 1; index >= 0; index--) {
+    const run = input.runs[index]!;
+    if (run.delegatedCompletion) continue;
+    if (run.status === "completed") {
+      latestCompleted = run;
+      break;
+    }
+    if (RECOVERABLE_TRAILING_RUN_STATUSES.has(run.status)) {
+      continue;
+    }
+    return undefined;
+  }
+  if (!latestCompleted) return undefined;
+  if (input.interactionMode === "plan") {
+    return latestCompleted;
+  }
+  return input.plans.some(
+    (plan) =>
+      plan.kind === "proposed_plan" &&
+      plan.status === "active" &&
+      plan.runId === latestCompleted.id,
+  )
+    ? latestCompleted
+    : undefined;
 }
 
 export function findPlanReply(

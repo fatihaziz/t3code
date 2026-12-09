@@ -576,7 +576,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         ? context.interactionMode === "plan"
         : (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
             ?.interactionMode ?? activeThread.interactionMode) === "plan";
-      if (!inPlanMode || composerRef.current?.validateProviderInput(text) !== true) {
+      if (
+        (!inPlanMode && !planAction.planId) ||
+        composerRef.current?.validateProviderInput(text) !== true
+      ) {
         return;
       }
     }

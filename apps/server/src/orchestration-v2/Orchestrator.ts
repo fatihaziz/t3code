@@ -2188,6 +2188,127 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } as Event;
     });
 
+  const PLAN_RETAINING_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
+    "queued",
+    "preparing",
+    "starting",
+    "running",
+    "waiting",
+    "completed",
+  ]);
+  const PLAN_RELEASING_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
+    "interrupted",
+    "failed",
+    "cancelled",
+    "rolled_back",
+  ]);
+
+  type RunUpdatedEventInput = Omit<
+    Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>,
+    "id"
+  >;
+  type PlanUpdatedEventInput = Omit<
+    Extract<OrchestrationV2DomainEvent, { readonly type: "plan.updated" }>,
+    "id"
+  >;
+  const isRunUpdatedEvent = (
+    event: Omit<OrchestrationV2DomainEvent, "id">,
+  ): event is RunUpdatedEventInput => event.type === "run.updated";
+  const isPlanUpdatedEvent = (
+    event: Omit<OrchestrationV2DomainEvent, "id">,
+  ): event is PlanUpdatedEventInput => event.type === "plan.updated";
+
+  /**
+   * Restores a proposed plan from `"completed"` back to `"active"` when its
+   * implementing run ends without completing (interrupted/failed/cancelled/rolled_back)
+   * and no other active or completed run still owns that plan.
+   */
+  const reactivatedSourcePlanEvents = Effect.fnUntraced(function* (
+    batchEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
+  ) {
+    const released = batchEvents.filter(
+      (event): event is RunUpdatedEventInput =>
+        isRunUpdatedEvent(event) &&
+        event.payload.sourcePlanRef !== undefined &&
+        PLAN_RELEASING_RUN_STATUSES.has(event.payload.status),
+    );
+    if (released.length === 0) return [] as Array<PlanUpdatedEventInput>;
+
+    const updatedRunsByThread = new Map<ThreadId, Map<RunId, OrchestrationV2Run>>();
+    for (const event of batchEvents) {
+      if (!isRunUpdatedEvent(event)) continue;
+      let byId = updatedRunsByThread.get(event.threadId);
+      if (byId === undefined) {
+        byId = new Map();
+        updatedRunsByThread.set(event.threadId, byId);
+      }
+      byId.set(event.payload.id, event.payload);
+    }
+
+    const seenPlans = new Set<string>();
+    const reactivations: Array<PlanUpdatedEventInput> = [];
+    for (const event of released) {
+      const ref = event.payload.sourcePlanRef;
+      if (ref === undefined) continue;
+      const key = `${ref.threadId}:${ref.planId}`;
+      if (seenPlans.has(key)) continue;
+      seenPlans.add(key);
+
+      if (
+        batchEvents.some(
+          (candidate) =>
+            isPlanUpdatedEvent(candidate) &&
+            candidate.threadId === ref.threadId &&
+            candidate.payload.id === ref.planId,
+        )
+      ) {
+        continue;
+      }
+
+      const plan = yield* projectionStore
+        .getPlan(ref.threadId, ref.planId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (plan?.kind !== "proposed_plan" || plan.status !== "completed") continue;
+
+      const threadIdsToCheck =
+        ref.threadId === event.threadId ? [event.threadId] : [event.threadId, ref.threadId];
+      let stillOwned = false;
+      for (const candidateThreadId of threadIdsToCheck) {
+        const stored = yield* projectionStore
+          .getThreadRecords(candidateThreadId, ["runs"])
+          .pipe(Effect.orElseSucceed(() => null));
+        const mergedRuns = new Map<RunId, OrchestrationV2Run>(
+          (stored?.runs ?? []).map((run) => [run.id, run]),
+        );
+        for (const [runId, updated] of updatedRunsByThread.get(candidateThreadId) ?? []) {
+          mergedRuns.set(runId, updated);
+        }
+        for (const candidateRun of mergedRuns.values()) {
+          if (
+            candidateRun.sourcePlanRef?.threadId === ref.threadId &&
+            candidateRun.sourcePlanRef.planId === ref.planId &&
+            PLAN_RETAINING_RUN_STATUSES.has(candidateRun.status)
+          ) {
+            stillOwned = true;
+            break;
+          }
+        }
+        if (stillOwned) break;
+      }
+      if (stillOwned) continue;
+
+      reactivations.push({
+        type: "plan.updated",
+        threadId: plan.threadId,
+        ...(plan.runId === null ? {} : { runId: plan.runId }),
+        nodeId: plan.nodeId,
+        occurredAt: event.occurredAt,
+        payload: { ...plan, status: "active" },
+      });
+    }
+    return reactivations;
+  });
+
   const writeSystemEvents =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (
@@ -2195,7 +2316,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effects: ReadonlyArray<PendingOrchestrationEffectV2> = [],
       options: { readonly updateDelegatedCompletionOnly?: boolean } = {},
     ) {
-      const withIds = yield* Effect.forEach(events, (event) => makeSystemEvent(event));
+      const reactivations = yield* reactivatedSourcePlanEvents(events);
+      const allEvents = reactivations.length === 0 ? events : [...events, ...reactivations];
+      const withIds = yield* Effect.forEach(allEvents, (event) => makeSystemEvent(event));
       yield* eventSink.writeWithEffects({ events: withIds, effects, ...options });
     });
 
@@ -18168,25 +18291,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
+    const planReactivations = yield* reactivatedSourcePlanEvents(plan.events).pipe(
+      Effect.flatMap((reactivations) =>
+        Effect.forEach(reactivations, (event) => makeEvent(command, event)),
+      ),
+      mapDispatchError(command),
+    );
+    const committedEvents = [
+      ...plan.events,
+      ...planReactivations,
+      ...(cancelledTask === undefined
+        ? []
+        : [
+            yield* makeSystemEvent({
+              type: "subagent.updated",
+              threadId: cancelledTask.threadId,
+              nodeId: cancelledTask.id,
+              occurredAt: cancelledTask.updatedAt,
+              payload: cancelledTask,
+            }).pipe(mapDispatchError(command)),
+          ]),
+    ];
     const committed = yield* eventSink
       .commitCommand({
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
-        events:
-          cancelledTask === undefined
-            ? plan.events
-            : [
-                ...plan.events,
-                yield* makeSystemEvent({
-                  type: "subagent.updated",
-                  threadId: cancelledTask.threadId,
-                  nodeId: cancelledTask.id,
-                  occurredAt: cancelledTask.updatedAt,
-                  payload: cancelledTask,
-                }).pipe(mapDispatchError(command)),
-              ],
+        events: committedEvents,
         effects: plan.effects,
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
