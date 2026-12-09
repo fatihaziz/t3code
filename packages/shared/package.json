@@ -480,6 +480,10 @@
       "types": "./src/usageMerge.ts",
       "import": "./src/usageMerge.ts"
     },
+    "./usageCompare": {
+      "types": "./src/usageCompare.ts",
+      "import": "./src/usageCompare.ts"
+    },
     "./usageFormat": {
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"

@@ -35,6 +35,7 @@ import {
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { UsageCycleHistorySection } from "./UsageCycleHistorySection.tsx";
 import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
 
 const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
@@ -289,6 +290,12 @@ export function UsageAccountScreen() {
               />
             </Card>
           ) : null}
+          <UsageCycleHistorySection
+            presentations={selected}
+            account={account}
+            windowId={windowId}
+            windowKind={windowKind}
+          />
         </>
       )}
     </ScrollPage>

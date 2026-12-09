@@ -303,6 +303,7 @@ import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TokenSaverService from "./tokenSaver/TokenSaverService.ts";
+import * as UsageQuotaHistoryService from "./usage/UsageQuotaHistoryService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -2100,6 +2101,7 @@ export const layerWsRpc = (
             );
       const usage = yield* UsageService.UsageService;
       const tokenSaverOption = yield* Effect.serviceOption(TokenSaverService.TokenSaverService);
+      const usageQuotaHistory = yield* UsageQuotaHistoryService.UsageQuotaHistoryService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -3719,6 +3721,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+        [WS_METHODS.serverGetUsageQuotaHistory]: (input) => usageQuotaHistory.getHistory(input),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.tokenSaverGetThreadStats]: (input) =>
           Option.isSome(tokenSaverOption)

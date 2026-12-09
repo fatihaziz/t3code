@@ -4,8 +4,11 @@ import {
   AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
+  type ProviderDriverKind,
   type UsageBucket,
   type UsageAccessRequest,
+  type UsageQuotaHistory,
+  type UsageQuotaHistoryInput,
   type UsageSummary,
   type UsageProviderKind,
   type UsageSummaryInput,
@@ -19,7 +22,17 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useState } from "react";
 
-import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import {
+  intersectHealthyEnvironments,
+  isComparableEnvironmentHealthy,
+  type ComparableEnvironmentInput,
+} from "@t3tools/shared/usageCompare";
+import {
+  isCompatibleUsageContractVersion,
+  mergeUsage,
+  type EnvironmentUsage,
+  type MergedUsage,
+} from "@t3tools/shared/usageMerge";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
@@ -189,12 +202,130 @@ function deriveSelection(
   };
 }
 
-export function useUsage(
-  input: UsageSummaryInput,
+const EMPTY_ENVIRONMENTS_ATOM = Atom.make<readonly EnvironmentUsageStatus[]>(() => []).pipe(
+  Atom.withLabel("web-usage:empty-environments"),
+);
+
+export interface EnvironmentQuotaHistoryStatus {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly canReadDiagnostics: boolean;
+  readonly isPending: boolean;
+  readonly isConnected: boolean;
+  readonly error: string | null;
+  readonly history: UsageQuotaHistory | null;
+}
+
+export interface UsageQuotaHistoryView {
+  readonly byEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly environments: readonly EnvironmentQuotaHistoryStatus[];
+  readonly isPending: boolean;
+  readonly refresh: () => Promise<void>;
+}
+
+const EMPTY_QUOTA_HISTORY_ATOM = Atom.make<readonly EnvironmentQuotaHistoryStatus[]>(() => []).pipe(
+  Atom.withLabel("web-usage:empty-quota-history"),
+);
+
+const quotaHistoryByFilterAtom = Atom.family((filterKey: string) =>
+  Atom.make((get): readonly EnvironmentQuotaHistoryStatus[] => {
+    const input = JSON.parse(filterKey) as UsageQuotaHistoryInput;
+    const presentations = get(environmentPresentations.presentationsAtom);
+    const statuses: EnvironmentQuotaHistoryStatus[] = [];
+
+    for (const [environmentId, presentation] of presentations) {
+      const isConnected = presentation.connection.phase === "connected";
+      const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+      const access = resolveUsageAccess(
+        {
+          connectionPhase: presentation.connection.phase,
+          session: AsyncResult.getOrElse(sessionResult, () => null),
+          hasSessionError: sessionResult._tag === "Failure",
+        },
+        m,
+      );
+      if (!access.canReadDiagnostics) {
+        statuses.push({
+          environmentId,
+          label: presentation.entry.target.label,
+          canReadDiagnostics: false,
+          isPending: access.isPending,
+          isConnected,
+          error: access.error,
+          history: null,
+        });
+        continue;
+      }
+      const result = get(serverEnvironment.usageQuotaHistory({ environmentId, input }));
+      const history = AsyncResult.getOrElse(result, () => null);
+      statuses.push({
+        environmentId,
+        label: presentation.entry.target.label,
+        canReadDiagnostics: true,
+        isPending: result.waiting,
+        isConnected,
+        error:
+          result._tag === "Failure"
+            ? m(msg("This environment could not report quota history."))
+            : null,
+        history,
+      });
+    }
+
+    return statuses;
+  }).pipe(Atom.withLabel(`web-usage:quota-history:${filterKey}`)),
+);
+
+export function useUsageQuotaHistory(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
-  hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
-): UsageView {
-  const windowKey = JSON.stringify({
+  options?: {
+    readonly scopeTargetKey?: string;
+    readonly driver?: ProviderDriverKind;
+    readonly includeSnapshots?: boolean;
+    readonly enabled?: boolean;
+  },
+): UsageQuotaHistoryView {
+  const enabled = options?.enabled ?? true;
+  const filterKey = JSON.stringify({
+    ...(options?.scopeTargetKey !== undefined ? { scopeTargetKey: options.scopeTargetKey } : {}),
+    ...(options?.driver !== undefined ? { driver: options.driver } : {}),
+    includeSnapshots: options?.includeSnapshots ?? false,
+  });
+  const environments = useAtomValue(
+    enabled ? quotaHistoryByFilterAtom(filterKey) : EMPTY_QUOTA_HISTORY_ATOM,
+  );
+  const selected =
+    selectedEnvironmentIds === null
+      ? environments
+      : environments.filter((env) => selectedEnvironmentIds.has(env.environmentId));
+  const byEnvironment = new Map(selected.map((env) => [env.environmentId, env] as const));
+  const isPending = selected.some(
+    (env) => env.history === null && env.isPending && env.error === null,
+  );
+  const refresh = async () => {
+    const input = JSON.parse(filterKey) as UsageQuotaHistoryInput;
+    for (const env of selected) {
+      if (
+        env.canReadDiagnostics &&
+        readEnvironmentScope(env.environmentId, AuthDiagnosticsReadScope)
+      ) {
+        appAtomRegistry.refresh(
+          serverEnvironment.usageQuotaHistory({ environmentId: env.environmentId, input }),
+        );
+      }
+    }
+  };
+
+  return {
+    byEnvironment,
+    environments: selected,
+    isPending,
+    refresh,
+  };
+}
+
+function serializeWindowKey(input: UsageSummaryInput): string {
+  return JSON.stringify({
     sinceDay: input.sinceDay,
     untilDay: input.untilDay,
     timeZone: input.timeZone,
@@ -202,7 +333,16 @@ export function useUsage(
     sinceTime: input.sinceTime,
     untilTime: input.untilTime,
   });
-  const atom = usageByWindowAtom(windowKey);
+}
+
+export function useUsage(
+  input: UsageSummaryInput,
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  enabled = true,
+): UsageView {
+  const windowKey = serializeWindowKey(input);
+  const atom = enabled ? usageByWindowAtom(windowKey) : EMPTY_ENVIRONMENTS_ATOM;
   const environments = useAtomValue(atom);
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
@@ -240,7 +380,7 @@ export function useUsage(
   const stillReporting = selectedEnvironments.filter(
     (environment) => environment.summary === null && environment.error === null,
   ).length;
-  const isPending = answeredCount === 0 && stillReporting > 0;
+  const isPending = enabled && answeredCount === 0 && stillReporting > 0;
 
   const [lastAnswered, setLastAnswered] = useState<
     | (NonNullable<UsageView["shown"]> & {
@@ -250,6 +390,7 @@ export function useUsage(
     | null
   >(null);
   if (
+    enabled &&
     answeredCount > 0 &&
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
@@ -271,7 +412,7 @@ export function useUsage(
       ? lastAnswered
       : null;
   const fresh = { window: input, merged, environments: selectedEnvironments };
-  const shown = isPending ? kept : fresh;
+  const shown = !enabled ? null : isPending ? kept : fresh;
 
   return {
     merged,
@@ -280,6 +421,378 @@ export function useUsage(
     isPending,
     shown,
     isPartial: answeredCount > 0 && stillReporting > 0,
+    refresh,
+  };
+}
+
+export interface ExcludedComparisonEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly unavailableIn: "current" | "baseline" | "both";
+  readonly isPending: boolean;
+  readonly reason: string | null;
+}
+
+export interface UsageComparisonShown {
+  readonly pairKey: string;
+  readonly windowA: UsageSummaryInput;
+  readonly windowB: UsageSummaryInput;
+  readonly mergedA: MergedUsage;
+  readonly mergedB: MergedUsage;
+  readonly environmentsA: readonly EnvironmentUsageStatus[];
+  readonly environmentsB: readonly EnvironmentUsageStatus[];
+  readonly comparableIds: ReadonlySet<EnvironmentId>;
+  readonly excludedEnvironments: readonly ExcludedComparisonEnvironment[];
+  readonly baselineUnavailable: boolean;
+  readonly baselineReady: boolean;
+}
+
+export interface UsageComparisonView {
+  readonly pairKey: string;
+  readonly windowA: UsageSummaryInput;
+  readonly windowB: UsageSummaryInput;
+  readonly environmentsA: readonly EnvironmentUsageStatus[];
+  readonly environmentsB: readonly EnvironmentUsageStatus[];
+  readonly selectedA: readonly EnvironmentUsageStatus[];
+  readonly selectedB: readonly EnvironmentUsageStatus[];
+  readonly comparableIds: ReadonlySet<EnvironmentId>;
+  readonly excludedEnvironments: readonly ExcludedComparisonEnvironment[];
+  readonly mergedA: MergedUsage;
+  readonly mergedB: MergedUsage;
+  readonly isPendingA: boolean;
+  readonly isPendingB: boolean;
+  readonly isPartialA: boolean;
+  readonly isPartialB: boolean;
+  readonly showingKept: boolean;
+  readonly shown: UsageComparisonShown | null;
+  readonly refresh: (
+    nextWindowA?: UsageSummaryInput,
+    nextWindowB?: UsageSummaryInput,
+  ) => Promise<void>;
+}
+
+interface ComparableEnvEntry extends ComparableEnvironmentInput {
+  readonly raw: EnvironmentUsageStatus;
+}
+
+function toComparableEntry(env: EnvironmentUsageStatus): ComparableEnvEntry {
+  return {
+    environmentId: env.environmentId,
+    healthy: env.canReadDiagnostics && env.error === null && env.summary !== null,
+    loading: env.summary === null && env.isPending && env.error === null,
+    error: env.error,
+    summary: env.summary,
+    raw: env,
+  };
+}
+
+function exclusionReason(
+  envA: EnvironmentUsageStatus | undefined,
+  envB: EnvironmentUsageStatus | undefined,
+): string | null {
+  if (envA?.error) return envA.error;
+  if (envB?.error) return envB.error;
+  for (const env of [envA, envB]) {
+    if (!env?.summary) continue;
+    if (!isCompatibleUsageContractVersion(env.summary.contractVersion, USAGE_CONTRACT_VERSION)) {
+      return m(msg("Server version is incompatible with usage comparison."));
+    }
+    if (
+      env.summary.sources.length > 0 &&
+      env.summary.sources.every((source) => source.status === "failed")
+    ) {
+      return (
+        env.summary.sources.find((source) => source.message !== null)?.message ??
+        m(msg("All usage sources failed in this window."))
+      );
+    }
+  }
+  return null;
+}
+
+function deriveComparisonSelection(
+  environmentsA: readonly EnvironmentUsageStatus[],
+  environmentsB: readonly EnvironmentUsageStatus[],
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+  hiddenProviders: ReadonlySet<UsageProviderKind>,
+) {
+  const selectedA =
+    selectedEnvironmentIds === null
+      ? environmentsA
+      : environmentsA.filter((environment) =>
+          selectedEnvironmentIds.has(environment.environmentId),
+        );
+  const selectedB =
+    selectedEnvironmentIds === null
+      ? environmentsB
+      : environmentsB.filter((environment) =>
+          selectedEnvironmentIds.has(environment.environmentId),
+        );
+
+  const intersection = intersectHealthyEnvironments(
+    selectedA.map(toComparableEntry),
+    selectedB.map(toComparableEntry),
+  );
+  const comparableIds = intersection.comparableIdSet;
+  const mapA = new Map(selectedA.map((env) => [env.environmentId, env] as const));
+  const mapB = new Map(selectedB.map((env) => [env.environmentId, env] as const));
+  const excludedEnvironments: ExcludedComparisonEnvironment[] = intersection.excludedIds.map(
+    (environmentId) => {
+      const envA = mapA.get(environmentId);
+      const envB = mapB.get(environmentId);
+      const healthyA =
+        envA !== undefined && isComparableEnvironmentHealthy(toComparableEntry(envA));
+      const healthyB =
+        envB !== undefined && isComparableEnvironmentHealthy(toComparableEntry(envB));
+      const pendingA =
+        envA !== undefined && envA.summary === null && envA.isPending && envA.error === null;
+      const pendingB =
+        envB !== undefined && envB.summary === null && envB.isPending && envB.error === null;
+      return {
+        environmentId,
+        label: envA?.label ?? envB?.label ?? String(environmentId),
+        unavailableIn: !healthyA && !healthyB ? "both" : !healthyA ? "current" : "baseline",
+        isPending: pendingA || pendingB,
+        reason: exclusionReason(envA, envB),
+      };
+    },
+  );
+
+  const selectedMergedA = mergeAnsweredUsage(withoutProviders(selectedA, hiddenProviders));
+  const comparableMergedA =
+    comparableIds.size > 0
+      ? mergeAnsweredUsage(
+          withoutProviders(
+            intersection.comparableA.map((entry) => entry.raw),
+            hiddenProviders,
+          ),
+        )
+      : selectedMergedA;
+  const comparableMergedB =
+    comparableIds.size > 0
+      ? mergeAnsweredUsage(
+          withoutProviders(
+            intersection.comparableB.map((entry) => entry.raw),
+            hiddenProviders,
+          ),
+        )
+      : mergeUsage([], USAGE_CONTRACT_VERSION);
+
+  return {
+    environmentsA,
+    environmentsB,
+    selectedEnvironmentIds,
+    hiddenProviders,
+    selectedA,
+    selectedB,
+    comparableIds,
+    excludedEnvironments,
+    selectedMergedA,
+    mergedA: comparableMergedA,
+    mergedB: comparableMergedB,
+  };
+}
+
+export function useUsageComparison(
+  windowA: UsageSummaryInput,
+  windowB: UsageSummaryInput,
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  options?: { readonly enabled?: boolean },
+): UsageComparisonView {
+  const enabled = options?.enabled ?? true;
+  const windowAKey = serializeWindowKey(windowA);
+  const windowBKey = serializeWindowKey(windowB);
+  const selectionKey =
+    selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds].toSorted();
+  const hiddenKey = [...hiddenProviders].toSorted();
+  const pairKey = JSON.stringify([windowAKey, windowBKey, selectionKey, hiddenKey]);
+
+  const environmentsA = useAtomValue(
+    enabled ? usageByWindowAtom(windowAKey) : EMPTY_ENVIRONMENTS_ATOM,
+  );
+  const environmentsB = useAtomValue(
+    enabled ? usageByWindowAtom(windowBKey) : EMPTY_ENVIRONMENTS_ATOM,
+  );
+
+  const [derived, setDerived] = useState(() =>
+    deriveComparisonSelection(
+      environmentsA,
+      environmentsB,
+      selectedEnvironmentIds,
+      hiddenProviders,
+    ),
+  );
+  let current = derived;
+  if (
+    derived.environmentsA !== environmentsA ||
+    derived.environmentsB !== environmentsB ||
+    !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
+    !sameSet(derived.hiddenProviders, hiddenProviders)
+  ) {
+    current = deriveComparisonSelection(
+      environmentsA,
+      environmentsB,
+      selectedEnvironmentIds,
+      hiddenProviders,
+    );
+    setDerived(current);
+  }
+
+  const {
+    selectedA,
+    selectedB,
+    comparableIds,
+    excludedEnvironments,
+    selectedMergedA,
+    mergedA,
+    mergedB,
+  } = current;
+
+  const answeredCountA = selectedA.filter((environment) => environment.summary !== null).length;
+  const stillReportingA = selectedA.filter(
+    (environment) => environment.summary === null && environment.error === null,
+  ).length;
+  const isPendingA = enabled && answeredCountA === 0 && stillReportingA > 0;
+  const isPartialA = enabled && answeredCountA > 0 && stillReportingA > 0;
+
+  const answeredCountB = selectedB.filter((environment) => environment.summary !== null).length;
+  const stillReportingB = selectedB.filter(
+    (environment) => environment.summary === null && environment.error === null,
+  ).length;
+  const isPendingB = enabled && answeredCountB === 0 && stillReportingB > 0;
+  const isPartialB = enabled && answeredCountB > 0 && stillReportingB > 0;
+
+  const baselineUnavailable = comparableIds.size === 0;
+
+  const [lastPaired, setLastPaired] = useState<
+    | (UsageComparisonShown & {
+        readonly selection: ReadonlySet<EnvironmentId> | null;
+        readonly hidden: ReadonlySet<UsageProviderKind>;
+      })
+    | null
+  >(null);
+
+  if (
+    enabled &&
+    !isPendingA &&
+    !isPendingB &&
+    (answeredCountA > 0 || answeredCountB > 0) &&
+    (lastPaired?.pairKey !== pairKey ||
+      lastPaired.mergedA !== mergedA ||
+      lastPaired.mergedB !== mergedB ||
+      lastPaired.baselineUnavailable !== baselineUnavailable ||
+      !sameSet(lastPaired.selection, selectedEnvironmentIds) ||
+      !sameSet(lastPaired.hidden, hiddenProviders))
+  ) {
+    setLastPaired({
+      pairKey,
+      windowA,
+      windowB,
+      mergedA,
+      mergedB,
+      environmentsA: selectedA,
+      environmentsB: selectedB,
+      comparableIds,
+      excludedEnvironments,
+      baselineUnavailable,
+      baselineReady: true,
+      selection: selectedEnvironmentIds,
+      hidden: hiddenProviders,
+    });
+  }
+
+  const kept =
+    lastPaired !== null &&
+    sameSet(lastPaired.selection, selectedEnvironmentIds) &&
+    sameSet(lastPaired.hidden, hiddenProviders)
+      ? lastPaired
+      : null;
+
+  let shown: UsageComparisonShown | null = null;
+  let showingKept = false;
+  if (enabled) {
+    if (isPendingA) {
+      shown = kept;
+      showingKept = kept !== null;
+    } else if (isPendingB) {
+      // Never pair settled A(current) with stale B(old); render A with loading baseline skeleton.
+      shown = {
+        pairKey,
+        windowA,
+        windowB,
+        mergedA: selectedMergedA,
+        mergedB: mergeUsage([], USAGE_CONTRACT_VERSION),
+        environmentsA: selectedA,
+        environmentsB: selectedB,
+        comparableIds: new Set<EnvironmentId>(),
+        excludedEnvironments: [],
+        baselineUnavailable: false,
+        baselineReady: false,
+      };
+    } else {
+      shown = {
+        pairKey,
+        windowA,
+        windowB,
+        mergedA,
+        mergedB,
+        environmentsA: selectedA,
+        environmentsB: selectedB,
+        comparableIds,
+        excludedEnvironments,
+        baselineUnavailable,
+        baselineReady: true,
+      };
+    }
+  }
+
+  const refresh = async (nextWindowA?: UsageSummaryInput, nextWindowB?: UsageSummaryInput) => {
+    const eligibleEnvironmentIds = selectedA
+      .filter(
+        (environment) =>
+          environment.canReadDiagnostics &&
+          readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope),
+      )
+      .map(({ environmentId }) => environmentId);
+    const inputA = nextWindowA ?? (JSON.parse(windowAKey) as UsageSummaryInput);
+    const inputB = nextWindowB ?? (JSON.parse(windowBKey) as UsageSummaryInput);
+    await Promise.all([
+      refreshUsage({
+        registry: appAtomRegistry,
+        server: serverEnvironment,
+        presentations: environmentPresentations,
+        environmentIds: eligibleEnvironmentIds,
+        input: inputA,
+      }),
+      refreshUsage({
+        registry: appAtomRegistry,
+        server: serverEnvironment,
+        presentations: environmentPresentations,
+        environmentIds: eligibleEnvironmentIds,
+        input: inputB,
+      }),
+    ]);
+  };
+
+  return {
+    pairKey,
+    windowA,
+    windowB,
+    environmentsA,
+    environmentsB,
+    selectedA,
+    selectedB,
+    comparableIds,
+    excludedEnvironments,
+    mergedA,
+    mergedB,
+    isPendingA,
+    isPendingB,
+    isPartialA,
+    isPartialB,
+    showingKept,
+    shown,
     refresh,
   };
 }

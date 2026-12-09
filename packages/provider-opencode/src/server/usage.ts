@@ -851,10 +851,76 @@ const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
 
 export type OpenCodeUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 
+const purgeOpenCodeUsageCache = Effect.fn("purgeOpenCodeUsageCache")(function* (input: {
+  readonly allowedDirs: ReadonlySet<string>;
+  readonly stateDir?: string;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (input.stateDir !== undefined) {
+    yield* loadDiskCacheForStateDir(input.stateDir);
+    yield* awaitOpenCodeUsageCachePersisted(input.stateDir);
+  }
+  const allowed = [...input.allowedDirs];
+  const isWithinAllowed = (targetPath: string) =>
+    allowed.some((dir) => {
+      const relative = path.relative(dir, targetPath);
+      return (
+        relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+      );
+    });
+  for (const root of rootScanCache.keys()) {
+    if (!isWithinAllowed(root)) rootScanCache.delete(root);
+  }
+  for (const key of rowCache.keys()) {
+    const dbPath = key.slice(0, key.indexOf("\0"));
+    if (!isWithinAllowed(dbPath)) rowCache.delete(key);
+  }
+  let removed = false;
+  for (const dbPath of dbSnapshotCache.keys()) {
+    if (!isWithinAllowed(dbPath)) {
+      dbSnapshotCache.delete(dbPath);
+      removed = true;
+    }
+  }
+  if (input.stateDir === undefined || (!removed && allowed.length > 0)) return;
+  const cachePath = path.join(input.stateDir, OPENCODE_CACHE_FILE_NAME);
+  const state = persistStateByDir.get(input.stateDir);
+  const writeEffect =
+    dbSnapshotCache.size === 0
+      ? fileSystem.remove(cachePath).pipe(Effect.ignore)
+      : Effect.sync(() => encodeOpenCodeCache(dbSnapshotCache)).pipe(
+          Effect.flatMap((contents) =>
+            writeFileStringAtomically({ filePath: cachePath, contents }),
+          ),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.ignore,
+        );
+  if (state !== undefined) {
+    state.dirty = false;
+    yield* state.lock.withPermit(writeEffect);
+  } else {
+    yield* writeEffect;
+  }
+});
+
 export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCodeUsageReaderEnv> = {
   kind: "scan",
   provider: "opencode",
   awaitPersisted: awaitOpenCodeUsageCachePersisted,
+  purgeUnused: Effect.fn("openCodeUsageReader.purgeUnused")(function* ({ instances, stateDir }) {
+    const allowedDirs = new Set<string>();
+    for (const instance of instances) {
+      for (const dir of yield* resolveOpenCodeDataDirs(instance.environment)) {
+        allowedDirs.add(dir);
+      }
+    }
+    yield* purgeOpenCodeUsageCache({
+      allowedDirs,
+      ...(stateDir === undefined ? {} : { stateDir }),
+    });
+  }),
   scan: Effect.fn("openCodeUsageReader.scan")(function* ({
     instances,
     windowStartMs,

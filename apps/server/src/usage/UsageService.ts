@@ -32,10 +32,19 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
+import {
+  collectRevokedScopeTargetKeys,
+  detectRevokedUsageChanges,
+  hasAnyRevokedUsageChanges,
+  purgeQuotaHistoryRows,
+  purgeSummaryCacheFileOnDisk,
+} from "./usageCachePurge.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
@@ -93,7 +102,7 @@ const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 
 // mtime slack includes writes just before local midnight on the window's first day.
 const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
-const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_HOURLY_WINDOW_MS = 26 * 60 * 60 * 1000;
 
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
@@ -1048,7 +1057,7 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.ignoreCause),
   );
 
-  const writeScanCache = makeScanCacheWriter();
+  let writeScanCache = makeScanCacheWriter();
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
 
@@ -1630,7 +1639,7 @@ export const make = Effect.gen(function* () {
       if (durationMs <= 0 || durationMs > MAX_HOURLY_WINDOW_MS) {
         return yield* new UsageReadError({
           reason: "invalidWindow",
-          detail: "Hourly usage window must be greater than zero and at most 24 hours",
+          detail: "Hourly usage window must be greater than zero and at most 26 hours",
         });
       }
       hourlyWindow = { sinceTimeMs, untilTimeMs };
@@ -2327,6 +2336,158 @@ export const make = Effect.gen(function* () {
 
   const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
 
+  const purgeLock = yield* Semaphore.make(1);
+  let lastObservedSettings: ServerSettingsValue | undefined;
+
+  const purgeRevokedUsage = Effect.fn("UsageService.purgeRevokedUsage")(function* (
+    previous: ServerSettingsValue | undefined,
+    next: ServerSettingsValue,
+  ) {
+    const changes = detectRevokedUsageChanges(previous, next);
+    if (!hasAnyRevokedUsageChanges(changes)) return;
+    yield* Effect.all([ensureScanCacheLoaded, ensurePersistedSummariesLoaded], {
+      concurrency: 2,
+    });
+    const retentionCutoffMs =
+      next.usageHistoryRetentionDays === "unlimited"
+        ? 0
+        : Math.max(
+            0,
+            (yield* Clock.currentTimeMillis) - next.usageHistoryRetentionDays * 24 * 60 * 60 * 1000,
+          );
+    const resolved = yield* resolveTranscriptDirs(next, retentionCutoffMs, false).pipe(
+      Effect.provideContext(readerContext),
+    );
+    const allowedDirsByProvider = new Map<UsageProviderKind, string[]>();
+    for (const dir of resolved.dirs) {
+      const list = allowedDirsByProvider.get(dir.provider) ?? [];
+      list.push(dir.dir);
+      allowedDirsByProvider.set(dir.provider, list);
+    }
+    const isFileKept = (provider: UsageProviderKind, targetPath: string): boolean => {
+      if (!changes.affectedProviders.has(provider)) return true;
+      const dirs = allowedDirsByProvider.get(provider);
+      if (dirs === undefined || dirs.length === 0) return false;
+      return dirs.some((dir) => isWithinDirectory(targetPath, dir));
+    };
+
+    let scanModified = false;
+    for (const [filePath, entry] of fileCache) {
+      if (!isFileKept(entry.provider, filePath) && deleteFileCache(filePath)) {
+        scanModified = true;
+      }
+    }
+    for (const key of sourceCache.keys()) {
+      const sep = key.indexOf("\0");
+      if (sep <= 0) continue;
+      const provider = key.slice(0, sep) as UsageProviderKind;
+      const dir = key.slice(sep + 1);
+      if (!isFileKept(provider, dir)) {
+        sourceCache.delete(key);
+        scanModified = true;
+      }
+    }
+    for (const key of coveredSince.keys()) {
+      const sep = key.indexOf("\0");
+      if (sep <= 0) continue;
+      const provider = key.slice(0, sep) as UsageProviderKind;
+      const dir = key.slice(sep + 1);
+      if (!isFileKept(provider, dir)) {
+        coveredSince.delete(key);
+        lastFullScans.delete(key);
+        scanModified = true;
+      }
+    }
+    for (const key of lastFullScans.keys()) {
+      const sep = key.indexOf("\0");
+      if (sep <= 0) continue;
+      const provider = key.slice(0, sep) as UsageProviderKind;
+      const dir = key.slice(sep + 1);
+      if (!isFileKept(provider, dir)) lastFullScans.delete(key);
+    }
+
+    summaryCache.clear();
+    for (const [key, entry] of persistedSummaries) {
+      const touchesRevoked =
+        changes.revokedInstanceIds.some((id) => key.includes(JSON.stringify(id))) ||
+        entry.summary.sources.some(
+          (source) =>
+            source.status !== "missing" &&
+            changes.affectedProviders.has(source.fingerprint.provider),
+        ) ||
+        entry.summary.buckets.some((bucket) => changes.affectedProviders.has(bucket.provider));
+      if (touchesRevoked) {
+        persistedSummaries.delete(key);
+        summaryCacheDirty = true;
+      }
+    }
+    if (scanModified) {
+      cacheDirty = true;
+      persistedFileCacheVersion = -1;
+      writeScanCache = makeScanCacheWriter();
+    }
+
+    yield* Effect.forEach(
+      scanReaders.filter(({ reader }) => changes.affectedProviders.has(reader.provider)),
+      ({ driver, reader }) =>
+        reader.purgeUnused === undefined
+          ? Effect.void
+          : usageInstances(driver, next, "allowed").pipe(
+              Effect.flatMap((instances) =>
+                reader.purgeUnused!({ instances, stateDir: config.stateDir }),
+              ),
+              Effect.provideContext(readerContext),
+            ),
+      { concurrency: "unbounded" },
+    );
+
+    const optionalSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+    if (optionalSql._tag === "Some") {
+      yield* purgeQuotaHistoryRows(optionalSql.value, collectRevokedScopeTargetKeys(changes));
+    }
+
+    yield* awaitPersisted;
+    if (scanModified) {
+      yield* persistCaches;
+    }
+    yield* purgeSummaryCacheFileOnDisk({
+      stateDir: config.stateDir,
+      affectedProviders: changes.affectedProviders,
+      revokedInstanceIds: changes.revokedInstanceIds,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+  });
+
+  const syncSettingsRevocation = (next: ServerSettingsValue) =>
+    purgeLock.withPermits(1)(
+      Effect.gen(function* () {
+        const previous = lastObservedSettings;
+        if (previous === next) return;
+        lastObservedSettings = next;
+        yield* purgeRevokedUsage(previous, next);
+      }),
+    );
+
+  lastObservedSettings = Option.getOrUndefined(
+    yield* settingsService.getSettings.pipe(Effect.option),
+  );
+  if (lastObservedSettings !== undefined) {
+    yield* purgeLock.withPermits(1)(purgeRevokedUsage(undefined, lastObservedSettings));
+  }
+
+  yield* settingsService.subscribeChanges.pipe(
+    Effect.flatMap((stream) =>
+      stream.pipe(
+        Stream.runForEach((next) => syncSettingsRevocation(next)),
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(serviceScope),
+      ),
+    ),
+    Effect.ignore,
+  );
+
   const scanKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
@@ -2353,6 +2514,7 @@ export const make = Effect.gen(function* () {
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
+    yield* syncSettingsRevocation(settings);
     const provisional = input.provisional === true && input.awaitRefresh !== true;
     const key = scanKey(input, settings, provisional);
     const deferred = yield* Effect.uninterruptible(

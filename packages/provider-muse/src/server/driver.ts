@@ -23,7 +23,11 @@ import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
-import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  makeNeedsUsageAccessLimits,
+  makeUsageLimits,
+  needsUsageAccessLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
 import { makeMuseEnvironment } from "./sdk.ts";
 import { museUsageReader } from "./usage.ts";
@@ -75,6 +79,7 @@ export const MuseDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccessDenied = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -112,21 +117,30 @@ export const MuseDriver: ProviderDriver<
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
     const withLatestUsage = (provider: ServerProvider) =>
-      Ref.get(latestUsage).pipe(
-        Effect.map((report): ServerProvider =>
-          report
-            ? {
+      Effect.flatMap(usageAccessDenied, (denied) =>
+        denied
+          ? Ref.set(latestUsage, undefined).pipe(
+              Effect.as({
                 ...provider,
-                ...(report.authLabel
-                  ? { auth: { ...provider.auth, label: report.authLabel } }
-                  : {}),
-                usageLimits: makeUsageLimits({
-                  checkedAt: report.checkedAt,
-                  windows: report.windows,
-                }),
-              }
-            : provider,
-        ),
+                usageLimits: makeNeedsUsageAccessLimits(provider.checkedAt),
+              }),
+            )
+          : Ref.get(latestUsage).pipe(
+              Effect.map((report): ServerProvider =>
+                report
+                  ? {
+                      ...provider,
+                      ...(report.authLabel
+                        ? { auth: { ...provider.auth, label: report.authLabel } }
+                        : {}),
+                      usageLimits: makeUsageLimits({
+                        checkedAt: report.checkedAt,
+                        windows: report.windows,
+                      }),
+                    }
+                  : provider,
+              ),
+            ),
       );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
@@ -215,6 +229,11 @@ export const MuseDriver: ProviderDriver<
       onUsageLimits: (report) =>
         usagePermit.withPermits(1)(
           Effect.gen(function* () {
+            if (yield* usageAccessDenied) {
+              yield* Ref.set(latestUsage, undefined);
+              yield* snapshot.applyUsageLimits(makeNeedsUsageAccessLimits(report.checkedAt));
+              return;
+            }
             const previous = yield* Ref.get(latestUsage);
             if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
             yield* Ref.set(latestUsage, report);
@@ -233,7 +252,21 @@ export const MuseDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
+      snapshot: {
+        ...snapshot,
+        resolveMaintenance,
+        refreshUsage: () =>
+          Effect.flatMap(usageAccessDenied, (denied) =>
+            denied
+              ? usagePermit.withPermits(1)(
+                  Ref.set(latestUsage, undefined).pipe(
+                    Effect.andThen(needsUsageAccessLimits),
+                    Effect.flatMap(snapshot.applyUsageLimits),
+                  ),
+                )
+              : Effect.void,
+          ),
+      },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

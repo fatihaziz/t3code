@@ -1,3 +1,4 @@
+import type { ProviderUsageLimitsReport } from "./snapshot.ts";
 import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
@@ -133,11 +134,21 @@ export function resolveUsageLimitsAfterProbe(input: {
   return probed;
 }
 
+/** Build an empty limits report marking that usage access must be granted. */
+export function makeNeedsUsageAccessLimits(checkedAt: string): {
+  readonly checkedAt: string;
+  readonly windows: readonly ServerProviderUsageWindow[];
+  readonly needsUsageAccess: true;
+} {
+  return { checkedAt, windows: [], needsUsageAccess: true };
+}
+
 /** What a provider reports when its limits need the user's usage access first. */
-const needsUsageAccessLimits: Effect.Effect<ServerProviderUsageLimits> = Effect.map(
-  DateTime.now,
-  (now) => ({ checkedAt: DateTime.formatIso(now), windows: [], needsUsageAccess: true }),
-);
+export const needsUsageAccessLimits: Effect.Effect<{
+  readonly checkedAt: string;
+  readonly windows: readonly ServerProviderUsageWindow[];
+  readonly needsUsageAccess: true;
+}> = Effect.map(DateTime.now, (now) => makeNeedsUsageAccessLimits(DateTime.formatIso(now)));
 
 /** Runs a limits read that opens the provider's own sign-in files only once the user allows usage access. */
 export const withUsageAccess = <E, R>(
@@ -145,3 +156,22 @@ export const withUsageAccess = <E, R>(
   read: Effect.Effect<ServerProviderUsageLimits, E, R>,
 ): Effect.Effect<ServerProviderUsageLimits, E, R> =>
   Effect.flatMap(usageAccess, (allowed) => (allowed ? read : needsUsageAccessLimits));
+
+/** Short-circuits usage-limit probes when usage access was explicitly denied (`"denied"`). */
+export const guardUsageLimitsOnDenied = <A, E, R>(
+  usageAccessDenied: Effect.Effect<boolean>,
+  read: Effect.Effect<A, E, R>,
+): Effect.Effect<A | ServerProviderUsageLimits, E, R> =>
+  Effect.flatMap(usageAccessDenied, (denied): Effect.Effect<A | ServerProviderUsageLimits, E, R> =>
+    denied ? needsUsageAccessLimits : read,
+  );
+
+/** Clears live limits instead of forwarding stream updates when usage access was explicitly denied. */
+export const applyUsageLimitsWithDenial = (
+  usageAccessDenied: Effect.Effect<boolean>,
+  apply: (update: ProviderUsageLimitsReport) => Effect.Effect<void>,
+  update: ProviderUsageLimitsReport,
+): Effect.Effect<void> =>
+  Effect.flatMap(usageAccessDenied, (denied) =>
+    apply(denied ? makeNeedsUsageAccessLimits(update.checkedAt) : update),
+  );

@@ -438,8 +438,15 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { TokenSaverThreadStatsInput, TokenSaverThreadStatsResult } from "./tokenSaver.ts";
+import {
+  UsagePricing,
+  UsageQuotaHistory,
+  UsageQuotaHistoryInput,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+} from "./usage.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -680,6 +687,7 @@ export const WS_METHODS = {
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
   serverRefreshUsageRates: "server.refreshUsageRates",
   tokenSaverGetThreadStats: "tokenSaver.getThreadStats",
 
@@ -1308,6 +1316,12 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetUsageQuotaHistoryRpc = Rpc.make(WS_METHODS.serverGetUsageQuotaHistory, {
+  payload: UsageQuotaHistoryInput,
+  success: UsageQuotaHistory,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -2782,6 +2796,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetUsageQuotaHistoryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

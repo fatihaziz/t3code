@@ -57,7 +57,11 @@ private constructor(
 }
 
 private data class ChartSegment(val value: Double, val color: Int)
-private data class ChartBucket(val total: Double, val segments: List<ChartSegment>)
+private data class ChartBucket(
+  val total: Double,
+  val baselineTotal: Double?,
+  val segments: List<ChartSegment>,
+)
 
 private class UsageBarChartCanvasView(context: Context) : View(context) {
   private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -69,6 +73,7 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
   private val rect = RectF()
   private var buckets: List<ChartBucket> = emptyList()
   private var maxTotal = 0.0
+  private var hasComparison = false
   private var selectedIndex = -1
   var onSelectIndex: Callback<(index: Double) -> Unit>? = null
 
@@ -76,12 +81,26 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
     rulePaint.color = parseHexColor(ruleColorHex) ?: 0xAA888888.toInt()
     val parsed = ArrayList<ChartBucket>()
     var peak = 0.0
+    var hasBaselineAny = false
     runCatching {
       val arr = JSONArray(dataJson)
       for (i in 0 until arr.length()) {
         val obj = arr.getJSONObject(i)
         val total = obj.optDouble("total", 0.0)
-        if (total > peak) peak = total
+        if (!total.isNaN() && !total.isInfinite() && total > peak) peak = total
+        val baselineTotal =
+          if (obj.has("baselineTotal") && !obj.isNull("baselineTotal")) {
+            val raw = obj.optDouble("baselineTotal", Double.NaN)
+            if (!raw.isNaN() && !raw.isInfinite() && raw >= 0.0) {
+              hasBaselineAny = true
+              if (raw > peak) peak = raw
+              raw
+            } else {
+              null
+            }
+          } else {
+            null
+          }
         val segsArr = obj.optJSONArray("segments")
         val segs = ArrayList<ChartSegment>()
         if (segsArr != null) {
@@ -95,11 +114,12 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
             )
           }
         }
-        parsed.add(ChartBucket(total, segs))
+        parsed.add(ChartBucket(total, baselineTotal, segs))
       }
     }
     buckets = parsed
     maxTotal = peak
+    hasComparison = hasBaselineAny
     if (selectedIndex >= parsed.size) selectedIndex = -1
     invalidate()
   }
@@ -115,26 +135,47 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
     val barWidth = max(1f, slotWidth - gap)
     val radius = 2f * density
 
+    val pairGap = max(1f, density)
+    val subWidth = if (hasComparison) max(1f, (barWidth - pairGap) * 0.5f) else barWidth
+
     for (i in 0 until count) {
       val bucket = buckets[i]
-      if (bucket.total <= 0.0) continue
-      val left = i * slotWidth + (slotWidth - barWidth) * 0.5f
-      val right = left + barWidth
       val dimmed = selectedIndex >= 0 && selectedIndex != i
-      var bottom = height.toFloat()
-      for ((segIndex, seg) in bucket.segments.withIndex()) {
-        val segHeight = ((seg.value / maxTotal) * height.toDouble()).toFloat()
-        if (segHeight <= 0f) continue
-        val top = max(0f, bottom - segHeight)
-        barPaint.color = seg.color
-        barPaint.alpha = if (dimmed) 90 else 255
-        rect.set(left, top, right, bottom)
-        if (segIndex == bucket.segments.lastIndex) {
-          canvas.drawRoundRect(rect, radius, radius, barPaint)
-        } else {
-          canvas.drawRect(rect, barPaint)
+      val slotLeft = i * slotWidth + (slotWidth - barWidth) * 0.5f
+      val currentRight = slotLeft + subWidth
+
+      if (bucket.total > 0.0) {
+        var bottom = height.toFloat()
+        for ((segIndex, seg) in bucket.segments.withIndex()) {
+          val segHeight = ((seg.value / maxTotal) * height.toDouble()).toFloat()
+          if (segHeight <= 0f) continue
+          val top = max(0f, bottom - segHeight)
+          barPaint.color = seg.color
+          barPaint.alpha = if (dimmed) 90 else 255
+          rect.set(slotLeft, top, currentRight, bottom)
+          if (segIndex == bucket.segments.lastIndex) {
+            canvas.drawRoundRect(rect, radius, radius, barPaint)
+          } else {
+            canvas.drawRect(rect, barPaint)
+          }
+          bottom = top
         }
-        bottom = top
+      }
+
+      if (hasComparison) {
+        val baselineValue = bucket.baselineTotal
+        if (baselineValue != null && baselineValue > 0.0) {
+          val baseHeight = ((baselineValue / maxTotal) * height.toDouble()).toFloat()
+          if (baseHeight > 0f) {
+            val baseLeft = currentRight + pairGap
+            val baseRight = baseLeft + subWidth
+            val top = max(0f, height.toFloat() - baseHeight)
+            barPaint.color = rulePaint.color
+            barPaint.alpha = if (dimmed) 45 else 95
+            rect.set(baseLeft, top, baseRight, height.toFloat())
+            canvas.drawRoundRect(rect, radius, radius, barPaint)
+          }
+        }
       }
     }
 

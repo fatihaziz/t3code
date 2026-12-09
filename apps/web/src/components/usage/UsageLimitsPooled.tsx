@@ -13,11 +13,25 @@ import {
   remainingPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react";
+import type {
+  EnvironmentId,
+  ServerProviderUsageWindow,
+  UsageDay,
+  UsageQuotaCycle,
+} from "@t3tools/contracts";
+import { computeMetricDelta, formatUsageDayInTimeZone } from "@t3tools/shared/usageCompare";
+import { formatDayShort } from "@t3tools/shared/usageFormat";
+import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  ExternalLinkIcon,
+  HistoryIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -32,14 +46,18 @@ import {
 import { ensureLocalApi } from "../../localApi";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { useUsageQuotaHistory, type EnvironmentQuotaHistoryStatus } from "../../state/usage";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
-import { Button } from "../ui/button";
-import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { OpenAI } from "../Icons";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { UsageDeltaBadge } from "./UsageCompareBar";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import {
@@ -629,18 +647,383 @@ function PoolBar({
   );
 }
 
+interface QuotaScopeTarget {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly scopeTargetKey: string;
+  readonly accountLabel: string;
+  readonly windowId: string;
+}
+
+interface AccountCycleSeries {
+  readonly key: string;
+  readonly accountLabel: string;
+  readonly environmentLabel: string;
+  readonly accountScopeKey: string | null;
+  readonly trackingSince: string | null;
+  readonly hasPriorEpochs: boolean;
+  readonly cycles: readonly UsageQuotaCycle[];
+}
+
+function formatCompactPercent(value: number): string {
+  const clamped = Math.max(0, Math.min(100, value));
+  if (Number.isInteger(clamped)) return String(clamped);
+  return clamped.toFixed(1).replace(/\.0$/, "");
+}
+
+function resolveMemberQuotaTargets(
+  presentations: Parameters<typeof collectLimitAccounts>[0],
+  member: LimitPoolMember,
+): readonly QuotaScopeTarget[] {
+  const targets: QuotaScopeTarget[] = [];
+  const seen = new Set<string>();
+  const account = member.account;
+  const accountEmail = account.email?.trim().toLowerCase();
+  const accountFingerprint = account.limits.credentialFingerprint;
+  const displayName =
+    account.displayName ??
+    account.email ??
+    providerClients.get(account.driver)?.label ??
+    String(account.driver);
+
+  const addTarget = (target: QuotaScopeTarget) => {
+    const id = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    targets.push(target);
+  };
+
+  for (const [environmentId, presentation] of presentations) {
+    const envLabel = presentation.entry.target.label;
+    for (const provider of presentation.serverConfig?.providers ?? []) {
+      if (provider.driver !== account.driver) continue;
+      const keyMatch = account.key === `${environmentId}:${provider.instanceId}`;
+      const redeemMatch =
+        account.redeem !== null &&
+        account.redeem.environmentId === environmentId &&
+        "instanceId" in account.redeem.input &&
+        account.redeem.input.instanceId === provider.instanceId;
+      const emailMatch =
+        accountEmail !== undefined && provider.auth.email?.trim().toLowerCase() === accountEmail;
+      const fpMatch =
+        accountFingerprint !== undefined &&
+        provider.usageLimits?.credentialFingerprint === accountFingerprint;
+      if (keyMatch || redeemMatch || emailMatch || fpMatch) {
+        addTarget({
+          environmentId,
+          environmentLabel: envLabel,
+          scopeTargetKey: `provider:${provider.instanceId}`,
+          accountLabel: provider.auth.email ?? provider.displayName ?? displayName,
+          windowId: member.window.id,
+        });
+      }
+    }
+
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      for (const sourceAccount of source.accounts) {
+        if (sourceAccount.driver !== account.driver) continue;
+        const emailMatch =
+          accountEmail !== undefined && sourceAccount.email?.trim().toLowerCase() === accountEmail;
+        const fpMatch =
+          accountFingerprint !== undefined &&
+          sourceAccount.usageLimits.credentialFingerprint === accountFingerprint;
+        const redeemMatch =
+          account.redeem !== null &&
+          account.redeem.environmentId === environmentId &&
+          "sourceId" in account.redeem.input &&
+          account.redeem.input.sourceId === source.id &&
+          account.redeem.input.accountId === sourceAccount.id;
+        const keySuffixMatch = account.key.endsWith(`:${sourceAccount.id}`);
+        if (redeemMatch || emailMatch || fpMatch || keySuffixMatch) {
+          addTarget({
+            environmentId,
+            environmentLabel: envLabel,
+            scopeTargetKey: `usageLimitSource:${source.id}:${sourceAccount.id}`,
+            accountLabel: sourceAccount.email ?? displayName,
+            windowId: member.window.id,
+          });
+        }
+      }
+    }
+  }
+
+  return targets;
+}
+
+function resolveAccountCycleSeries(
+  targets: readonly QuotaScopeTarget[],
+  quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>,
+): readonly AccountCycleSeries[] {
+  const series: AccountCycleSeries[] = [];
+  for (const target of targets) {
+    const history = quotaHistoryByEnvironment.get(target.environmentId)?.history ?? null;
+    if (history === null) continue;
+    const scopeInfo = history.scopes.find(
+      (candidate) => candidate.scopeTargetKey === target.scopeTargetKey,
+    );
+    const matchingCycles = history.cycles.filter(
+      (cycle) =>
+        cycle.scopeTargetKey === target.scopeTargetKey && cycle.windowId === target.windowId,
+    );
+    const activeEpoch = scopeInfo?.epochId ?? matchingCycles[0]?.accountScopeKey ?? null;
+    const activeCycles =
+      activeEpoch === null
+        ? []
+        : matchingCycles.filter((cycle) => cycle.accountScopeKey === activeEpoch);
+    const hasPriorEpochs =
+      activeEpoch !== null && matchingCycles.some((cycle) => cycle.accountScopeKey !== activeEpoch);
+    series.push({
+      key: `${target.environmentId}:${target.scopeTargetKey}:${activeEpoch ?? "none"}:${target.windowId}`,
+      accountLabel: target.accountLabel,
+      environmentLabel: target.environmentLabel,
+      accountScopeKey: activeEpoch,
+      trackingSince: scopeInfo?.trackingSince ?? null,
+      hasPriorEpochs,
+      cycles: activeCycles,
+    });
+  }
+  return series;
+}
+
+function getClientTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+function CycleHistoryDisclosure({
+  targets,
+  quotaHistoryByEnvironment,
+  now,
+  onViewTokensForCycle,
+}: {
+  readonly targets: readonly QuotaScopeTarget[];
+  readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly now: number;
+  readonly onViewTokensForCycle?:
+    | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
+    | undefined;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+
+  if (targets.length === 0) return null;
+
+  const series = resolveAccountCycleSeries(targets, quotaHistoryByEnvironment);
+  const totalCycles = series.reduce((sum, entry) => sum + entry.cycles.length, 0);
+  const anyPending = targets.some(
+    (target) => quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true,
+  );
+  const clientTimeZone = getClientTimeZone();
+
+  return (
+    <div className="border-t border-border/50 pt-2.5 md:col-span-2">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger
+          render={<Button variant="ghost-muted" size="xs" className="w-full justify-start" />}
+        >
+          <HistoryIcon className="size-3.5" aria-hidden />
+          <span>{gt`Cycle history`}</span>
+          {totalCycles > 0 ? (
+            <Badge variant="secondary" size="sm">
+              <span className="tabular-nums">{totalCycles}</span>
+            </Badge>
+          ) : null}
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("ms-auto size-3.5 transition-transform", !open && "-rotate-90")}
+          />
+        </CollapsibleTrigger>
+
+        <CollapsiblePanel>
+          <div className="flex flex-col gap-3 pt-2.5">
+            {series.length > 1 ? (
+              <p className="text-2xs text-muted-foreground">
+                {gt`Tracked per account window; never pooled across changing pool membership.`}
+              </p>
+            ) : null}
+
+            {anyPending && totalCycles === 0 ? (
+              <p className="text-xs text-muted-foreground">{gt`Loading cycle history…`}</p>
+            ) : totalCycles === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {gt`No cycle history recorded yet. Tracking starts forward from now and cannot reconstruct earlier resets.`}
+              </p>
+            ) : (
+              series.map((entry) => {
+                const completedCount = entry.cycles.filter(
+                  (cycle) => cycle.closedAt !== null,
+                ).length;
+                return (
+                  <div key={entry.key} className="flex flex-col gap-2">
+                    {series.length > 1 || entry.trackingSince || entry.hasPriorEpochs ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                          {entry.accountLabel}
+                          {targets.length > 1 ? ` · ${entry.environmentLabel}` : ""}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-2">
+                          {entry.trackingSince ? (
+                            <span>
+                              {gt`Tracking since ${{ date: formatDayShort(formatUsageDayInTimeZone(Date.parse(entry.trackingSince), clientTimeZone), locale) }}`}
+                            </span>
+                          ) : null}
+                          {entry.hasPriorEpochs ? (
+                            <span>{gt`Prior account session cycles excluded`}</span>
+                          ) : null}
+                        </span>
+                      </div>
+                    ) : null}
+
+                    {completedCount === 0 && entry.cycles.length > 0 ? (
+                      <p className="text-2xs text-muted-foreground">
+                        {gt`0 completed cycles yet; current cycle is open.`}
+                      </p>
+                    ) : null}
+
+                    <div className="flex flex-col gap-1.5">
+                      {entry.cycles.map((cycle, index) => {
+                        const prevCycle = entry.cycles[index + 1];
+                        const ppDelta =
+                          prevCycle !== undefined
+                            ? computeMetricDelta(
+                                cycle.lastUsedPercent,
+                                prevCycle.lastUsedPercent,
+                                "percent",
+                              )
+                            : null;
+                        const startDay = formatUsageDayInTimeZone(
+                          Date.parse(cycle.startedAt),
+                          clientTimeZone,
+                        );
+                        const endMs =
+                          cycle.closedAt !== null
+                            ? Date.parse(cycle.closedAt)
+                            : Math.min(
+                                now,
+                                cycle.resetsAt !== null ? Date.parse(cycle.resetsAt) : now,
+                              );
+                        const endDay = formatUsageDayInTimeZone(
+                          Math.max(Date.parse(cycle.startedAt), endMs),
+                          clientTimeZone,
+                        );
+                        const rangeLabel =
+                          cycle.closedAt === null
+                            ? `${formatDayShort(startDay, locale)} – ${gt`Current`}`
+                            : startDay === endDay
+                              ? formatDayShort(startDay, locale)
+                              : `${formatDayShort(startDay, locale)} – ${formatDayShort(endDay, locale)}`;
+
+                        const observedLabel =
+                          cycle.observationBadgeKind === "atReset"
+                            ? gt`At reset`
+                            : cycle.closedAt !== null &&
+                                cycle.msBeforeReset !== null &&
+                                cycle.msBeforeReset > 0
+                              ? gt`Last observed: ${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% (${{ age: formatDuration(cycle.msBeforeReset, m) }} before reset)`
+                              : (() => {
+                                  const ageMs = Math.max(0, now - Date.parse(cycle.lastObservedAt));
+                                  const age =
+                                    ageMs < 60_000
+                                      ? gt`just now`
+                                      : gt`${{ age: formatDuration(ageMs, m) }} ago`;
+                                  return gt`Last observed: ${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% (${{ age }})`;
+                                })();
+
+                        return (
+                          <div
+                            key={cycle.id}
+                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-border/50 bg-background/60 px-2.5 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <span className="font-medium text-foreground tabular-nums">
+                                {rangeLabel}
+                              </span>
+                              <Badge variant="outline" size="sm">
+                                {cycle.closedAt === null ? gt`Open` : gt`Closed`}
+                              </Badge>
+                              <Badge
+                                variant={
+                                  cycle.completeness === "complete" ? "secondary" : "warning"
+                                }
+                                size="sm"
+                              >
+                                {cycle.completeness === "complete" ? gt`Complete` : gt`Partial`}
+                              </Badge>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                              <span className="font-medium text-foreground">
+                                {gt`${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% used`}
+                              </span>
+                              {ppDelta ? (
+                                <UsageDeltaBadge
+                                  delta={ppDelta}
+                                  metricLabel={cycle.windowLabel}
+                                  compact
+                                />
+                              ) : null}
+                              <span className="text-2xs text-muted-foreground">
+                                {observedLabel}
+                              </span>
+                              {onViewTokensForCycle ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost-muted"
+                                  onClick={() =>
+                                    onViewTokensForCycle({
+                                      sinceDay: startDay,
+                                      untilDay: endDay,
+                                    })
+                                  }
+                                >
+                                  <span>{gt`View tokens`}</span>
+                                  <ArrowUpRightIcon className="size-3" aria-hidden />
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            <div className="flex flex-col gap-0.5 rounded-md bg-muted/40 px-2.5 py-2 text-2xs text-muted-foreground">
+              <span className="font-medium text-foreground">{gt`Capacity: Unavailable`}</span>
+              <span>
+                {gt`T3-recorded usage only: external traffic is excluded, and provider capacity cannot be inferred from percentage or token changes.`}
+              </span>
+            </div>
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
+  );
+}
+
 function LimitWindowCard({
   window,
   color,
   now,
   label,
   description,
+  quotaTargets = [],
+  quotaHistoryByEnvironment,
+  onViewTokensForCycle,
 }: {
   readonly window: LimitPoolWindow | ServerProviderUsageWindow;
   readonly color: string;
   readonly now: number;
   readonly label?: string | null | undefined;
   readonly description?: string | undefined;
+  readonly quotaTargets?: readonly QuotaScopeTarget[];
+  readonly quotaHistoryByEnvironment?: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly onViewTokensForCycle?:
+    | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
+    | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -713,6 +1096,14 @@ function LimitWindowCard({
       {description ? (
         <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
       ) : null}
+      {quotaHistoryByEnvironment !== undefined ? (
+        <CycleHistoryDisclosure
+          targets={quotaTargets}
+          quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+          now={now}
+          onViewTokensForCycle={onViewTokensForCycle}
+        />
+      ) : null}
     </div>
   );
 }
@@ -738,7 +1129,21 @@ function ProviderHeading({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+function PoolSection({
+  pool,
+  now,
+  presentations,
+  quotaHistoryByEnvironment,
+  onViewTokensForCycle,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly onViewTokensForCycle?:
+    | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
+    | undefined;
+}) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
@@ -749,6 +1154,9 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+        const quotaTargets = window.members.flatMap((member) =>
+          resolveMemberQuotaTargets(presentations, member),
+        );
         return (
           <LimitWindowCard
             key={`${window.kind}:${window.id}`}
@@ -757,6 +1165,9 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
             now={now}
             label={details?.label}
             description={details?.description}
+            quotaTargets={quotaTargets}
+            quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+            onViewTokensForCycle={onViewTokensForCycle}
           />
         );
       })}
@@ -767,18 +1178,47 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
 export function UsageLimitsPooled({
   presentations,
   now,
+  quotaHistoryByEnvironment,
+  onViewTokensForCycle,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
+  readonly quotaHistoryByEnvironment?:
+    | ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>
+    | undefined;
+  readonly onViewTokensForCycle?:
+    | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
+    | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
+  const fallbackHistory = useUsageQuotaHistory(null, {
+    includeSnapshots: false,
+    enabled: quotaHistoryByEnvironment === undefined,
+  });
+  const resolvedQuotaHistory = quotaHistoryByEnvironment ?? fallbackHistory.byEnvironment;
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectDisplayQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+
+  const sourceEnvironmentByKey = new Map<
+    string,
+    { readonly environmentId: EnvironmentId; readonly environmentLabel: string }
+  >();
+  for (const [environmentId, presentation] of presentations) {
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind === "codexCli") {
+        sourceEnvironmentByKey.set(`${environmentId}:${source.id}`, {
+          environmentId,
+          environmentLabel: presentation.entry.target.label,
+        });
+      }
+    }
+  }
+
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
@@ -792,7 +1232,13 @@ export function UsageLimitsPooled({
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
           <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
+            <PoolSection
+              pool={pool}
+              now={now}
+              presentations={presentations}
+              quotaHistoryByEnvironment={resolvedQuotaHistory}
+              onViewTokensForCycle={onViewTokensForCycle}
+            />
           </Fragment>
         ))}
       </SegmentPopoverContext>
@@ -813,19 +1259,41 @@ export function UsageLimitsPooled({
         source.kind === "codexCli" ? (
           <section key={source.key} className="flex flex-col gap-3">
             <ProviderHeading driver={PROVIDER_PRESENTATION.codex.driverKind} label={source.label} />
-            {source.quotaAccounts?.map((account) => (
-              <div key={account.id} className="flex flex-col gap-3">
-                <h3 className="text-sm font-medium">{account.label}</h3>
-                {account.windows.map((window) => (
-                  <LimitWindowCard
-                    key={window.id}
-                    window={window}
-                    color={PROVIDER_PRESENTATION.codex.color}
-                    now={now}
-                  />
-                ))}
-              </div>
-            ))}
+            {source.quotaAccounts?.map((account) => {
+              const sourceEnv = sourceEnvironmentByKey.get(source.key);
+              const scopeTargetKey =
+                account.providerInstanceId !== undefined
+                  ? `provider:${account.providerInstanceId}`
+                  : `usageLimitSource:${source.id}:${account.id}`;
+              return (
+                <div key={account.id} className="flex flex-col gap-3">
+                  <h3 className="text-sm font-medium">{account.label}</h3>
+                  {account.windows.map((window) => (
+                    <LimitWindowCard
+                      key={window.id}
+                      window={window}
+                      color={PROVIDER_PRESENTATION.codex.color}
+                      now={now}
+                      quotaTargets={
+                        sourceEnv
+                          ? [
+                              {
+                                environmentId: sourceEnv.environmentId,
+                                environmentLabel: sourceEnv.environmentLabel,
+                                scopeTargetKey,
+                                accountLabel: account.label,
+                                windowId: window.id,
+                              },
+                            ]
+                          : []
+                      }
+                      quotaHistoryByEnvironment={resolvedQuotaHistory}
+                      onViewTokensForCycle={onViewTokensForCycle}
+                    />
+                  ))}
+                </div>
+              );
+            })}
           </section>
         ) : (
           <section key={source.key} className="space-y-3 rounded-xl border p-4">

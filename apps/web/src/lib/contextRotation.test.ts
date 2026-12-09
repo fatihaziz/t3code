@@ -7,7 +7,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CONTEXT_ROTATION_SUMMARY_PROMPT,
   classifyContextRotation,
-  mergeSummaryPromptIntoDraft,
   parseEfficientContextLimitInput,
   shouldShowContextRotationBanner,
 } from "./contextRotation";
@@ -92,17 +91,8 @@ describe("shouldShowContextRotationBanner", () => {
       true,
     );
   });
-});
 
-describe("mergeSummaryPromptIntoDraft", () => {
-  it("fills an empty draft with the summary prompt", () => {
-    expect(mergeSummaryPromptIntoDraft("")).toBe(CONTEXT_ROTATION_SUMMARY_PROMPT);
-    expect(mergeSummaryPromptIntoDraft("   ")).toBe(CONTEXT_ROTATION_SUMMARY_PROMPT);
-  });
-
-  it("appends to non-empty draft without duplicating on repeat clicks", () => {
-    const merged = mergeSummaryPromptIntoDraft("Existing note");
-    expect(merged).toBe(`Existing note\n\n${CONTEXT_ROTATION_SUMMARY_PROMPT}`);
-    expect(mergeSummaryPromptIntoDraft(merged)).toBe(merged);
+  it("exposes a non-empty fallback summary prompt", () => {
+    expect(CONTEXT_ROTATION_SUMMARY_PROMPT.trim().length).toBeGreaterThan(0);
   });
 });

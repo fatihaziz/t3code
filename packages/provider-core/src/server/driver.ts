@@ -125,6 +125,11 @@ export interface ProviderDriverCreateInput<Config> {
    * allowed. Read it on each probe: it changes without recreating the instance.
    */
   readonly usageAccess?: Effect.Effect<boolean>;
+  /**
+   * True only when the user explicitly chose `"denied"` (distinguishing denial from unasked
+   * `undefined`). When true, drivers must stop usage-limit probes and clear live limits.
+   */
+  readonly usageAccessDenied?: Effect.Effect<boolean>;
   readonly config: Config;
 }
 

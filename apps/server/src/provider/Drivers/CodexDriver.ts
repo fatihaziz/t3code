@@ -44,6 +44,11 @@ import {
   watchDirectoryReplacements,
 } from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  applyUsageLimitsWithDenial,
+  guardUsageLimitsOnDenied,
+  makeNeedsUsageAccessLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -180,6 +185,8 @@ export const CodexDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess,
+    usageAccessDenied = Effect.succeed(false),
     config,
   }) {
     if (config.setupMode === "managed")
@@ -189,6 +196,8 @@ export const CodexDriver: ProviderDriver<
         accentColor,
         environment,
         enabled,
+        ...(usageAccess === undefined ? {} : { usageAccess }),
+        usageAccessDenied,
         config,
       });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -273,7 +282,8 @@ export const CodexDriver: ProviderDriver<
         config: homeConfig,
       },
       {
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        onUsageLimits: (update) =>
+          applyUsageLimitsWithDenial(usageAccessDenied, snapshot.applyUsageLimits, update),
         models: Effect.suspend(() => snapshot.getSnapshot).pipe(
           Effect.map((value) => value.models),
         ),
@@ -294,11 +304,23 @@ export const CodexDriver: ProviderDriver<
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
     const checkProvider = modelCatalog.refreshInBackground.pipe(
-      Effect.andThen(
+      Effect.andThen(usageAccessDenied),
+      Effect.flatMap((denied) =>
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
+          checkCodexProviderStatus(
+            effectiveConfig,
+            undefined,
+            processEnv,
+            undefined,
+            denied ? { skipNativeUsage: true } : undefined,
+          ),
           currentCatalog,
-          (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
+          (draft, catalog) => {
+            const stamped = stampIdentity(applyCodexModelCatalog(draft, catalog));
+            return denied && stamped.enabled
+              ? { ...stamped, usageLimits: makeNeedsUsageAccessLimits(stamped.checkedAt) }
+              : stamped;
+          },
           { concurrent: true },
         ),
       ),
@@ -309,11 +331,14 @@ export const CodexDriver: ProviderDriver<
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const checkUsageLimits = probeCodexUsageLimits({
-      helper: codexHelper,
-      codexSettings: effectiveConfig,
-      environment: processEnv,
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const checkUsageLimits = guardUsageLimitsOnDenied(
+      usageAccessDenied,
+      probeCodexUsageLimits({
+        helper: codexHelper,
+        codexSettings: effectiveConfig,
+        environment: processEnv,
+      }),
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
       resolveMaintenance,

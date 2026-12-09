@@ -12,7 +12,7 @@ export * from "#nitro/UsageChartView";
 export declare class UsageChartView extends View {
   public constructor();
   /**
-   * JSON array of buckets: `[{ day: string, total: number, segments: [{ provider: string, value: number, color: string }] }]`.
+   * JSON array of buckets: `[{ day: string, total: number, baselineTotal?: number, segments: [{ provider: string, value: number, color: string }] }]`.
    */
   dataJson: string;
   /** Hex color for the vertical scrub indicator rule line. */

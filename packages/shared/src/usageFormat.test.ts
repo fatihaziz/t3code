@@ -2,7 +2,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
-import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import {
+  formatDeltaPercent,
+  formatDeltaPoints,
+  formatTokens,
+  makeWindow,
+  usageProviderForDriver,
+  usageSourceMessages,
+} from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -59,5 +66,36 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+
+  it("builds an exact non-floored 24-hour request when floorToMinute is false", () => {
+    const window = makeWindow(1, new Date("2026-08-11T12:37:42.123Z"), "hour", {
+      floorToMinute: false,
+    });
+
+    expect(window.sinceTime).toBe("2026-08-10T12:37:42.123Z");
+    expect(window.untilTime).toBe("2026-08-11T12:37:42.123Z");
+  });
+});
+
+describe("delta and driver usage formatting helpers", () => {
+  it("formats delta percentages and percentage points safely across states", () => {
+    expect(formatDeltaPercent(12.44)).toBe("+12.4%");
+    expect(formatDeltaPercent(-100)).toBe("-100%");
+    expect(formatDeltaPercent(0)).toBe("0%");
+    expect(formatDeltaPercent(null, { state: "new" })).toBe("New");
+    expect(formatDeltaPercent(null, { state: "unavailable" })).toBe("—");
+    expect(formatDeltaPercent(null, { state: "unpriced" })).toBe("—");
+
+    expect(formatDeltaPoints(4.2)).toBe("+4.2 pp");
+    expect(formatDeltaPoints(-10)).toBe("-10 pp");
+    expect(formatDeltaPoints(0)).toBe("0 pp");
+    expect(formatDeltaPoints(null, { state: "unavailable" })).toBe("—");
+  });
+
+  it("maps provider driver strings to usage provider kinds", () => {
+    expect(usageProviderForDriver("claudeAgent")).toBe("claude");
+    expect(usageProviderForDriver("antigravity")).toBe("antigravity");
+    expect(usageProviderForDriver("unknown-driver")).toBeNull();
   });
 });

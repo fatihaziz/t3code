@@ -14,6 +14,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerFeatureFlags,
+  type ServerSettings,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
@@ -36,6 +37,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import { usageProviderForDriver } from "@t3tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -69,7 +71,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { persistQuery, EnvironmentQueryStore, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
 import { workflowRunRefreshKey } from "../workflows.ts";
 import {
@@ -1250,6 +1252,9 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
 
+const encodeUsageInputForKey = (environmentId: EnvironmentId, input: UsageSummaryInput) =>
+  `${environmentId}\0${JSON.stringify(input)}`;
+
 export function createServerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
@@ -1277,6 +1282,116 @@ export function createServerEnvironmentAtoms<R, E>(
   const configScheduler = createAtomCommandScheduler();
   const updateScheduler = createAtomCommandScheduler();
   const forcedFreshUsageEnvironments = new Set<EnvironmentId>();
+  const seenUsagePersistenceKeysByEnv = new Map<EnvironmentId, Set<string>>();
+  const lastObservedUsageInstancesByEnv = new Map<
+    EnvironmentId,
+    ReadonlyMap<
+      string,
+      {
+        readonly driver: string;
+        readonly enabled: boolean;
+        readonly usageAccess: string | undefined;
+      }
+    >
+  >();
+  const revokedUsageSeqByEnv = new Map<EnvironmentId, number>();
+  const revokedUsageReadAtMsByEnv = new Map<EnvironmentId, number>();
+  const handledUsageRevocationSeqByKey = new Map<string, number>();
+
+  const evictPersistedUsageSummaries = Effect.fn("serverEnvironment.evictPersistedUsageSummaries")(
+    function* (environmentId: EnvironmentId) {
+      const store = yield* EnvironmentQueryStore;
+      const keys = seenUsagePersistenceKeysByEnv.get(environmentId);
+      if (store === null || keys === undefined || keys.size === 0) return;
+      for (const key of keys) {
+        yield* (
+          store.remove
+            ? store.remove(environmentId, key)
+            : store.save(environmentId, key, '{"evicted":true}')
+        ).pipe(Effect.ignore);
+      }
+    },
+  );
+
+  const isPersistedSummaryRevoked = (
+    environmentId: EnvironmentId,
+    summary: UsageSummary,
+    settings: ServerSettings | null,
+  ): boolean => {
+    const revokedAtMs = revokedUsageReadAtMsByEnv.get(environmentId);
+    if (revokedAtMs !== undefined) {
+      const readAtMs = Date.parse(summary.readAt);
+      if (Number.isNaN(readAtMs) || readAtMs <= revokedAtMs) {
+        return true;
+      }
+    }
+    if (settings === null) return false;
+    const allowedProviders = new Set<string>();
+    const deniedProviders = new Set<string>();
+    for (const instance of Object.values(settings.providerInstances)) {
+      const provider = usageProviderForDriver(instance.driver);
+      if (provider === null) continue;
+      if (resolveProviderInstanceEnabled(instance) && instance.usageAccess === "allowed") {
+        allowedProviders.add(provider);
+      } else if (instance.usageAccess === "denied") {
+        deniedProviders.add(provider);
+      }
+    }
+    for (const bucket of summary.buckets) {
+      if (deniedProviders.has(bucket.provider) && !allowedProviders.has(bucket.provider)) {
+        return true;
+      }
+    }
+    for (const source of summary.sources) {
+      if (
+        source.status !== "missing" &&
+        deniedProviders.has(source.fingerprint.provider) &&
+        !allowedProviders.has(source.fingerprint.provider)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const scopedUsageSummaryPersistence: QueryPersistence<UsageSummary> = {
+    load: Effect.fn("scopedUsageSummaryPersistence.load")(function* (environmentId, key) {
+      let keys = seenUsagePersistenceKeysByEnv.get(environmentId);
+      if (keys === undefined) {
+        keys = new Set();
+        seenUsagePersistenceKeysByEnv.set(environmentId, keys);
+      }
+      keys.add(key);
+      const loaded = yield* usageSummaryPersistence.load(environmentId, key);
+      if (Option.isNone(loaded)) return Option.none<UsageSummary>();
+      const registryOpt = yield* Effect.serviceOption(AtomRegistry.AtomRegistry);
+      const settings =
+        registryOpt._tag === "Some"
+          ? registryOpt.value.get(settingsValueAtom(environmentId))
+          : null;
+      if (isPersistedSummaryRevoked(environmentId, loaded.value, settings)) {
+        const store = yield* EnvironmentQueryStore;
+        if (store !== null) {
+          yield* (
+            store.remove
+              ? store.remove(environmentId, key)
+              : store.save(environmentId, key, '{"evicted":true}')
+          ).pipe(Effect.ignore);
+        }
+        return Option.none<UsageSummary>();
+      }
+      return loaded;
+    }),
+    save: Effect.fn("scopedUsageSummaryPersistence.save")(function* (environmentId, key, value) {
+      let keys = seenUsagePersistenceKeysByEnv.get(environmentId);
+      if (keys === undefined) {
+        keys = new Set();
+        seenUsagePersistenceKeysByEnv.set(environmentId, keys);
+      }
+      keys.add(key);
+      yield* usageSummaryPersistence.save(environmentId, key, value);
+    }),
+  };
   const configConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -1717,6 +1832,55 @@ export function createServerEnvironmentAtoms<R, E>(
       const settings = get(settingsValueAtom(environmentId));
       const aliases = settings?.usageModelAliases ?? {};
       const instances = settings?.providerInstances ?? {};
+      if (settings !== null) {
+        const previous = lastObservedUsageInstancesByEnv.get(environmentId);
+        const current = new Map(
+          Object.entries(instances).map(([id, instance]) => [
+            id,
+            {
+              driver: instance.driver,
+              enabled: resolveProviderInstanceEnabled(instance),
+              usageAccess: instance.usageAccess,
+            },
+          ]),
+        );
+        let revokedOrRemoved = false;
+        if (previous !== undefined) {
+          for (const [id, prev] of previous) {
+            const next = current.get(id);
+            if (
+              next === undefined ||
+              (next.usageAccess === "denied" && prev.usageAccess !== "denied")
+            ) {
+              revokedOrRemoved = true;
+              break;
+            }
+          }
+        }
+        if (!revokedOrRemoved) {
+          for (const [id, next] of current) {
+            const prev = previous?.get(id);
+            if (
+              next.usageAccess === "denied" &&
+              prev !== undefined &&
+              prev.usageAccess !== "denied"
+            ) {
+              revokedOrRemoved = true;
+              break;
+            }
+          }
+        }
+        lastObservedUsageInstancesByEnv.set(environmentId, current);
+        if (revokedOrRemoved) {
+          revokedUsageSeqByEnv.set(
+            environmentId,
+            (revokedUsageSeqByEnv.get(environmentId) ?? 0) + 1,
+          );
+          // @effect-diagnostics-next-line globalDate:off
+          revokedUsageReadAtMsByEnv.set(environmentId, Date.now());
+          forcedFreshUsageEnvironments.add(environmentId);
+        }
+      }
       return JSON.stringify([
         get(usagePricesAtom(environmentId)),
         Object.keys(aliases)
@@ -1947,6 +2111,23 @@ export function createServerEnvironmentAtoms<R, E>(
             }
           : input,
       );
+    },
+    onSuccess: ({ environmentId, input }) => {
+      const instancePatches = input.patch.providerInstances;
+      if (
+        instancePatches === undefined ||
+        !Object.values(instancePatches).some(
+          (entry) => entry === null || entry?.usageAccess === "denied",
+        )
+      ) {
+        return Effect.void;
+      }
+      return Effect.gen(function* () {
+        revokedUsageReadAtMsByEnv.set(environmentId, yield* Clock.currentTimeMillis);
+        revokedUsageSeqByEnv.set(environmentId, (revokedUsageSeqByEnv.get(environmentId) ?? 0) + 1);
+        forcedFreshUsageEnvironments.add(environmentId);
+        yield* evictPersistedUsageSummaries(environmentId);
+      });
     },
   });
 
@@ -2192,7 +2373,7 @@ export function createServerEnvironmentAtoms<R, E>(
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
       tag: WS_METHODS.serverGetUsageSummary,
-      persistence: usageSummaryPersistence,
+      persistence: scopedUsageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
       refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
@@ -2202,7 +2383,16 @@ export function createServerEnvironmentAtoms<R, E>(
         previous: Option.Option<UsageSummary>,
       ) {
         const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
+        const revocationSeq = revokedUsageSeqByEnv.get(target.environmentId) ?? 0;
+        const queryTrackingKey = encodeUsageInputForKey(target.environmentId, input);
+        const hasPendingRevocation =
+          (handledUsageRevocationSeqByKey.get(queryTrackingKey) ?? 0) < revocationSeq;
+        if (hasPendingRevocation) {
+          handledUsageRevocationSeqByKey.set(queryTrackingKey, revocationSeq);
+          yield* evictPersistedUsageSummaries(target.environmentId);
+        }
+        const forced =
+          forcedFreshUsageEnvironments.delete(target.environmentId) || hasPendingRevocation;
         const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
         const readBaseInput: UsageSummaryInput = forced
           ? baseInput
@@ -2216,7 +2406,7 @@ export function createServerEnvironmentAtoms<R, E>(
             };
         const settled = (summary: UsageSummary) =>
           !summary.sources.some((source) => source.refreshing === true);
-        let base: UsageSummary | null = Option.getOrNull(previous);
+        let base: UsageSummary | null = hasPendingRevocation ? null : Option.getOrNull(previous);
         if (base === null && !forced) {
           const provisional = yield* request(WS_METHODS.serverGetUsageSummary, {
             ...input,
@@ -2252,6 +2442,13 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         );
       }),
+    }),
+    usageQuotaHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:usage-quota-history",
+      tag: WS_METHODS.serverGetUsageQuotaHistory,
+      staleTimeMs: 30_000,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+      refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

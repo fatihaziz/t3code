@@ -6,6 +6,7 @@ import {
   ServerProvider,
   ServerProviderResetCredits,
   ServerProviderUsageWindow,
+  type UsageDay,
   UsageProviderKind,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -27,6 +28,7 @@ import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
+import { useUsageQuotaHistory, type EnvironmentQuotaHistoryStatus } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import {
@@ -379,12 +381,24 @@ export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
   now,
+  quotaHistoryByEnvironment,
+  onViewTokensForCycle,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly now: number;
+  readonly quotaHistoryByEnvironment?: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly onViewTokensForCycle?: (range: {
+    readonly sinceDay: UsageDay;
+    readonly untilDay: UsageDay;
+  }) => void;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const fallbackQuotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
+    includeSnapshots: false,
+    enabled: quotaHistoryByEnvironment === undefined,
+  });
+  const resolvedQuotaHistory = quotaHistoryByEnvironment ?? fallbackQuotaHistory.byEnvironment;
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
@@ -414,5 +428,12 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <UsageLimitsPooled
+      presentations={selected}
+      now={now}
+      quotaHistoryByEnvironment={resolvedQuotaHistory}
+      onViewTokensForCycle={onViewTokensForCycle}
+    />
+  );
 }

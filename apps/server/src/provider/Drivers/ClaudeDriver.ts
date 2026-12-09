@@ -14,7 +14,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  applyUsageLimitsWithDenial,
+  makeNeedsUsageAccessLimits,
+  makeUnavailableUsageLimits,
+  needsUsageAccessLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -112,6 +117,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     environment,
     enabled,
     usageAccess = Effect.succeed(false),
+    usageAccessDenied = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -206,7 +212,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       {
         scopedLimitNames,
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        onUsageLimits: (update) =>
+          applyUsageLimitsWithDenial(usageAccessDenied, snapshot.applyUsageLimits, update),
         onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
         modelCatalog,
         routeModelCatalog: modelRoutes.route,
@@ -295,11 +302,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       processEnv,
     );
     // A probe holds the organization ID only if access was allowed, so a changed answer probes again.
-    const resolveCapabilities = usageAccess.pipe(
-      Effect.flatMap((allowed) =>
-        Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${allowed}`),
+    const resolveCapabilities = Effect.all([usageAccess, usageAccessDenied]).pipe(
+      Effect.flatMap(([allowed, denied]) =>
+        Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${allowed}\0${denied}`).pipe(
+          Effect.map((result) =>
+            denied ? withoutUsage(result.capabilities) : result.capabilities,
+          ),
+        ),
       ),
-      Effect.map((result) => result.capabilities),
     );
 
     const checkProvider = catalogService.refreshInBackground.pipe(
@@ -315,9 +325,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               scopedLimitNames,
               // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
               (version) =>
-                usageAccess.pipe(
-                  Effect.flatMap((allowed) =>
-                    allowed
+                Effect.all([usageAccess, usageAccessDenied]).pipe(
+                  Effect.flatMap(([allowed, denied]) =>
+                    allowed && !denied
                       ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
                       : Effect.undefined,
                   ),
@@ -333,6 +343,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               : Effect.void,
           ),
           Effect.map(stampIdentity),
+          Effect.flatMap((provider) =>
+            usageAccessDenied.pipe(
+              Effect.map((denied) =>
+                denied && provider.enabled
+                  ? { ...provider, usageLimits: makeNeedsUsageAccessLimits(provider.checkedAt) }
+                  : provider,
+              ),
+            ),
+          ),
         ),
       ),
       // Disabled, failed version checks and interruption never reach the probe.
@@ -345,6 +364,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
+      if (yield* usageAccessDenied) {
+        return yield* needsUsageAccessLimits;
+      }
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);

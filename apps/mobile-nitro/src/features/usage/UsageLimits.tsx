@@ -310,6 +310,7 @@ function PoolWindowCard(props: {
                   </Text>
                 </View>
               ) : null}
+              <Icon name="chevron.right" size={12} color={theme.chevron} />
             </Pressable>
           );
         })}

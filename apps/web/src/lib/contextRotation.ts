@@ -4,7 +4,7 @@ import {
   MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
 } from "@t3tools/contracts";
 
-export const CONTEXT_ROTATION_WARN_RATIO = 0.9;
+const CONTEXT_ROTATION_WARN_RATIO = 0.9;
 
 export type ContextRotationLevel = "none" | "warning" | "error";
 
@@ -80,16 +80,4 @@ export function shouldShowContextRotationBanner(input: {
     return true;
   }
   return input.level === "error" && input.dismissedLevel === "warning";
-}
-
-/** Inserts the summary prompt into a draft without discarding existing user text. */
-export function mergeSummaryPromptIntoDraft(currentDraft: string): string {
-  const trimmed = currentDraft.trim();
-  if (trimmed.length === 0) {
-    return CONTEXT_ROTATION_SUMMARY_PROMPT;
-  }
-  if (currentDraft.includes(CONTEXT_ROTATION_SUMMARY_PROMPT)) {
-    return currentDraft;
-  }
-  return `${currentDraft.trimEnd()}\n\n${CONTEXT_ROTATION_SUMMARY_PROMPT}`;
 }

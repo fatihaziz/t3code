@@ -14,6 +14,10 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Legacy Grok Build ACP**: Usage history stays visible for instances previously granted usage access.
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
+- **Period comparison** (web/desktop on **Cost** and **Tokens**): Pick a comparison preset (**Off**, **Today vs Yesterday**, **3 days**, **7 days**, **30 days**, **90 days**, or **Custom**; hidden on **Limits**, while `24h` / `7d` / `30d` / `90d` and `mod+Shift+1..4` remain unchanged when **Off**).
+  - **Today vs Yesterday** defaults to **Match elapsed time** against yesterday's matching window (showing the full yesterday total inline) and can switch to **Full yesterday**.
+  - Multi-day presets (`3 days`, `7 days`, `30 days`, `90 days`) include today's partial day by default, with a **Completed days only** toggle to exclude today. Under **Custom**, choose **Current** dates and compare against **Previous period**, **Same weekdays** (**Same weekdays 1w earlier** on custom spans up to 7 days), or **Custom baseline dates**.
+  - When comparing, Hero, Provider rows, Totals (with **Cache hit** rate alongside **Cache savings**), Models, Day/Hour breakdowns, and Charts show paired `Current` vs `Baseline` series and signed deltas (`pp` for percentages). Unequal ranges emphasize daily averages, and notices call out history retention limits, DST transitions, excluded unhealthy environments, or unpriced model coverage (`Unpriced` / `Unavailable` rather than `$0`).
 
 ## Custom model prices and filtering
 
@@ -35,6 +39,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
+- **Cycle history (forward-only)**: Expand **Cycle history** on a quota card under **Usage → Limits** to inspect recorded open and closed cycles per account and window. Rows label timing (**At reset** within 15 minutes of reset, otherwise **Last observed** with remaining time or age), completeness, and `pp` change, and include **View tokens** to jump to **Usage → Tokens** for that cycle's timeframe. Cycle history notes **Capacity: Unavailable** and **T3-recorded usage only** because traffic outside T3 Code is excluded and provider quota capacity cannot be inferred from percentages.
 - **Provider notes**:
   - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
   - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.

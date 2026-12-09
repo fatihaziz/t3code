@@ -49,6 +49,12 @@ export class CursorUsageAccounts extends Context.Service<
       readonly awaitRefresh: boolean;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>>;
     readonly awaitPersisted: Effect.Effect<void>;
+    readonly purgeUnused: (
+      instances: ReadonlyArray<{
+        readonly instanceId: ProviderInstanceId;
+        readonly environment: NodeJS.ProcessEnv;
+      }>,
+    ) => Effect.Effect<void>;
   }
 >()("@t3tools/provider-cursor/server/CursorUsageAccounts") {}
 
@@ -308,7 +314,61 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return CursorUsageAccounts.of({ scan, awaitPersisted });
+  const purgeUnused: CursorUsageAccounts["Service"]["purgeUnused"] = Effect.fn(
+    "CursorUsageAccounts.purgeUnused",
+  )(function* (instances) {
+    yield* ensureLoaded;
+    yield* refreshLock.withPermit(
+      Effect.gen(function* () {
+        yield* awaitPersisted;
+        const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
+          environment.CURSOR_API_KEY?.trim()
+            ? Effect.succeed(environment.CURSOR_API_KEY.trim())
+            : readStoredCursorApiKey(instanceId).pipe(
+                Effect.provideService(ProviderHost.ProviderHost, host),
+                Effect.orElseSucceed(() => undefined),
+              ),
+        );
+        const allowedKeys = new Set<string>();
+        for (const apiKey of apiKeys) {
+          if (!apiKey) continue;
+          allowedKeys.add(
+            `api-key:${Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(apiKey)))}`,
+          );
+        }
+        let changed = false;
+        for (const key of caches.keys()) {
+          if (!allowedKeys.has(key)) {
+            caches.delete(key);
+            changed = true;
+          }
+        }
+        for (const key of failures.keys()) {
+          if (!allowedKeys.has(key)) failures.delete(key);
+        }
+        for (const key of fetchSpans.keys()) {
+          if (!allowedKeys.has(key)) fetchSpans.delete(key);
+        }
+        if (!changed && allowedKeys.size > 0) return;
+
+        cacheDirty = false;
+        yield* persistLock.withPermit(
+          caches.size === 0
+            ? fileSystem.remove(cachePath).pipe(Effect.ignore)
+            : Effect.sync(() => encodeCursorAccountCaches(caches)).pipe(
+                Effect.flatMap((contents) =>
+                  writeFileStringAtomically({ filePath: cachePath, contents }),
+                ),
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.ignore,
+              ),
+        );
+      }),
+    );
+  });
+
+  return CursorUsageAccounts.of({ scan, awaitPersisted, purgeUnused });
 });
 
 export const layer = Layer.effect(CursorUsageAccounts, make);
