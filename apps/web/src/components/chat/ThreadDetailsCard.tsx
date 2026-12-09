@@ -135,12 +135,14 @@ export function ThreadDetailsCard({
       handle={handle}
       open={mode === "popover" && popoverOpen}
       onOpenChange={(open, details) => {
-        // Escape during a block drag cancels the drag, which listens on the document.
+        // Escape during a block drag or inline edit cancels that interaction instead of closing the card.
         if (
           !open &&
           details.reason === "escape-key" &&
           details.event.target instanceof Element &&
-          details.event.target.closest("[aria-roledescription='sortable'][aria-pressed='true']")
+          details.event.target.closest(
+            "[aria-roledescription='sortable'][aria-pressed='true'], [data-inline-context-limit-input]",
+          )
         ) {
           details.cancel();
           details.allowPropagation();
