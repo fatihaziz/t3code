@@ -357,10 +357,10 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
   const formattingLocale = useFormattingLocale();
   const efficientLimit = useClientSettings((settings) => settings.efficientContextLimitTokens);
   const [editing, setEditing] = useState(false);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
   const limitButtonRef = useRef<HTMLButtonElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const skipBlurCommitRef = useRef(false);
 
   const usedFormatted = formatContextWindowTokens(usedTokens, formattingLocale);
@@ -375,13 +375,10 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
 
   const beginEdit = () => {
     skipBlurCommitRef.current = false;
+    setTooltipOpen(false);
     setDraft(limitFormatted ?? "");
     setInvalid(false);
     setEditing(true);
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    });
   };
 
   const cancelEdit = (restoreFocus: boolean) => {
@@ -389,7 +386,7 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
     setEditing(false);
     setInvalid(false);
     if (restoreFocus) {
-      requestAnimationFrame(() => limitButtonRef.current?.focus());
+      queueMicrotask(() => limitButtonRef.current?.focus());
     }
   };
 
@@ -414,7 +411,7 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
       updateClientSettings({ efficientContextLimitTokens: parsed.value });
     }
     if (!fromBlur) {
-      requestAnimationFrame(() => limitButtonRef.current?.focus());
+      queueMicrotask(() => limitButtonRef.current?.focus());
     }
   };
 
@@ -437,101 +434,133 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
   );
 
   return (
-    <Tooltip open={editing ? false : undefined}>
-      <TooltipTrigger
-        render={
-          <div className="col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] dark:hover:bg-white/[0.08]" />
+    <div
+      className={cn(
+        "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] dark:hover:bg-white/[0.08]",
+        !editing && "cursor-pointer",
+      )}
+      onMouseDown={(event) => {
+        if (!editing) {
+          // Keep focus inside the popover until the inline input mounts and takes focus synchronously.
+          event.preventDefault();
         }
+      }}
+      onClick={() => {
+        if (!editing) beginEdit();
+      }}
+    >
+      <Tooltip
+        open={!editing && tooltipOpen}
+        onOpenChange={(nextOpen) => setTooltipOpen(!editing && nextOpen)}
       >
-        <span className="max-w-28 truncate text-muted-foreground">
-          {gt({ context: "efficient context cutoff row label" })`Efficient`}
-        </span>
-        {fill !== null ? (
-          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
-            {fill > 0 ? (
-              <span
-                className={cn(
-                  "absolute inset-y-0 left-0 rounded-full",
-                  tone === "error"
-                    ? "bg-error"
-                    : tone === "warning"
-                      ? "bg-warning"
-                      : "bg-muted-foreground",
-                )}
-                style={{ width: `max(${fill}%, 6px)` }}
-              />
-            ) : null}
-          </span>
-        ) : null}
-        <span
-          className={cn(
-            "inline-flex items-center justify-end gap-0.5 text-end font-medium tabular-nums",
-            fill === null && "col-span-2",
-            tone === "error"
-              ? "text-error-foreground"
-              : tone === "warning"
-                ? "text-warning-foreground"
-                : fill === null
-                  ? "text-muted-foreground"
-                  : "text-foreground/80",
-          )}
-        >
-          {editing ? (
-            <input
-              ref={inputRef}
-              type="text"
-              inputMode="text"
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                if (invalid) setInvalid(false);
-              }}
-              onBlur={() => commitEdit(true)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitEdit(false);
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  cancelEdit(true);
-                }
-              }}
-              placeholder={gt`180k`}
-              aria-label={gt`Efficient context limit`}
-              aria-invalid={invalid || undefined}
+        <TooltipTrigger
+          render={
+            <div
               className={cn(
-                "h-5 w-16 rounded border bg-background px-1 text-end text-xs font-medium text-foreground tabular-nums outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                invalid ? "border-error" : "border-border",
+                "grid grid-cols-subgrid items-center",
+                fill !== null ? "col-span-2" : "col-span-1",
               )}
             />
-          ) : (
-            <>
-              {limitFormatted !== null ? <span>{`${usedFormatted} / `}</span> : null}
-              <button
-                ref={limitButtonRef}
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  beginEdit();
-                }}
-                aria-label={
-                  limitFormatted !== null
-                    ? gt`Edit efficient context limit (${{ limit: limitFormatted }})`
-                    : gt`Set efficient context limit`
-                }
-                className="cursor-pointer rounded px-0.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-2 outline-none hover:bg-black/[0.06] hover:decoration-foreground/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.12]"
-              >
-                {limitFormatted ?? gt`Off`}
-              </button>
-            </>
-          )}
-        </span>
-      </TooltipTrigger>
-      <TooltipPopup side="left" sideOffset={16}>
-        <div className="flex flex-col gap-0.5">{tooltip}</div>
-      </TooltipPopup>
-    </Tooltip>
+          }
+        >
+          <span className="max-w-28 truncate text-muted-foreground">
+            {gt({ context: "efficient context cutoff row label" })`Efficient`}
+          </span>
+          {fill !== null ? (
+            <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
+              {fill > 0 ? (
+                <span
+                  className={cn(
+                    "absolute inset-y-0 left-0 rounded-full",
+                    tone === "error"
+                      ? "bg-error"
+                      : tone === "warning"
+                        ? "bg-warning"
+                        : "bg-muted-foreground",
+                  )}
+                  style={{ width: `max(${fill}%, 6px)` }}
+                />
+              ) : null}
+            </span>
+          ) : null}
+        </TooltipTrigger>
+        <TooltipPopup side="left" sideOffset={16}>
+          <div className="flex flex-col gap-0.5">{tooltip}</div>
+        </TooltipPopup>
+      </Tooltip>
+      <span
+        className={cn(
+          "inline-flex items-center justify-end gap-0.5 text-end font-medium tabular-nums",
+          fill === null && "col-span-2",
+          tone === "error"
+            ? "text-error-foreground"
+            : tone === "warning"
+              ? "text-warning-foreground"
+              : fill === null
+                ? "text-muted-foreground"
+                : "text-foreground/80",
+        )}
+      >
+        {editing ? (
+          <input
+            ref={(node) => {
+              if (node && document.activeElement !== node) {
+                node.focus();
+                node.select();
+              }
+            }}
+            data-inline-context-limit-input
+            type="text"
+            inputMode="text"
+            value={draft}
+            onClick={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (invalid) setInvalid(false);
+            }}
+            onBlur={() => commitEdit(true)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitEdit(false);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelEdit(true);
+              }
+            }}
+            placeholder={gt`180k`}
+            aria-label={gt`Efficient context limit`}
+            aria-invalid={invalid || undefined}
+            className={cn(
+              "h-5 w-16 rounded border bg-background px-1 text-end text-xs font-medium text-foreground tabular-nums outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              invalid ? "border-error" : "border-border",
+            )}
+          />
+        ) : (
+          <>
+            {limitFormatted !== null ? <span>{`${usedFormatted} / `}</span> : null}
+            <button
+              ref={limitButtonRef}
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                beginEdit();
+              }}
+              aria-label={
+                limitFormatted !== null
+                  ? gt`Edit efficient context limit (${{ limit: limitFormatted }})`
+                  : gt`Set efficient context limit`
+              }
+              className="cursor-pointer rounded px-0.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-2 outline-none hover:bg-black/[0.06] hover:decoration-foreground/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.12]"
+            >
+              {limitFormatted ?? gt`Off`}
+            </button>
+          </>
+        )}
+      </span>
+    </div>
   );
 }
 
