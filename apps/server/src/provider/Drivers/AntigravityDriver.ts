@@ -55,6 +55,8 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import * as UsageQuotaHistoryService from "../../usage/UsageQuotaHistoryService.ts";
+import { providerScopeTargetKey } from "../../usage/usageCachePurge.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -402,6 +404,14 @@ export const AntigravityDriver: ProviderDriver<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
+    const quotaHistory = yield* Effect.serviceOption(
+      UsageQuotaHistoryService.UsageQuotaHistoryService,
+    );
+    const scopeTargetKey = providerScopeTargetKey(instanceId);
+    const notifyAuthTransition = (event: "onSignedIn" | "onSignedOut" | "onAuthRequired") =>
+      quotaHistory._tag === "Some"
+        ? quotaHistory.value.recordAuthTransition({ scopeTargetKey, event }).pipe(Effect.ignore)
+        : Effect.void;
     const selfInvocation = yield* resolveSelfInvocation();
     const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
@@ -769,7 +779,9 @@ export const AntigravityDriver: ProviderDriver<
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
+                ? notifyAuthTransition("onAuthRequired").pipe(
+                    Effect.andThen(provider.onAuthRequired),
+                  )
                 : Effect.void,
             ),
           ),
@@ -937,10 +949,13 @@ export const AntigravityDriver: ProviderDriver<
       makeRuntime: makeDisposableRuntime,
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
-        Effect.suspend(() => provider.onSignedIn).pipe(
+        notifyAuthTransition("onSignedIn").pipe(
+          Effect.andThen(Effect.suspend(() => provider.onSignedIn)),
           Effect.andThen(publishCatalog(started, runtime)),
         ),
-      onSignedOut: Effect.suspend(() => provider.onSignedOut),
+      onSignedOut: notifyAuthTransition("onSignedOut").pipe(
+        Effect.andThen(Effect.suspend(() => provider.onSignedOut)),
+      ),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });
@@ -1219,7 +1234,7 @@ export const AntigravityDriver: ProviderDriver<
       }),
       Effect.tapError((cause) =>
         isAntigravitySignInRequiredError(cause)
-          ? provider.onAuthRequired
+          ? notifyAuthTransition("onAuthRequired").pipe(Effect.andThen(provider.onAuthRequired))
           : // The health check reports setup failures too, so re-run it to put this one on the card.
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh

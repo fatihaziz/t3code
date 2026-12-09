@@ -3,8 +3,11 @@ import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  formatDeltaPercent as formatDeltaPercentWith,
+  formatDeltaPoints as formatDeltaPointsWith,
   formatRelativeHourShort as formatRelativeHourShortWith,
   usageSourceMessages as usageSourceMessagesWith,
+  type FormatDeltaOptions,
 } from "./usageFormat.ts";
 import type { UsageContractMismatch } from "./usageMerge.ts";
 
@@ -59,4 +62,24 @@ export function formatRelativeHourShort(
       daysAgo === 0 ? resolve(msg`${{ hour }} today`) : resolve(msg`${{ hour }} yesterday`),
     locale,
   );
+}
+
+/** @public */
+export function formatDeltaPercent(
+  pct: number | null,
+  options?: Omit<FormatDeltaOptions, "newLabel">,
+  resolve: M = mFallback,
+): string {
+  return formatDeltaPercentWith(pct, {
+    ...options,
+    newLabel: resolve(msg("New")),
+  });
+}
+
+/** @public */
+export function formatDeltaPoints(
+  pp: number | null,
+  options?: Omit<FormatDeltaOptions, "newLabel">,
+): string {
+  return formatDeltaPointsWith(pp, options);
 }

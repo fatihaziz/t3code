@@ -164,7 +164,7 @@ const MODEL_IDS: Record<number, string> = {
 // Effort and routing variants share the base model's price.
 export const antigravityRateModel = (model: string) => {
   const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+    /-(?:extra-low|xhigh|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
     "",
   );
   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
@@ -502,6 +502,7 @@ export interface AntigravityResolvedSnapshot {
   readonly files: readonly AntigravityUsageFile[];
   readonly errors: readonly string[];
   readonly existingDirs: ReadonlySet<string>;
+  readonly zeroRecordDirs: ReadonlySet<string>;
 }
 
 export interface AntigravityUsageCache {
@@ -882,6 +883,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
       errors: cache.resolved.errors,
       existingDirs: cache.resolved.existingDirs,
+      zeroRecordDirs: cache.resolved.zeroRecordDirs,
     };
   }
   // Build a provisional view from disk-loaded databases without touching the filesystem.
@@ -908,6 +910,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     }
     return a.length - b.length;
   };
+  const dirsWithDbs = new Set<string>();
   for (const root of roots) {
     // Match readAntigravityUsage's depth-first entry-name walk order so equal-quality dedupe
     // tie-breaks assign the exact same owner model and session as a fresh disk scan.
@@ -924,6 +927,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     for (const { canonical } of withinRoot) {
       visited.add(canonical);
       existingDirs.add(root);
+      dirsWithDbs.add(root);
       const entry = cache.databases.get(canonical);
       if (entry?.data !== null && entry?.data !== undefined) {
         pending.push({ root, path: canonical, data: entry.data });
@@ -931,10 +935,15 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     }
   }
   const files = yield* resolveCandidates(pending);
+  const dirsWithRecords = new Set(
+    files.filter((file) => file.records.length > 0).map((file) => file.root),
+  );
+  const zeroRecordDirs = new Set([...dirsWithDbs].filter((root) => !dirsWithRecords.has(root)));
   return {
     files: filterFilesBySinceMs(files, sinceMs),
     errors: [] as readonly string[],
     existingDirs,
+    zeroRecordDirs,
   };
 });
 
@@ -1133,10 +1142,22 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
       errors: cache.resolved.errors,
       existingDirs,
+      zeroRecordDirs: cache.resolved.zeroRecordDirs,
     };
   }
 
   const allFiles = yield* resolveCandidates(pending);
+  const dirsWithDbs = new Set(discovered.map((item) => item.root));
+  const dirsWithRecords = new Set(
+    allFiles.filter((file) => file.records.length > 0).map((file) => file.root),
+  );
+  const zeroRecordDirs = new Set(
+    [...dirsWithDbs].filter(
+      (root) =>
+        !dirsWithRecords.has(root) &&
+        !errors.some((error) => error === root || error.startsWith(`${root}${pathService.sep}`)),
+    ),
+  );
   if (cache !== undefined) {
     cache.resolved = {
       rootsKey,
@@ -1144,7 +1165,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       files: allFiles,
       errors: [...errors],
       existingDirs,
+      zeroRecordDirs,
     };
   }
-  return { files: filterFilesBySinceMs(allFiles, sinceMs), errors, existingDirs };
+  return { files: filterFilesBySinceMs(allFiles, sinceMs), errors, existingDirs, zeroRecordDirs };
 });

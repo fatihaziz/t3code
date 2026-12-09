@@ -1,0 +1,492 @@
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  type UsageQuotaCycle,
+  type UsageSummary,
+} from "@t3tools/contracts";
+import type { LimitAccount, LimitPresentations } from "@t3tools/shared/usageLimits";
+import type { DailyTotals } from "@t3tools/shared/usageMerge";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildCompareTotalsCells,
+  buildComparisonPairKey,
+  buildComparisonSelectionKey,
+  buildPairedChartSeries,
+  collectScopeTargetsForAccount,
+  computeCycleUsedDelta,
+  createInitialCompareState,
+  evaluateUsageComparison,
+  filterAndSortQuotaCycles,
+  resolveMobileComparisonWindows,
+  selectShownComparison,
+  shiftDayRangeEdge,
+  type ComparisonEnvironmentInput,
+} from "./usageCompareState";
+
+function makeSummary(
+  sinceDay: string,
+  untilDay: string,
+  costUsd: number,
+  tokens: number,
+  options?: { unpricedRecords?: number; records?: number; cached?: number; uncached?: number },
+): UsageSummary {
+  const unpriced = options?.unpricedRecords ?? 0;
+  const records = options?.records ?? 1;
+  const cached = options?.cached ?? Math.round(tokens * 0.4);
+  const uncached = options?.uncached ?? tokens - cached;
+  return {
+    contractVersion: USAGE_CONTRACT_VERSION,
+    readAt: "2026-12-09T10:00:00.000Z",
+    timeZone: "UTC",
+    sinceDay: UsageDay.make(sinceDay),
+    untilDay: UsageDay.make(untilDay),
+    buckets: [
+      {
+        day: UsageDay.make(sinceDay),
+        provider: "codex",
+        model: "gpt-5.4",
+        records,
+        sessions: 1,
+        unpricedRecords: unpriced,
+        unpricedTokens: unpriced > 0 ? tokens : 0,
+        costUsd,
+        costSource: unpriced >= records ? "unpriced" : "modelPriced",
+        cacheSavingsUsd: costUsd * 0.2,
+        totals: {
+          uncachedInputTokens: uncached,
+          cachedInputTokens: cached,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+      },
+    ],
+    sources: [
+      {
+        fingerprint: {
+          hostId: "host-1",
+          provider: "codex",
+          resolvedHomePath: "/home/.codex",
+          volumeId: "vol-1",
+        },
+        status: "ok",
+        scannedFiles: 1,
+        skippedFiles: 0,
+        distinctSessions: 1,
+        malformedRecords: 0,
+        message: null,
+      },
+    ],
+    pricing: { status: "fresh", source: "bundled", fetchedAt: null, knownModels: 1 },
+    scanDurationMs: 5,
+  };
+}
+
+function makeEnv(
+  id: string,
+  summary: UsageSummary | null,
+  overrides?: Partial<ComparisonEnvironmentInput>,
+): ComparisonEnvironmentInput {
+  return {
+    environmentId: EnvironmentId.make(id),
+    label: `Env ${id}`,
+    isConnected: true,
+    canReadDiagnostics: true,
+    isPending: false,
+    error: null,
+    summary,
+    ...overrides,
+  };
+}
+
+describe("usageCompareState", () => {
+  it("resolves Today vs Yesterday and multi-day comparison windows", () => {
+    const base = createInitialCompareState(Date.parse("2026-12-09T14:30:00Z"), "UTC");
+    expect(base.preset).toBe("off");
+    expect(
+      resolveMobileComparisonWindows(base, Date.parse("2026-12-09T14:30:00Z"), "UTC"),
+    ).toBeNull();
+
+    const today = resolveMobileComparisonWindows(
+      { ...base, preset: "today", todayMode: "elapsed" },
+      Date.parse("2026-12-09T14:30:00Z"),
+      "UTC",
+    );
+    expect(today?.current.sinceDay).toBe("2026-12-09");
+    expect(today?.baseline.sinceDay).toBe("2026-12-08");
+    expect(today?.current.durationMs).toBe(today?.baseline.durationMs);
+  });
+
+  it("intersects healthy(A) and healthy(B) environments and refuses missing-as-zero", () => {
+    const env1 = EnvironmentId.make("e1");
+    const env2 = EnvironmentId.make("e2");
+    const state = {
+      ...createInitialCompareState(Date.parse("2026-12-09T14:30:00Z"), "UTC"),
+      preset: "7d" as const,
+    };
+    const windows = resolveMobileComparisonWindows(
+      state,
+      Date.parse("2026-12-09T14:30:00Z"),
+      "UTC",
+    )!;
+
+    const result = evaluateUsageComparison({
+      windows,
+      environmentsA: [
+        makeEnv(env1, makeSummary("2026-12-03", "2026-12-09", 20, 1000)),
+        makeEnv(env2, makeSummary("2026-12-03", "2026-12-09", 50, 2000)),
+      ],
+      environmentsB: [
+        makeEnv(env1, makeSummary("2026-11-26", "2026-12-02", 10, 500)),
+        makeEnv(env2, null, { isConnected: false }),
+      ],
+    });
+
+    expect(result.hasComparableEnvironments).toBe(true);
+    expect(result.comparableCount).toBe(1);
+    expect(result.excludedLabels).toEqual(["Env e2"]);
+    expect(result.comparison.costUsd.current).toBe(20);
+    expect(result.comparison.costUsd.baseline).toBe(10);
+    expect(result.comparison.costUsd.pct).toBe(100);
+
+    const allUnavailable = evaluateUsageComparison({
+      windows,
+      environmentsA: [makeEnv(env1, makeSummary("2026-12-03", "2026-12-09", 20, 1000))],
+      environmentsB: [makeEnv(env1, null, { isConnected: false })],
+    });
+    expect(allUnavailable.hasComparableEnvironments).toBe(false);
+    expect(allUnavailable.comparison.costUsd.state).toBe("unavailable");
+    expect(allUnavailable.comparison.costUsd.baseline).toBeNull();
+  });
+
+  it("computes unified peak and aligns trailing unequal buckets as null", () => {
+    const dayA: DailyTotals[] = [
+      {
+        day: "2026-12-08",
+        costUsd: 5,
+        totalTokens: 100,
+        byProvider: new Map([["codex", { costUsd: 5, totalTokens: 100 }]]),
+      },
+      {
+        day: "2026-12-09",
+        costUsd: 8,
+        totalTokens: 200,
+        byProvider: new Map([["codex", { costUsd: 8, totalTokens: 200 }]]),
+      },
+    ];
+    const dayB: DailyTotals[] = [
+      {
+        day: "2026-12-01",
+        costUsd: 20,
+        totalTokens: 400,
+        byProvider: new Map([["codex", { costUsd: 20, totalTokens: 400 }]]),
+      },
+    ];
+
+    const series = buildPairedChartSeries({
+      daysA: ["2026-12-08", "2026-12-09"],
+      dailyA: dayA,
+      daysB: ["2026-12-01"],
+      dailyB: dayB,
+      metric: "cost",
+    });
+
+    expect(series.peak).toBe(20);
+    expect(series.buckets).toHaveLength(2);
+    expect(series.buckets[0]?.current?.total).toBe(5);
+    expect(series.buckets[0]?.baseline?.total).toBe(20);
+    expect(series.buckets[1]?.current?.total).toBe(8);
+    expect(series.buckets[1]?.baseline).toBeNull();
+  });
+
+  it("adds Cache hit with pp delta while preserving all 6 mobile Totals cells", () => {
+    const windows = resolveMobileComparisonWindows(
+      { ...createInitialCompareState(Date.parse("2026-12-09T14:30:00Z"), "UTC"), preset: "7d" },
+      Date.parse("2026-12-09T14:30:00Z"),
+      "UTC",
+    )!;
+    const evaluated = evaluateUsageComparison({
+      windows,
+      environmentsA: [
+        makeEnv(
+          "e1",
+          makeSummary("2026-12-03", "2026-12-09", 10, 1000, { cached: 600, uncached: 400 }),
+        ),
+      ],
+      environmentsB: [
+        makeEnv(
+          "e1",
+          makeSummary("2026-11-26", "2026-12-02", 8, 1000, { cached: 400, uncached: 600 }),
+        ),
+      ],
+    });
+    const cells = buildCompareTotalsCells({
+      merged: evaluated.currentMerged,
+      baselineMerged: evaluated.baselineMerged,
+      comparison: evaluated.comparison,
+      isPast24Hours: false,
+      locale: "en",
+      unavailableLabel: "Unavailable",
+      unpricedLabel: "Unpriced",
+      labels: {
+        processedTokens: "Processed tokens",
+        cacheSavings: "Cache savings",
+        cacheHit: "Cache hit",
+        cachedInput: "Cached input",
+        uncachedInput: "Uncached input",
+        output: "Output",
+        unpriced: "Unpriced",
+        perActiveHour: (t) => `${t}/h`,
+        perActiveDay: (t) => `${t}/d`,
+        ratioRawCost: (r) => `${r}x`,
+        vsFullRates: "vs full",
+        ofObservedInput: (s) => s,
+        cacheWrites: (t) => t,
+        inclReasoning: (t) => t,
+        excludedFromCost: "excluded",
+        ofTotalInput: "of total input",
+        vsBaseline: (v) => `vs ${v}`,
+      },
+    });
+    expect(cells.map((c) => c.id)).toEqual([
+      "processedTokens",
+      "cacheSavings",
+      "cacheHit",
+      "cachedInput",
+      "uncachedInput",
+      "output",
+      "unpriced",
+    ]);
+    const cacheHit = cells.find((c) => c.id === "cacheHit");
+    expect(cacheHit?.delta?.kind).toBe("percent");
+    expect(cacheHit?.delta?.pp).toBeCloseTo(20, 5);
+  });
+
+  it("computes cycle pp deltas only within matching accountScopeKey epochs", () => {
+    const makeCycle = (
+      id: number,
+      epoch: string,
+      usedPercent: number,
+      startedAt: string,
+    ): UsageQuotaCycle => ({
+      id,
+      sourceKind: "provider",
+      scopeTargetKey: "provider:inst1",
+      accountScopeKey: epoch,
+      driver: ProviderDriverKind.make("antigravity"),
+      windowId: "gemini-weekly",
+      windowKind: "weekly",
+      windowLabel: "Gemini Weekly",
+      resetsAt: "2026-12-10T00:00:00Z",
+      windowDurationMins: 10080,
+      startedAt,
+      closedAt: startedAt,
+      peakUsedPercent: usedPercent,
+      lastUsedPercent: usedPercent,
+      lastObservedAt: startedAt,
+      sampleCount: 3,
+      completeness: "complete",
+      msBeforeReset: 300_000,
+      observationBadgeKind: "atReset",
+      observationLabel: "At reset",
+      capacityStatus: "unavailable",
+    });
+
+    const sorted = filterAndSortQuotaCycles(
+      [
+        makeCycle(1, "epoch-1", 40, "2026-11-25T00:00:00Z"),
+        makeCycle(2, "epoch-2", 52, "2026-12-02T00:00:00Z"),
+        makeCycle(3, "epoch-2", 65, "2026-12-09T00:00:00Z"),
+      ],
+      "gemini-weekly",
+      "weekly",
+    );
+    expect(sorted.map((c) => c.id)).toEqual([3, 2, 1]);
+    expect(computeCycleUsedDelta(sorted, 0)?.pp).toBe(13);
+    expect(computeCycleUsedDelta(sorted, 1)).toBeNull();
+    expect(computeCycleUsedDelta(sorted, 2)).toBeNull();
+  });
+
+  it("resolves provider scope targets for native LimitAccount", () => {
+    const envId = EnvironmentId.make("env-1");
+    const instId = ProviderInstanceId.make("antigravity-main");
+    const presentations: LimitPresentations = new Map([
+      [
+        envId,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              {
+                driver: ProviderDriverKind.make("antigravity"),
+                instanceId: instId,
+                displayName: "Antigravity",
+                enabled: true,
+                installed: true,
+                version: "1.0.0",
+                status: "ready",
+                auth: { status: "authenticated", type: "oauth", label: "Pro" },
+                checkedAt: "2026-12-09T00:00:00Z",
+                slashCommands: [],
+                skills: [],
+                models: [],
+                usageLimits: {
+                  checkedAt: "2026-12-09T00:00:00Z",
+                  windows: [],
+                },
+              },
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+    const account: LimitAccount = {
+      key: `${envId}:${instId}`,
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      email: undefined,
+      plan: "Pro",
+      accentColor: undefined,
+      environments: [{ environmentId: envId, label: "Local" }],
+      sourceLabel: null,
+      redeem: { environmentId: envId, input: { instanceId: instId } },
+      limits: { checkedAt: "2026-12-09T00:00:00Z", windows: [] },
+    };
+
+    const targets = collectScopeTargetsForAccount(presentations, account);
+    expect(targets).toHaveLength(1);
+    expect([...targets[0]!.scopeTargetKeys]).toEqual([`provider:${instId}`]);
+  });
+
+  it("keeps custom date range endpoints ordered when shifting", () => {
+    const max = UsageDay.make("2026-12-09");
+    const initial = {
+      sinceDay: UsageDay.make("2026-12-05"),
+      untilDay: UsageDay.make("2026-12-07"),
+    };
+    expect(shiftDayRangeEdge(initial, "sinceDay", 5, max)).toEqual({
+      sinceDay: UsageDay.make("2026-12-09"),
+      untilDay: UsageDay.make("2026-12-09"),
+    });
+    expect(shiftDayRangeEdge(initial, "untilDay", -5, max)).toEqual({
+      sinceDay: UsageDay.make("2026-12-02"),
+      untilDay: UsageDay.make("2026-12-02"),
+    });
+  });
+
+  it("gates shown comparison on pairKey so 7d->30d never mixes A(30d) with B(7d)", () => {
+    const nowMs = Date.parse("2026-12-09T14:30:00Z");
+    const base = createInitialCompareState(nowMs, "UTC");
+    const w7 = resolveMobileComparisonWindows({ ...base, preset: "7d" }, nowMs, "UTC")!;
+    const w30 = resolveMobileComparisonWindows({ ...base, preset: "30d" }, nowMs, "UTC")!;
+    const selKey = buildComparisonSelectionKey(null);
+    const key7 = buildComparisonPairKey(w7, selKey);
+    const key30 = buildComparisonPairKey(w30, selKey);
+
+    const step1 = selectShownComparison({
+      pairKey: key7,
+      selectionKey: selKey,
+      windows: w7,
+      currentEnvironments: [makeEnv("e1", makeSummary("2026-12-03", "2026-12-09", 15, 300))],
+      baselineEnvironments: [makeEnv("e1", makeSummary("2026-11-26", "2026-12-02", 10, 200))],
+      currentPending: false,
+      baselinePending: false,
+      lastSettled: null,
+    });
+    expect(step1.display.showingKept).toBe(false);
+    expect(step1.display.shown?.comparison.costUsd.current).toBe(15);
+    expect(step1.display.shown?.comparison.costUsd.baseline).toBe(10);
+
+    // Switch 7d -> 30d while baseline 30d is still pending: keeps matched 7d pair intact.
+    const step2 = selectShownComparison({
+      pairKey: key30,
+      selectionKey: selKey,
+      windows: w30,
+      currentEnvironments: [makeEnv("e1", makeSummary("2026-11-10", "2026-12-09", 90, 900))],
+      baselineEnvironments: [makeEnv("e1", null, { isPending: true })],
+      currentPending: false,
+      baselinePending: true,
+      lastSettled: step1.nextSettled,
+    });
+    expect(step2.display.showingKept).toBe(true);
+    expect(step2.display.baselineLoading).toBe(true);
+    expect(step2.display.shown?.windows.preset).toBe("7d");
+    expect(step2.display.shown?.comparison.costUsd.current).toBe(15);
+    expect(step2.display.shown?.comparison.costUsd.baseline).toBe(10);
+
+    // First-load race: no settled pair yet, A ready, B loading -> shows currentOnlyMerged without $0 baseline.
+    const firstLoad = selectShownComparison({
+      pairKey: key30,
+      selectionKey: selKey,
+      windows: w30,
+      currentEnvironments: [makeEnv("e1", makeSummary("2026-11-10", "2026-12-09", 90, 900))],
+      baselineEnvironments: [makeEnv("e1", null, { isPending: true })],
+      currentPending: false,
+      baselinePending: true,
+      lastSettled: null,
+    });
+    expect(firstLoad.display.shown).toBeNull();
+    expect(firstLoad.display.baselineLoading).toBe(true);
+    expect(firstLoad.display.currentOnlyMerged?.costUsd).toBe(90);
+  });
+
+  it("renders Unpriced instead of $0.00 for cacheSavings when unpriced records yield state='unpriced'", () => {
+    const windows = resolveMobileComparisonWindows(
+      { ...createInitialCompareState(Date.parse("2026-12-09T12:00:00Z"), "UTC"), preset: "7d" },
+      Date.parse("2026-12-09T12:00:00Z"),
+      "UTC",
+    )!;
+    const evaluated = evaluateUsageComparison({
+      windows,
+      environmentsA: [
+        makeEnv(
+          "e1",
+          makeSummary("2026-12-03", "2026-12-09", 0, 500, { records: 2, unpricedRecords: 2 }),
+        ),
+      ],
+      environmentsB: [
+        makeEnv(
+          "e1",
+          makeSummary("2026-11-26", "2026-12-02", 0, 400, { records: 2, unpricedRecords: 2 }),
+        ),
+      ],
+    });
+    expect(evaluated.comparison.cacheSavingsUsd.state).toBe("unpriced");
+    const cells = buildCompareTotalsCells({
+      merged: evaluated.currentMerged,
+      baselineMerged: evaluated.baselineMerged,
+      comparison: evaluated.comparison,
+      isPast24Hours: false,
+      locale: "en",
+      unavailableLabel: "Unavailable",
+      unpricedLabel: "Unpriced",
+      labels: {
+        processedTokens: "Processed tokens",
+        cacheSavings: "Cache savings",
+        cacheHit: "Cache hit",
+        cachedInput: "Cached input",
+        uncachedInput: "Uncached input",
+        output: "Output",
+        unpriced: "Unpriced",
+        perActiveHour: (t) => `${t}/h`,
+        perActiveDay: (t) => `${t}/d`,
+        ratioRawCost: (r) => `${r}x`,
+        vsFullRates: "vs full",
+        ofObservedInput: (s) => s,
+        cacheWrites: (t) => t,
+        inclReasoning: (t) => t,
+        excludedFromCost: "excluded",
+        ofTotalInput: "of total input",
+        vsBaseline: (v) => `vs ${v}`,
+      },
+    });
+    const savingsCell = cells.find((c) => c.id === "cacheSavings");
+    expect(savingsCell?.value).toBe("Unpriced");
+    expect(savingsCell?.baselineValue).toBe("vs Unpriced");
+  });
+});

@@ -158,7 +158,8 @@ describe("Cursor account history", () => {
             totalUsageEventsCount: 1,
             usageEventsDisplay: [
               {
-                timestamp: "1780000000000",
+                // Separate team events do not share identical timestamps when not mirrored across scopes.
+                timestamp: body.teamId === 8 ? "1780000001000" : "1780000000000",
                 model: "gpt-5",
                 conversationId: "same-conversation",
                 tokenUsage: { cacheReadTokens: team ? 5_000_000 : 10 },
@@ -179,6 +180,34 @@ describe("Cursor account history", () => {
         10_000_010,
       );
       assert.strictEqual(new Set(result.records.map((row) => row.dedupeKey)).size, 3);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("deduplicates overlapping personal and team billed events (#46198)", () =>
+    Effect.gen(function* () {
+      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
+      const result = yield* readAccountUsage(
+        { kind: "apiKey", apiKey: accessToken },
+        0,
+        1781000000000,
+        async () =>
+          Response.json({
+            totalUsageEventsCount: 1,
+            usageEventsDisplay: [
+              {
+                timestamp: "1780000000000",
+                model: "gpt-5",
+                conversationId: "shared-team-conversation",
+                tokenUsage: { cacheReadTokens: 5_000_000, totalCents: 25 },
+              },
+            ],
+          }),
+        { userId: 42, teamIds: [7, 8] },
+      );
+      assert.isNull(result.error);
+      assert.strictEqual(result.records.length, 1);
+      assert.strictEqual(result.records[0]?.totals.cachedInputTokens, 5_000_000);
+      assert.strictEqual(result.records[0]?.reportedCostUsd, 0.25);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

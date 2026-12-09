@@ -22,6 +22,10 @@ import {
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  applyUsageLimitsWithDenial,
+  makeNeedsUsageAccessLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   type ProviderDriverCreateInput,
@@ -35,7 +39,14 @@ const DRIVER = ProviderDriverKind.make("codex");
 export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
   input: ProviderDriverCreateInput<CodexSettings>,
 ) {
-  const { instanceId, enabled, displayName, accentColor, config } = input;
+  const {
+    instanceId,
+    enabled,
+    displayName,
+    accentColor,
+    usageAccessDenied = Effect.succeed(false),
+    config,
+  } = input;
   const http = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -106,16 +117,19 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         message: "Sign in with ChatGPT to use Codex.",
         auth: { status: "unauthenticated" as const },
       };
-    const usageLimits = {
-      checkedAt: base.checkedAt,
-      windows: [],
-      unavailable: {
-        reason: "unsupported" as const,
-        message:
-          "ChatGPT tracks subscription usage across connected apps. Open Usage settings with the account you connected to Codex.",
-      },
-      externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
-    };
+    const denied = yield* usageAccessDenied;
+    const usageLimits = denied
+      ? makeNeedsUsageAccessLimits(base.checkedAt)
+      : {
+          checkedAt: base.checkedAt,
+          windows: [],
+          unavailable: {
+            reason: "unsupported" as const,
+            message:
+              "ChatGPT tracks subscription usage across connected apps. Open Usage settings with the account you connected to Codex.",
+          },
+          externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
+        };
     const managedAuth = {
       subscriptionSharing: true,
       profileId: saved.value.clientId,
@@ -202,7 +216,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                 : {}),
             },
             ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
-              ? { usageLimits }
+              ? {
+                  usageLimits: denied ? makeNeedsUsageAccessLimits(base.checkedAt) : usageLimits,
+                }
               : {}),
             message: "Could not check Codex right now. Retry, or reconnect in provider settings.",
           })),
@@ -244,7 +260,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
-    onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+    onUsageLimits: (update) =>
+      applyUsageLimitsWithDenial(usageAccessDenied, snapshot.applyUsageLimits, update),
     models,
     resolveRuntime: runtime.resolve,
   }).pipe(

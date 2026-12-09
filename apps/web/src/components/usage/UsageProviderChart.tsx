@@ -1,19 +1,22 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { UsageProviderKind } from "@t3tools/contracts";
-import { T, useGT, useLocale, useMessages } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
-
-import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
+import { computeMetricDelta, type UsageMetricDelta } from "@t3tools/shared/usageCompare";
 import {
   formatDayShort,
   formatHourShort,
   formatTokens,
   formatUsd,
 } from "@t3tools/shared/usageFormat";
-import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
+import { formatDeltaPercent, formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
+import { T, useGT, useLocale, useMessages } from "gt-react";
+import { useLayoutEffect, useRef, useState } from "react";
+
+import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
 import { cn } from "~/lib/utils";
-import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
+import { Skeleton } from "../ui/skeleton";
+import { Toggle } from "../ui/toggle";
+import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 260;
@@ -22,6 +25,20 @@ const PLOT_TOP = 8;
 const NONE_LOADING: ReadonlySet<UsageProviderKind> = new Set();
 
 export type UsageChartMetric = "tokens" | "cost";
+
+export interface UsageProviderChartComparison {
+  readonly days: readonly string[];
+  readonly daily: readonly DailyTotals[];
+  readonly hours: readonly string[];
+  readonly hourly: readonly HourlyTotals[];
+  readonly referenceTime: string | undefined;
+  readonly loading?: boolean;
+  readonly baselineUnavailable?: boolean;
+  readonly currentUnpriced?: boolean;
+  readonly baselineUnpriced?: boolean;
+  readonly currentLabel: string;
+  readonly baselineLabel: string;
+}
 
 interface UsageProviderChartProps {
   readonly providers: readonly UsageProviderKind[];
@@ -35,6 +52,7 @@ interface UsageProviderChartProps {
   readonly resolution: "day" | "hour";
   readonly timeZone: string;
   readonly hour12: boolean;
+  readonly compare?: UsageProviderChartComparison | undefined;
 }
 
 export interface DayColumn {
@@ -152,8 +170,10 @@ function curvePath(segments: readonly CurveSegment[]): string {
   return path;
 }
 
-function areaPath(line: string) {
-  return line === "" ? "" : `${line} L${VIEW_WIDTH},${VIEW_HEIGHT} L0,${VIEW_HEIGHT} Z`;
+function areaPath(line: string, startX = 0, endX = VIEW_WIDTH) {
+  return line === ""
+    ? ""
+    : `${line} L${endX.toFixed(2)},${VIEW_HEIGHT} L${startX.toFixed(2)},${VIEW_HEIGHT} Z`;
 }
 
 function niceScale(
@@ -179,16 +199,22 @@ function niceScale(
 
 const PLACEHOLDER_TICKS = Array.from({ length: TICK_COUNT + 1 }, (_, index) => index);
 
-function chartScale(
-  columns: readonly DayColumn[],
-  loadingProviders: ReadonlySet<UsageProviderKind>,
-  minStep: number,
-) {
-  // Layered series each start at zero; summing peaks would waste plot height.
-  const peak = columns.reduce(
+function columnBandPeak(columns: readonly DayColumn[]): number {
+  return columns.reduce(
     (max, column) => column.bands.reduce((inner, band) => Math.max(inner, band.value), max),
     0,
   );
+}
+
+function columnTotalPeak(columns: readonly DayColumn[]): number {
+  return columns.reduce((max, column) => Math.max(max, column.total), 0);
+}
+
+function chartScale(
+  peak: number,
+  loadingProviders: ReadonlySet<UsageProviderKind>,
+  minStep: number,
+) {
   return peak === 0 && loadingProviders.size > 0
     ? { max: TICK_COUNT, ticks: PLACEHOLDER_TICKS, labeled: false }
     : { ...niceScale(peak, TICK_COUNT, minStep), labeled: true };
@@ -198,55 +224,266 @@ function valueToY(value: number, max: number) {
   return max === 0 ? VIEW_HEIGHT : VIEW_HEIGHT - (value / max) * (VIEW_HEIGHT - PLOT_TOP);
 }
 
-function buildChart(
-  periods: readonly string[],
-  byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
-  metric: UsageChartMetric,
-  providers: readonly UsageProviderKind[],
-  loadingProviders: ReadonlySet<UsageProviderKind>,
-) {
-  const columns = buildPeriodColumns(periods, byPeriod, metric);
-  // Labels show whole tokens or whole cents, so finer steps would repeat a label.
-  const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
-  const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
-  const paths = providers.map((provider) => {
-    const slot = PROVIDER_ORDER.indexOf(provider);
-    const line = curvePath(
-      smoothCurve(
-        columns.map((column, periodIndex) => ({
-          x: periodIndex * stepX,
-          y: valueToY(column.bands[slot]?.value ?? 0, scale.max),
-        })),
-      ),
-    );
-    return {
-      provider,
-      loading: loadingProviders.has(provider),
-      total: columns.reduce((sum, column) => sum + (column.bands[slot]?.value ?? 0), 0),
-      line,
-      area: areaPath(line),
-    };
-  });
+function formatSignedMetricValue(delta: number, format: (value: number) => string): string {
+  if (delta === 0 || Object.is(delta, -0)) return format(0);
+  const absFormatted = format(Math.abs(delta));
+  return delta > 0 ? `+${absFormatted}` : `-${absFormatted}`;
+}
 
-  return { columns, scale, stepX, paths: paths.toSorted((a, b) => b.total - a.total) };
+function bucketDeltaSummary(
+  valueA: number | null,
+  valueB: number | null,
+  metric: UsageChartMetric,
+  format: (value: number) => string,
+  locale: string,
+  m: ReturnType<typeof useMessages>,
+  gt: ReturnType<typeof useGT>,
+  unavailableLabel?: string,
+  unpricedOptions?: {
+    readonly currentUnpriced?: boolean;
+    readonly baselineUnpriced?: boolean;
+  },
+): { readonly text: string; readonly delta: UsageMetricDelta } {
+  const delta = computeMetricDelta(valueA, valueB, metric === "tokens" ? "tokens" : "currency", {
+    ...(unpricedOptions?.currentUnpriced ? { currentUnpriced: true } : {}),
+    ...(unpricedOptions?.baselineUnpriced ? { baselineUnpriced: true } : {}),
+  });
+  if (delta.state === "unpriced") {
+    return { text: gt`Unpriced`, delta };
+  }
+  if (delta.state === "unavailable") {
+    return { text: unavailableLabel ?? "-", delta };
+  }
+  const signedAbs = formatSignedMetricValue(delta.delta ?? 0, format);
+  if (delta.state === "new") {
+    return { text: `${signedAbs} (${gt`New`})`, delta };
+  }
+  if (delta.state === "zero") {
+    return { text: "-", delta };
+  }
+  const pct = formatDeltaPercent(delta.pct, { state: delta.state, locale }, m);
+  return { text: `${signedAbs} (${pct})`, delta };
+}
+
+function buildChart({
+  periodsA,
+  periodsB,
+  byPeriodA,
+  byPeriodB,
+  metric,
+  providers,
+  loadingProviders,
+  comparing,
+  totalOverlay,
+  baselineReady,
+}: {
+  readonly periodsA: readonly string[];
+  readonly periodsB: readonly string[];
+  readonly byPeriodA: ReadonlyMap<string, DailyTotals | HourlyTotals>;
+  readonly byPeriodB: ReadonlyMap<string, DailyTotals | HourlyTotals>;
+  readonly metric: UsageChartMetric;
+  readonly providers: readonly UsageProviderKind[];
+  readonly loadingProviders: ReadonlySet<UsageProviderKind>;
+  readonly comparing: boolean;
+  readonly totalOverlay: boolean;
+  readonly baselineReady: boolean;
+}) {
+  const columnsA = buildPeriodColumns(periodsA, byPeriodA, metric);
+  const columnsB =
+    comparing && baselineReady ? buildPeriodColumns(periodsB, byPeriodB, metric) : [];
+  const peakA = totalOverlay ? columnTotalPeak(columnsA) : columnBandPeak(columnsA);
+  const peakB = totalOverlay ? columnTotalPeak(columnsB) : columnBandPeak(columnsB);
+  const peak = Math.max(peakA, peakB);
+  // Labels show whole tokens or whole cents, so finer steps would repeat a label.
+  const scale = chartScale(peak, loadingProviders, metric === "tokens" ? 1 : 0.01);
+  const slotCount = comparing ? Math.max(periodsA.length, periodsB.length) : periodsA.length;
+  const stepX = slotCount < 2 ? 0 : VIEW_WIDTH / (slotCount - 1);
+
+  const buildTotalSeries = (columns: readonly DayColumn[]) => {
+    const points = columns.map((column, periodIndex) => ({
+      x: periodIndex * stepX,
+      y: valueToY(column.total, scale.max),
+    }));
+    const line = curvePath(smoothCurve(points));
+    const endX = points.at(-1)?.x ?? 0;
+    return {
+      total: columns.reduce((sum, column) => sum + column.total, 0),
+      points,
+      line,
+      area: areaPath(line, points[0]?.x ?? 0, endX),
+    };
+  };
+
+  const buildProviderPaths = (columns: readonly DayColumn[]) =>
+    providers.map((provider) => {
+      const slot = PROVIDER_ORDER.indexOf(provider);
+      const points = columns.map((column, periodIndex) => ({
+        x: periodIndex * stepX,
+        y: valueToY(column.bands[slot]?.value ?? 0, scale.max),
+      }));
+      const line = curvePath(smoothCurve(points));
+      const endX = points.at(-1)?.x ?? 0;
+      return {
+        provider,
+        loading: loadingProviders.has(provider),
+        total: columns.reduce((sum, column) => sum + (column.bands[slot]?.value ?? 0), 0),
+        points,
+        line,
+        area: areaPath(line, points[0]?.x ?? 0, endX),
+      };
+    });
+
+  const pathsA = buildProviderPaths(columnsA).toSorted((a, b) => b.total - a.total);
+  const pathsBByProvider = new Map(
+    buildProviderPaths(columnsB).map((entry) => [entry.provider, entry] as const),
+  );
+
+  return {
+    columnsA,
+    columnsB,
+    slotCount,
+    scale,
+    stepX,
+    totalA: buildTotalSeries(columnsA),
+    totalB: buildTotalSeries(columnsB),
+    pathsA,
+    pathsBByProvider,
+  };
 }
 
 function UsageChartTooltip({
   tooltipRef,
   label,
-  column,
+  baselinePeriodLabel,
+  columnA,
+  columnB,
+  comparing,
+  baselineLoading,
+  baselineUnavailable,
+  currentSlotUnpriced = false,
+  baselineSlotUnpriced = false,
+  splitByProvider,
   providers,
   loadingProviders,
+  metric,
   format,
 }: {
   readonly tooltipRef: React.Ref<HTMLDivElement>;
   readonly label: string;
-  readonly column: DayColumn | undefined;
+  readonly baselinePeriodLabel: string | null;
+  readonly columnA: DayColumn | undefined;
+  readonly columnB: DayColumn | undefined;
+  readonly comparing: boolean;
+  readonly baselineLoading: boolean;
+  readonly baselineUnavailable: boolean;
+  readonly currentSlotUnpriced?: boolean;
+  readonly baselineSlotUnpriced?: boolean;
+  readonly splitByProvider: boolean;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
+  readonly metric: UsageChartMetric;
   readonly format: (value: number) => string;
 }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const m = useMessages();
   const partial = providers.some((provider) => loadingProviders.has(provider));
+
+  if (comparing) {
+    const valA = columnA !== undefined ? columnA.total : null;
+    const valB =
+      !baselineLoading && !baselineUnavailable && columnB !== undefined ? columnB.total : null;
+    const summary = bucketDeltaSummary(valA, valB, metric, format, locale, m, gt, undefined, {
+      currentUnpriced: currentSlotUnpriced,
+      baselineUnpriced: baselineSlotUnpriced,
+    });
+    const showProviders = splitByProvider || providers.length === 1;
+    return (
+      <div
+        ref={tooltipRef}
+        className="surface-glass pointer-events-none absolute z-10 min-w-52 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
+        style={{
+          left: "var(--usage-tooltip-left, 0px)",
+          top: "var(--usage-tooltip-top, 0px)",
+        }}
+      >
+        <div className="mb-1 flex flex-col gap-0.5 text-muted-foreground">
+          <div className="flex items-center justify-between gap-3">
+            <span>{gt`Current (${{ period: label }})`}</span>
+            <span
+              className={cn("tabular-nums", partial ? "text-muted-foreground" : "text-foreground")}
+            >
+              {valA === null ? "-" : currentSlotUnpriced ? gt`Unpriced` : format(valA)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span>
+              {baselinePeriodLabel
+                ? gt`Baseline (${{ period: baselinePeriodLabel }})`
+                : gt`Baseline`}
+            </span>
+            <span className="text-muted-foreground tabular-nums">
+              {baselineLoading
+                ? gt`Loading…`
+                : baselineUnavailable
+                  ? gt`Unavailable`
+                  : valB === null
+                    ? "-"
+                    : baselineSlotUnpriced
+                      ? gt`Unpriced`
+                      : format(valB)}
+            </span>
+          </div>
+        </div>
+
+        {showProviders
+          ? providers.map((provider) => {
+              const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
+              const pA =
+                columnA !== undefined
+                  ? (columnA.bands.find((band) => band.provider === provider)?.value ?? 0)
+                  : null;
+              const pB =
+                !baselineLoading && !baselineUnavailable && columnB !== undefined
+                  ? (columnB.bands.find((band) => band.provider === provider)?.value ?? 0)
+                  : null;
+              return (
+                <div
+                  key={provider}
+                  className="mt-1 flex items-center justify-between gap-3 text-2xs"
+                >
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <ProviderInstanceIcon
+                      driverKind={driverKind}
+                      displayName={providerLabel}
+                      iconClassName="size-3"
+                    />
+                    {providerLabel}
+                  </span>
+                  <span className="tabular-nums text-foreground">
+                    {pA === null ? "-" : format(pA)}
+                    <span className="text-muted-foreground">
+                      {" / "}
+                      {pB === null ? "-" : format(pB)}
+                    </span>
+                  </span>
+                </div>
+              );
+            })
+          : null}
+
+        <div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-1">
+          <span className="text-muted-foreground">
+            <T>Delta</T>
+          </span>
+          <span className="text-foreground tabular-nums">
+            {baselineLoading ? gt`Loading…` : baselineUnavailable ? gt`Unavailable` : summary.text}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={tooltipRef}
@@ -275,7 +512,7 @@ function UsageChartTooltip({
                 loadingProviders.has(provider) ? "text-muted-foreground" : "text-foreground",
               )}
             >
-              {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
+              {format(columnA?.bands.find((band) => band.provider === provider)?.value ?? 0)}
             </span>
           </div>
         );
@@ -285,7 +522,7 @@ function UsageChartTooltip({
           <T>Total</T>
         </span>
         <span className={cn("tabular-nums", partial ? "text-muted-foreground" : "text-foreground")}>
-          {format(column?.total ?? 0)}
+          {format(columnA?.total ?? 0)}
         </span>
       </div>
     </div>
@@ -293,22 +530,44 @@ function UsageChartTooltip({
 }
 
 function UsageChartPlot({
-  periods,
-  columns,
+  slotCount,
+  periodsA,
+  periodsB,
+  columnsA,
+  columnsB,
   stepX,
+  comparing,
+  baselineLoading,
+  baselineUnavailable,
+  baselineReferenceTime,
+  currentSlotUnpricedByPeriod,
+  baselineSlotUnpricedByPeriod,
+  splitByProvider,
   providers,
   loadingProviders,
+  metric,
   format,
   formatTooltipPeriod,
   children,
 }: {
-  readonly periods: readonly string[];
-  readonly columns: readonly DayColumn[];
+  readonly slotCount: number;
+  readonly periodsA: readonly string[];
+  readonly periodsB: readonly string[];
+  readonly columnsA: readonly DayColumn[];
+  readonly columnsB: readonly DayColumn[];
   readonly stepX: number;
+  readonly comparing: boolean;
+  readonly baselineLoading: boolean;
+  readonly baselineUnavailable: boolean;
+  readonly baselineReferenceTime: string | undefined;
+  readonly currentSlotUnpricedByPeriod?: ReadonlySet<string> | undefined;
+  readonly baselineSlotUnpricedByPeriod?: ReadonlySet<string> | undefined;
+  readonly splitByProvider: boolean;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
+  readonly metric: UsageChartMetric;
   readonly format: (value: number) => string;
-  readonly formatTooltipPeriod: (period: string) => string;
+  readonly formatTooltipPeriod: (period: string, refTime?: string) => string;
   readonly children: React.ReactNode;
 }) {
   // The pointer's x as a fraction of the plot, so a period change re-derives the hovered bucket.
@@ -317,9 +576,9 @@ function UsageChartPlot({
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
   const hoverIndex =
-    hoverFraction === null || periods.length === 0
+    hoverFraction === null || slotCount === 0
       ? null
-      : Math.min(periods.length - 1, Math.round(hoverFraction * (periods.length - 1)));
+      : Math.min(slotCount - 1, Math.round(hoverFraction * (slotCount - 1)));
 
   const positionTooltip = () => {
     const plot = plotRef.current;
@@ -360,7 +619,7 @@ function UsageChartPlot({
 
   const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const plot = plotRef.current;
-    if (plot === null || periods.length === 0) return;
+    if (plot === null || slotCount === 0) return;
     const bounds = plot.getBoundingClientRect();
     if (bounds.width === 0) return;
     const localX = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
@@ -370,7 +629,8 @@ function UsageChartPlot({
     setHoverFraction(localX / bounds.width);
   };
 
-  const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
+  const hoveredPeriodA = hoverIndex === null ? undefined : periodsA[hoverIndex];
+  const hoveredPeriodB = hoverIndex === null ? undefined : periodsB[hoverIndex];
 
   return (
     <div
@@ -403,16 +663,117 @@ function UsageChartPlot({
         )}
       </svg>
 
-      {hoverIndex === null || hoveredPeriod === undefined ? null : (
+      {hoverIndex === null ||
+      (hoveredPeriodA === undefined && hoveredPeriodB === undefined) ? null : (
         <UsageChartTooltip
           tooltipRef={tooltipRef}
-          label={formatTooltipPeriod(hoveredPeriod)}
-          column={columns[hoverIndex]}
+          label={hoveredPeriodA !== undefined ? formatTooltipPeriod(hoveredPeriodA) : "-"}
+          baselinePeriodLabel={
+            hoveredPeriodB !== undefined
+              ? formatTooltipPeriod(hoveredPeriodB, baselineReferenceTime)
+              : null
+          }
+          columnA={columnsA[hoverIndex]}
+          columnB={columnsB[hoverIndex]}
+          comparing={comparing}
+          baselineLoading={baselineLoading}
+          baselineUnavailable={baselineUnavailable}
+          currentSlotUnpriced={
+            hoveredPeriodA !== undefined &&
+            currentSlotUnpricedByPeriod?.has(hoveredPeriodA) === true
+          }
+          baselineSlotUnpriced={
+            hoveredPeriodB !== undefined &&
+            baselineSlotUnpricedByPeriod?.has(hoveredPeriodB) === true
+          }
+          splitByProvider={splitByProvider}
           providers={providers}
           loadingProviders={loadingProviders}
+          metric={metric}
           format={format}
         />
       )}
+    </div>
+  );
+}
+
+function SingleBucketComparisonBars({
+  labelA,
+  labelB,
+  valueA,
+  valueB,
+  baselineLoading,
+  baselineUnavailable,
+  currentUnpriced = false,
+  baselineUnpriced = false,
+  barColor,
+  format,
+}: {
+  readonly labelA: string;
+  readonly labelB: string;
+  readonly valueA: number;
+  readonly valueB: number | null;
+  readonly baselineLoading: boolean;
+  readonly baselineUnavailable: boolean;
+  readonly currentUnpriced?: boolean;
+  readonly baselineUnpriced?: boolean;
+  readonly barColor: string;
+  readonly format: (value: number) => string;
+}) {
+  const gt = useGT();
+  const peak = Math.max(valueA, valueB ?? 0);
+  const widthA = peak > 0 ? Math.max(valueA > 0 ? 2 : 0, (valueA / peak) * 100) : 0;
+  const widthB =
+    valueB !== null && peak > 0 ? Math.max(valueB > 0 ? 2 : 0, (valueB / peak) * 100) : 0;
+
+  return (
+    <div
+      data-slot="single-bucket-comparison-bars"
+      className="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-4"
+    >
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-baseline justify-between gap-3 text-xs">
+          <span className="font-medium text-foreground">{labelA}</span>
+          <span className="font-medium text-foreground tabular-nums">
+            {currentUnpriced ? gt`Unpriced` : format(valueA)}
+          </span>
+        </div>
+        <div className="h-3 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full transition-[width]"
+            style={{ width: `${widthA}%`, backgroundColor: barColor }}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-baseline justify-between gap-3 text-xs">
+          <span className="text-muted-foreground">{labelB}</span>
+          <span className="text-muted-foreground tabular-nums">
+            {baselineLoading ? (
+              <Skeleton className="inline-block h-3.5 w-16 align-middle" />
+            ) : baselineUnavailable || valueB === null ? (
+              gt`Unavailable`
+            ) : baselineUnpriced ? (
+              gt`Unpriced`
+            ) : (
+              format(valueB)
+            )}
+          </span>
+        </div>
+        {baselineLoading ? (
+          <Skeleton shape="pill" className="h-3 w-full" />
+        ) : (
+          <div className="h-3 w-full overflow-hidden rounded-full bg-muted">
+            {baselineUnavailable || valueB === null ? null : (
+              <div
+                className="h-full rounded-full border border-dashed border-muted-foreground/70 bg-muted-foreground/30 transition-[width]"
+                style={{ width: `${widthB}%` }}
+              />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -429,22 +790,48 @@ export function UsageProviderChart({
   resolution,
   timeZone,
   hour12,
+  compare,
 }: UsageProviderChartProps) {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const periods = resolution === "hour" ? hours : days;
-  const totals: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
-  const byPeriod = new Map(
-    totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
+  const [splitByProvider, setSplitByProvider] = useState(false);
+
+  const comparing = compare !== undefined;
+  const baselineLoading = compare?.loading === true;
+  const baselineUnavailable = compare?.baselineUnavailable === true;
+  const baselineReady = comparing && !baselineLoading && !baselineUnavailable;
+  const totalOverlay = comparing && providers.length > 1 && !splitByProvider;
+
+  const periodsA = resolution === "hour" ? hours : days;
+  const totalsA: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
+  const byPeriodA = new Map(
+    totalsA.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
-  const { columns, scale, paths, stepX } = buildChart(
-    periods,
-    byPeriod,
-    metric,
-    providers,
-    loadingProviders,
+
+  const periodsB = compare ? (resolution === "hour" ? compare.hours : compare.days) : [];
+  const totalsB: readonly (DailyTotals | HourlyTotals)[] = compare
+    ? resolution === "hour"
+      ? compare.hourly
+      : compare.daily
+    : [];
+  const byPeriodB = new Map(
+    totalsB.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
+
+  const { columnsA, columnsB, slotCount, scale, stepX, totalA, totalB, pathsA, pathsBByProvider } =
+    buildChart({
+      periodsA,
+      periodsB,
+      byPeriodA,
+      byPeriodB,
+      metric,
+      providers,
+      loadingProviders,
+      comparing,
+      totalOverlay,
+      baselineReady,
+    });
 
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
@@ -455,137 +842,381 @@ export function UsageProviderChart({
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)
       : formatDayShort(period, locale);
-  const formatTooltipPeriod = (period: string) =>
-    resolution === "hour" && referenceTime !== undefined
-      ? formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale)
+  const formatTooltipPeriod = (period: string, refTime = referenceTime) =>
+    resolution === "hour" && refTime !== undefined
+      ? formatRelativeHourShort(period, refTime, timeZone, hour12, m, locale)
       : formatPeriod(period);
 
+  const singleBucketComparison = comparing && slotCount < 2;
+  const currentSlotUnpricedByPeriod = new Set(
+    metric === "cost" && compare?.currentUnpriced === true
+      ? periodsA.filter((period) => (byPeriodA.get(period)?.totalTokens ?? 0) > 0)
+      : [],
+  );
+  const baselineSlotUnpricedByPeriod = new Set(
+    metric === "cost" && baselineReady && compare?.baselineUnpriced === true
+      ? periodsB.filter((period) => (byPeriodB.get(period)?.totalTokens ?? 0) > 0)
+      : [],
+  );
+  const singleProviderColor =
+    providers.length === 1 ? PROVIDER_PRESENTATION[providers[0]!].color : "var(--primary)";
+  const slotIndices = Array.from({ length: slotCount }, (_, index) => index);
+
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex gap-2">
-        <div aria-hidden className="relative h-56 w-14 shrink-0">
-          {scale.labeled
-            ? scale.ticks.map((tick) => (
-                <span
-                  key={tick}
-                  className="absolute right-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
-                  style={{ top: `${(toY(tick) / VIEW_HEIGHT) * 100}%` }}
-                >
-                  {tick === 0 ? "0" : format(tick)}
-                </span>
-              ))
-            : null}
-        </div>
-
-        <UsageChartPlot
-          periods={periods}
-          columns={columns}
-          stepX={stepX}
-          providers={providers}
-          loadingProviders={loadingProviders}
-          format={format}
-          formatTooltipPeriod={formatTooltipPeriod}
-        >
-          {scale.ticks.map((tick) => {
-            const y = toY(tick);
-            return (
-              <line
-                key={tick}
-                x1={0}
-                x2={VIEW_WIDTH}
-                y1={y}
-                y2={y}
-                stroke="currentColor"
-                strokeWidth={1}
-                className="text-border"
-                vectorEffect="non-scaling-stroke"
+    <div className="flex flex-col gap-2">
+      {comparing ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 text-foreground">
+              <span
+                aria-hidden
+                className="h-0.5 w-4 rounded-full"
+                style={{
+                  backgroundColor: totalOverlay ? "var(--primary)" : singleProviderColor,
+                }}
               />
-            );
-          })}
+              {totalOverlay ? gt`Current Total` : compare.currentLabel}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden
+                className="h-0 w-4 border-t-2 border-dashed border-muted-foreground"
+              />
+              {totalOverlay ? gt`Baseline Total` : compare.baselineLabel}
+              {baselineLoading ? (
+                <span className="text-2xs text-muted-foreground">{gt`Loading…`}</span>
+              ) : baselineUnavailable ? (
+                <span className="text-2xs text-muted-foreground">{gt`Unavailable`}</span>
+              ) : null}
+            </span>
+          </div>
+          {providers.length > 1 && !singleBucketComparison ? (
+            <Toggle
+              variant="outline"
+              size="xs"
+              pressed={splitByProvider}
+              onPressedChange={(pressed) => setSplitByProvider(Boolean(pressed))}
+            >
+              {gt`Split by provider`}
+            </Toggle>
+          ) : null}
+        </div>
+      ) : null}
 
-          {paths.map(({ provider, loading, area }) => (
-            <path
-              key={provider}
-              d={area}
-              className={seriesClassName(loading)}
-              fill={PROVIDER_PRESENTATION[provider].color}
-              fillOpacity={0.12}
-            />
-          ))}
-          {paths.map(({ provider, loading, line }) => (
-            <path
-              key={provider}
-              d={line}
-              className={seriesClassName(loading)}
-              fill="none"
-              stroke={PROVIDER_PRESENTATION[provider].color}
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </UsageChartPlot>
-      </div>
+      {singleBucketComparison ? (
+        <SingleBucketComparisonBars
+          labelA={
+            periodsA[0] !== undefined ? formatTooltipPeriod(periodsA[0]) : compare.currentLabel
+          }
+          labelB={
+            periodsB[0] !== undefined
+              ? formatTooltipPeriod(periodsB[0], compare.referenceTime)
+              : compare.baselineLabel
+          }
+          valueA={columnsA[0]?.total ?? 0}
+          valueB={baselineReady ? (columnsB[0]?.total ?? 0) : null}
+          baselineLoading={baselineLoading}
+          baselineUnavailable={baselineUnavailable}
+          currentUnpriced={
+            periodsA[0] !== undefined && currentSlotUnpricedByPeriod.has(periodsA[0])
+          }
+          baselineUnpriced={
+            periodsB[0] !== undefined && baselineSlotUnpricedByPeriod.has(periodsB[0])
+          }
+          barColor={singleProviderColor}
+          format={format}
+        />
+      ) : (
+        <>
+          <div className="flex gap-2">
+            <div aria-hidden className="relative h-56 w-14 shrink-0">
+              {scale.labeled
+                ? scale.ticks.map((tick) => (
+                    <span
+                      key={tick}
+                      className="absolute right-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
+                      style={{ top: `${(toY(tick) / VIEW_HEIGHT) * 100}%` }}
+                    >
+                      {tick === 0 ? "0" : format(tick)}
+                    </span>
+                  ))
+                : null}
+            </div>
 
-      <div
-        aria-hidden
-        className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
-      >
-        <span>{periods[0] === undefined ? "" : formatPeriod(periods[0])}</span>
-        <span>
-          {periods[Math.floor(periods.length / 2)] === undefined
-            ? ""
-            : formatPeriod(periods[Math.floor(periods.length / 2)] ?? "")}
-        </span>
-        <span>
-          {periods[periods.length - 1] === undefined
-            ? ""
-            : formatPeriod(periods[periods.length - 1] ?? "")}
-        </span>
-      </div>
+            <UsageChartPlot
+              slotCount={slotCount}
+              periodsA={periodsA}
+              periodsB={periodsB}
+              columnsA={columnsA}
+              columnsB={columnsB}
+              stepX={stepX}
+              comparing={comparing}
+              baselineLoading={baselineLoading}
+              baselineUnavailable={baselineUnavailable}
+              baselineReferenceTime={compare?.referenceTime}
+              currentSlotUnpricedByPeriod={currentSlotUnpricedByPeriod}
+              baselineSlotUnpricedByPeriod={baselineSlotUnpricedByPeriod}
+              splitByProvider={splitByProvider}
+              providers={providers}
+              loadingProviders={loadingProviders}
+              metric={metric}
+              format={format}
+              formatTooltipPeriod={formatTooltipPeriod}
+            >
+              {scale.ticks.map((tick) => {
+                const y = toY(tick);
+                return (
+                  <line
+                    key={tick}
+                    x1={0}
+                    x2={VIEW_WIDTH}
+                    y1={y}
+                    y2={y}
+                    stroke="currentColor"
+                    strokeWidth={1}
+                    className="text-border"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })}
+
+              {totalOverlay ? (
+                <>
+                  {totalA.area ? (
+                    <path d={totalA.area} fill="var(--primary)" fillOpacity={0.12} />
+                  ) : null}
+                  {baselineReady && totalB.line ? (
+                    <path
+                      d={totalB.line}
+                      fill="none"
+                      stroke="var(--muted-foreground)"
+                      strokeWidth={1.75}
+                      strokeDasharray="4 4"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : baselineReady && totalB.points.length === 1 ? (
+                    <line
+                      x1={totalB.points[0]!.x}
+                      x2={Math.min(VIEW_WIDTH, totalB.points[0]!.x + 12)}
+                      y1={totalB.points[0]!.y}
+                      y2={totalB.points[0]!.y}
+                      stroke="var(--muted-foreground)"
+                      strokeWidth={3}
+                      strokeDasharray="4 4"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : null}
+                  {totalA.line ? (
+                    <path
+                      d={totalA.line}
+                      fill="none"
+                      stroke="var(--primary)"
+                      strokeWidth={2}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : totalA.points.length === 1 ? (
+                    <line
+                      x1={totalA.points[0]!.x}
+                      x2={Math.min(VIEW_WIDTH, totalA.points[0]!.x + 12)}
+                      y1={totalA.points[0]!.y}
+                      y2={totalA.points[0]!.y}
+                      stroke="var(--primary)"
+                      strokeWidth={3}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {pathsA.map(({ provider, loading, area }) => (
+                    <path
+                      key={provider}
+                      d={area}
+                      className={seriesClassName(loading)}
+                      fill={PROVIDER_PRESENTATION[provider].color}
+                      fillOpacity={0.12}
+                    />
+                  ))}
+                  {comparing && baselineReady
+                    ? pathsA.map(({ provider }) => {
+                        const baselineSeries = pathsBByProvider.get(provider);
+                        if (!baselineSeries?.line) return null;
+                        return (
+                          <path
+                            key={`${provider}:baseline`}
+                            d={baselineSeries.line}
+                            fill="none"
+                            stroke={PROVIDER_PRESENTATION[provider].color}
+                            strokeOpacity={0.55}
+                            strokeWidth={1.75}
+                            strokeDasharray="4 4"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        );
+                      })
+                    : null}
+                  {pathsA.map(({ provider, loading, line }) => (
+                    <path
+                      key={provider}
+                      d={line}
+                      className={seriesClassName(loading)}
+                      fill="none"
+                      stroke={PROVIDER_PRESENTATION[provider].color}
+                      strokeWidth={2}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                </>
+              )}
+            </UsageChartPlot>
+          </div>
+
+          <div
+            aria-hidden
+            className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
+          >
+            <span>{periodsA[0] === undefined ? "" : formatPeriod(periodsA[0])}</span>
+            <span>
+              {periodsA[Math.floor(periodsA.length / 2)] === undefined
+                ? ""
+                : formatPeriod(periodsA[Math.floor(periodsA.length / 2)] ?? "")}
+            </span>
+            <span>
+              {periodsA[periodsA.length - 1] === undefined
+                ? ""
+                : formatPeriod(periodsA[periodsA.length - 1] ?? "")}
+            </span>
+          </div>
+        </>
+      )}
 
       {/* The plot and its axes are hover-only; this carries the same figures for screen readers.
           sr-only sits on a wrapper: Firefox does not clip a table's caption by the table's own box. */}
       <div className="sr-only">
         <table>
           <caption>
-            {resolution === "hour"
-              ? metric === "tokens"
-                ? gt`Hourly processed tokens by provider`
-                : gt`Hourly cost by provider`
-              : metric === "tokens"
-                ? gt`Daily processed tokens by provider`
-                : gt`Daily cost by provider`}
+            {comparing
+              ? resolution === "hour"
+                ? metric === "tokens"
+                  ? gt`Hourly processed tokens comparison`
+                  : gt`Hourly cost comparison`
+                : metric === "tokens"
+                  ? gt`Daily processed tokens comparison`
+                  : gt`Daily cost comparison`
+              : resolution === "hour"
+                ? metric === "tokens"
+                  ? gt`Hourly processed tokens by provider`
+                  : gt`Hourly cost by provider`
+                : metric === "tokens"
+                  ? gt`Daily processed tokens by provider`
+                  : gt`Daily cost by provider`}
           </caption>
           <thead>
-            <tr>
-              <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>
-              {providers.map((provider) => (
-                <th key={provider} scope="col">
-                  {PROVIDER_PRESENTATION[provider].label}
-                </th>
-              ))}
-              {providers.length > 1 ? (
+            {comparing ? (
+              <tr>
                 <th scope="col">
-                  <T>Total</T>
+                  <T>Period A</T>
                 </th>
-              ) : null}
-            </tr>
+                <th scope="col">
+                  <T>Current</T>
+                </th>
+                <th scope="col">
+                  <T>Period B</T>
+                </th>
+                <th scope="col">
+                  <T>Baseline</T>
+                </th>
+                <th scope="col">
+                  <T>Delta</T>
+                </th>
+              </tr>
+            ) : (
+              <tr>
+                <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>
+                {providers.map((provider) => (
+                  <th key={provider} scope="col">
+                    {PROVIDER_PRESENTATION[provider].label}
+                  </th>
+                ))}
+                {providers.length > 1 ? (
+                  <th scope="col">
+                    <T>Total</T>
+                  </th>
+                ) : null}
+              </tr>
+            )}
           </thead>
           <tbody>
-            {periods.map((period, index) => {
-              const column = columns[index];
-              return (
-                <tr key={period}>
-                  <th scope="row">{formatTooltipPeriod(period)}</th>
-                  {providers.map((provider) => (
-                    <td key={provider}>
-                      {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
-                    </td>
-                  ))}
-                  {providers.length > 1 ? <td>{format(column?.total ?? 0)}</td> : null}
-                </tr>
-              );
-            })}
+            {comparing
+              ? slotIndices.map((index) => {
+                  const periodA = periodsA[index];
+                  const periodB = periodsB[index];
+                  const colA = periodA !== undefined ? columnsA[index] : undefined;
+                  const colB = baselineReady && periodB !== undefined ? columnsB[index] : undefined;
+                  const valA = colA !== undefined ? colA.total : null;
+                  const valB = colB !== undefined ? colB.total : null;
+                  const slotAUnpriced =
+                    periodA !== undefined && currentSlotUnpricedByPeriod.has(periodA);
+                  const slotBUnpriced =
+                    periodB !== undefined && baselineSlotUnpricedByPeriod.has(periodB);
+                  const summary = bucketDeltaSummary(
+                    valA,
+                    valB,
+                    metric,
+                    format,
+                    locale,
+                    m,
+                    gt,
+                    baselineLoading ? gt`Loading…` : baselineUnavailable ? gt`Unavailable` : "-",
+                    {
+                      currentUnpriced: slotAUnpriced,
+                      baselineUnpriced: slotBUnpriced,
+                    },
+                  );
+                  return (
+                    <tr
+                      key={`${periodA ?? `missing-a-${index}`}:${periodB ?? `missing-b-${index}`}`}
+                    >
+                      <th scope="row">
+                        {periodA !== undefined ? formatTooltipPeriod(periodA) : "-"}
+                      </th>
+                      <td>{valA !== null ? (slotAUnpriced ? gt`Unpriced` : format(valA)) : "-"}</td>
+                      <td>
+                        {periodB !== undefined
+                          ? formatTooltipPeriod(periodB, compare?.referenceTime)
+                          : "-"}
+                      </td>
+                      <td>
+                        {baselineLoading
+                          ? gt`Loading…`
+                          : baselineUnavailable
+                            ? gt`Unavailable`
+                            : valB !== null
+                              ? slotBUnpriced
+                                ? gt`Unpriced`
+                                : format(valB)
+                              : "-"}
+                      </td>
+                      <td>{summary.text}</td>
+                    </tr>
+                  );
+                })
+              : periodsA.map((period, index) => {
+                  const column = columnsA[index];
+                  return (
+                    <tr key={period}>
+                      <th scope="row">{formatTooltipPeriod(period)}</th>
+                      {providers.map((provider) => (
+                        <td key={provider}>
+                          {format(
+                            column?.bands.find((band) => band.provider === provider)?.value ?? 0,
+                          )}
+                        </td>
+                      ))}
+                      {providers.length > 1 ? <td>{format(column?.total ?? 0)}</td> : null}
+                    </tr>
+                  );
+                })}
           </tbody>
         </table>
       </div>

@@ -3091,4 +3091,122 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect(
+    "accepts 25h fall-back DST and sub-minute hourly windows up to 26h and rejects >26h",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home, settings } = yield* setup;
+        const fallRecord = `${JSON.stringify({
+          type: "assistant",
+          timestamp: "2026-11-01T08:30:00.500Z",
+          requestId: "req_dst_1",
+          sessionId: "dst-session",
+          message: {
+            id: "msg_dst_1",
+            model: "claude-fable-5",
+            usage: { input_tokens: 10, output_tokens: 12 },
+          },
+        })}\n`;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, fallRecord));
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          // 2026-11-01 in America/New_York is 25 hours (EDT -> EST fall-back).
+          const fallSummary = yield* service.readSummary({
+            sinceDay: UsageDay.make("2026-11-01"),
+            untilDay: UsageDay.make("2026-11-01"),
+            timeZone: "America/New_York",
+            resolution: "hour",
+            sinceTime: "2026-11-01T04:00:00.000Z",
+            untilTime: "2026-11-02T05:00:00.000Z",
+          });
+          assert.strictEqual(totalOutputTokens(fallSummary), 12);
+
+          // Sub-minute [sinceTimeMs, untilTimeMs) query (>= 1_000ms) with sinceDay === untilDay succeeds.
+          const subMinuteSummary = yield* service.readSummary({
+            sinceDay: UsageDay.make("2026-11-01"),
+            untilDay: UsageDay.make("2026-11-01"),
+            timeZone: "America/New_York",
+            resolution: "hour",
+            sinceTime: "2026-11-01T08:30:00.000Z",
+            untilTime: "2026-11-01T08:30:01.500Z",
+          });
+          assert.strictEqual(totalOutputTokens(subMinuteSummary), 12);
+
+          const tooLong = yield* service
+            .readSummary({
+              sinceDay: UsageDay.make("2026-11-01"),
+              untilDay: UsageDay.make("2026-11-02"),
+              timeZone: "America/New_York",
+              resolution: "hour",
+              sinceTime: "2026-11-01T04:00:00.000Z",
+              untilTime: "2026-11-02T07:00:00.000Z",
+            })
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(tooLong));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-service-dst-test", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "purges persisted scan, summary, and SQLite quota history when a provider switches to denied",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 9)));
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 9);
+          yield* service.awaitPersisted;
+
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO usage_account_epochs (
+              scope_target_key, epoch_id, identity_fingerprint, last_auth_status, updated_at
+            ) VALUES ('provider:claudeAgent', 'epoch-1', NULL, 'authenticated', '2026-08-01T10:00:00.000Z')
+          `;
+
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          yield* settingsService.updateProviderInstance({
+            operation: "upsert",
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            instance: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              usageAccess: "denied",
+              config: { homePath: NodePath.join(home, "claude") },
+            },
+          });
+
+          const afterDeny = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(afterDeny.buckets, []);
+
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const scanCacheRaw = yield* fs.readFileString(
+            NodePath.join(stateDir, SCAN_CACHE_FILE_NAME),
+          );
+          const summaryCacheRaw = yield* fs.readFileString(
+            NodePath.join(stateDir, "usage-summary-cache-v1.json"),
+          );
+          assert.notInclude(scanCacheRaw, "claude-fable-5");
+          assert.notInclude(summaryCacheRaw, "claude-fable-5");
+
+          const remainingEpochs = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM usage_account_epochs WHERE scope_target_key = 'provider:claudeAgent'
+          `;
+          assert.strictEqual(remainingEpochs[0]?.count, 0);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-service-revoke-test", home, settings })),
+        );
+      }),
+  );
 });

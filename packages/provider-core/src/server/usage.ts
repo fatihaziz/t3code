@@ -152,4 +152,9 @@ export type ProviderUsageReader<Config, R> =
       ) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError, R>;
       /** Flushes any debounced disk cache associated with this scan reader. */
       readonly awaitPersisted?: (stateDir: string) => Effect.Effect<void, never, R>;
+      /** Purges unused cached records when instances are denied or removed. */
+      readonly purgeUnused?: (input: {
+        readonly instances: ReadonlyArray<ProviderUsageInstance<Config>>;
+        readonly stateDir?: string;
+      }) => Effect.Effect<void, never, R>;
     });

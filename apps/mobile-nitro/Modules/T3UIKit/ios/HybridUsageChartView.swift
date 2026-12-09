@@ -43,16 +43,19 @@ private struct ChartSegmentDTO: Decodable {
 private struct ChartBucketDTO: Decodable {
   let day: String
   let total: Double
+  let baselineTotal: Double?
   let segments: [ChartSegmentDTO]
 }
 
 private struct ChartBarMark: Identifiable {
   let id: String
   let bucketIndex: Int
+  let xPosition: Double
   let day: String
   let provider: String
   let value: Double
   let color: SwiftUI.Color
+  let isBaseline: Bool
 }
 
 private final class UsageChartModel: ObservableObject {
@@ -60,6 +63,8 @@ private final class UsageChartModel: ObservableObject {
   @Published var marks: [ChartBarMark] = []
   @Published var selectedIndex: Int? = nil
   @Published var ruleColor: SwiftUI.Color = .secondary
+  @Published var peakValue: Double = 0
+  @Published var hasComparison: Bool = false
 }
 
 final class UsageChartHostView: UIView {
@@ -101,20 +106,33 @@ final class UsageChartHostView: UIView {
     else {
       model.buckets = []
       model.marks = []
+      model.peakValue = 0
+      model.hasComparison = false
       model.selectedIndex = nil
       return
     }
+    let hasComparison = parsed.contains { $0.baselineTotal != nil }
+    var peak = 0.0
     var marks: [ChartBarMark] = []
     for (bucketIndex, bucket) in parsed.enumerated() {
+      if bucket.total > peak {
+        peak = bucket.total
+      }
+      if let baseline = bucket.baselineTotal, baseline.isFinite, baseline > peak {
+        peak = baseline
+      }
+      let currentX = hasComparison ? Double(bucketIndex) - 0.18 : Double(bucketIndex)
       if bucket.segments.isEmpty {
         marks.append(
           ChartBarMark(
             id: "\(bucketIndex):empty",
             bucketIndex: bucketIndex,
+            xPosition: currentX,
             day: bucket.day,
             provider: "__empty",
             value: 0,
-            color: .clear
+            color: .clear,
+            isBaseline: false
           ))
       } else {
         for segment in bucket.segments {
@@ -122,16 +140,33 @@ final class UsageChartHostView: UIView {
             ChartBarMark(
               id: "\(bucketIndex):\(segment.provider)",
               bucketIndex: bucketIndex,
+              xPosition: currentX,
               day: bucket.day,
               provider: segment.provider,
               value: segment.value,
-              color: Self.color(from: segment.color) ?? .accentColor
+              color: Self.color(from: segment.color) ?? .accentColor,
+              isBaseline: false
             ))
         }
+      }
+      if hasComparison, let baseline = bucket.baselineTotal, baseline.isFinite {
+        marks.append(
+          ChartBarMark(
+            id: "\(bucketIndex):baseline",
+            bucketIndex: bucketIndex,
+            xPosition: Double(bucketIndex) + 0.18,
+            day: bucket.day,
+            provider: "__baseline",
+            value: max(0.0, baseline),
+            color: model.ruleColor,
+            isBaseline: true
+          ))
       }
     }
     model.buckets = parsed
     model.marks = marks
+    model.peakValue = peak
+    model.hasComparison = hasComparison
     if let selected = model.selectedIndex, selected >= parsed.count {
       model.selectedIndex = nil
     }
@@ -157,28 +192,49 @@ private struct UsageChartSwiftUIView: SwiftUI.View {
   let onSelect: (Int) -> Void
 
   var body: some SwiftUI.View {
+    let domainPeak = model.peakValue > 0 ? model.peakValue : 1.0
     Chart {
       ForEach(model.marks) { mark in
-        BarMark(
-          x: .value("Period", mark.bucketIndex),
-          y: .value("Value", mark.value)
-        )
-        .foregroundStyle(mark.color)
-        .cornerRadius(2)
-        .opacity(
-          model.selectedIndex == nil || model.selectedIndex == mark.bucketIndex ? 1.0 : 0.35
-        )
+        if model.hasComparison {
+          BarMark(
+            x: .value("Period", mark.xPosition),
+            y: .value("Value", mark.value)
+          )
+          .foregroundStyle(mark.color)
+          .cornerRadius(2)
+          .opacity(
+            (mark.isBaseline ? 0.38 : 1.0)
+              * (model.selectedIndex == nil || model.selectedIndex == mark.bucketIndex ? 1.0 : 0.35)
+          )
+        } else {
+          BarMark(
+            x: .value("Period", mark.bucketIndex),
+            y: .value("Value", mark.value)
+          )
+          .foregroundStyle(mark.color)
+          .cornerRadius(2)
+          .opacity(
+            model.selectedIndex == nil || model.selectedIndex == mark.bucketIndex ? 1.0 : 0.35
+          )
+        }
       }
       if let selected = model.selectedIndex {
-        RuleMark(x: .value("Selected", selected))
-          .foregroundStyle(model.ruleColor.opacity(0.65))
-          .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        if model.hasComparison {
+          RuleMark(x: .value("Selected", Double(selected)))
+            .foregroundStyle(model.ruleColor.opacity(0.65))
+            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        } else {
+          RuleMark(x: .value("Selected", selected))
+            .foregroundStyle(model.ruleColor.opacity(0.65))
+            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        }
       }
     }
     .chartXAxis(.hidden)
     .chartYAxis(.hidden)
     .chartLegend(.hidden)
     .chartXScale(domain: -0.5 ... Double(max(model.buckets.count - 1, 0)) + 0.5)
+    .chartYScale(domain: 0 ... domainPeak)
     .animation(.easeOut(duration: 0.2), value: model.buckets.count)
     .chartOverlay { proxy in
       GeometryReader { geometry in

@@ -48,6 +48,9 @@ export class AntigravityUsage extends Context.Service<
       readonly maxStaleMs?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError>;
     readonly awaitPersisted: Effect.Effect<void>;
+    readonly purgeUnused: (
+      instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>,
+    ) => Effect.Effect<void, UsageReadError>;
   }
 >()("t3/provider/Drivers/AntigravityUsage") {}
 
@@ -183,6 +186,7 @@ const make = Effect.gen(function* () {
       }[];
       readonly errors: readonly string[];
       readonly existingDirs: ReadonlySet<string>;
+      readonly zeroRecordDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
   ): ProviderUsageScan[] => {
@@ -192,6 +196,7 @@ const make = Effect.gen(function* () {
       const failed = result.errors.some(
         (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
       );
+      const emptyDbWarning = !failed && result.zeroRecordDirs.has(dir);
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
       const hasRecords =
@@ -199,8 +204,15 @@ const make = Effect.gen(function* () {
       scanned.push({
         dir,
         files: filesForDir,
-        status: failed ? "partial" : "ok",
-        ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
+        status: failed || emptyDbWarning ? "partial" : "ok",
+        ...(failed
+          ? { message: "Some Antigravity history could not be read." }
+          : emptyDbWarning
+            ? {
+                message:
+                  "Found Antigravity conversation databases on disk, but 0 usage records could be extracted.",
+              }
+            : {}),
         ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
       });
     }
@@ -209,7 +221,6 @@ const make = Effect.gen(function* () {
 
   const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
     instances,
-    unreadInstanceIds,
     windowStartMs,
     fromMemory = false,
     maxStaleMs,
@@ -221,18 +232,6 @@ const make = Effect.gen(function* () {
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
       roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
-    }
-    const unreadProfiles = new Set<string>();
-    for (const instanceId of unreadInstanceIds)
-      unreadProfiles.add(yield* profileDirectory(instanceId));
-    // Profiles of removed or renamed instances keep their history on disk; keep counting it.
-    const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
-    const profiles = yield* fileSystem
-      .readDirectory(profilesDir)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    for (const profile of profiles) {
-      const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {
@@ -300,7 +299,74 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return AntigravityUsage.of({ scan, awaitPersisted });
+  const purgeUnused: AntigravityUsage["Service"]["purgeUnused"] = Effect.fn(
+    "AntigravityUsage.purgeUnused",
+  )(function* (instances) {
+    yield* ensureLoaded;
+    yield* scanLock.withPermit(
+      Effect.gen(function* () {
+        const waiting = debounceFiber;
+        debounceFiber = undefined;
+        if (waiting !== undefined) yield* Fiber.interrupt(waiting).pipe(Effect.ignore);
+        yield* Fiber.awaitAll([...pendingPersists]).pipe(Effect.ignore);
+
+        const roots: Array<string> = [];
+        for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
+        for (const { instanceId } of instances) {
+          roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+        }
+        const allowedDirs: string[] = [];
+        for (const root of roots) {
+          const resolvedRoot = yield* fileSystem
+            .realPath(root)
+            .pipe(Effect.orElseSucceed(() => root));
+          const nested = path.join(resolvedRoot, "conversations");
+          const dir = (yield* fileSystem
+            .exists(nested)
+            .pipe(Effect.catchCause(() => Effect.succeed(false))))
+            ? nested
+            : resolvedRoot;
+          allowedDirs.push(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
+        }
+        const isWithinAllowed = (filePath: string) =>
+          allowedDirs.some((dir) => {
+            const relative = path.relative(dir, filePath);
+            return (
+              relative !== ".." &&
+              !relative.startsWith(`..${path.sep}`) &&
+              !path.isAbsolute(relative)
+            );
+          });
+
+        let removed = false;
+        for (const canonical of cache.databases.keys()) {
+          if (!isWithinAllowed(canonical)) {
+            cache.databases.delete(canonical);
+            removed = true;
+          }
+        }
+        cache.resolved = undefined;
+        cache.lastScannedAtMs = 0;
+        if (!removed && allowedDirs.length > 0) return;
+
+        cache.dirty = false;
+        yield* persistLock.withPermit(
+          cache.databases.size === 0
+            ? fileSystem.remove(cachePath).pipe(Effect.ignore)
+            : Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
+                Effect.flatMap((contents) =>
+                  writeFileStringAtomically({ filePath: cachePath, contents }),
+                ),
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.ignore,
+              ),
+        );
+      }),
+    );
+  });
+
+  return AntigravityUsage.of({ scan, awaitPersisted, purgeUnused });
 });
 
 export const layer = Layer.effect(AntigravityUsage, make);
@@ -310,6 +376,10 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
   provider: "antigravity",
   rateModel: antigravityRateModel,
   awaitPersisted: () => AntigravityUsage.pipe(Effect.flatMap((usage) => usage.awaitPersisted)),
+  purgeUnused: ({ instances }) =>
+    AntigravityUsage.pipe(
+      Effect.flatMap((usage) => usage.purgeUnused(instances).pipe(Effect.ignore)),
+    ),
   scan: ({ instances, settings, windowStartMs, fromMemory, maxStaleMs }) => {
     const read = new Set(instances.map(({ instanceId }) => instanceId));
     const unreadInstanceIds = Object.entries(settings.providerInstances)

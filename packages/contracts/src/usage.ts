@@ -2,11 +2,13 @@ import * as Schema from "effect/Schema";
 
 import {
   ForwardCompatibleArray,
+  IsoDateTime,
   NonBlankString,
   NonNegativeInt,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { ServerProviderUsageWindow } from "./providerUsageLimits.ts";
 
 /** Bump for incompatible UsageSummary changes; skipped unknown array variants need no bump. */
 export const USAGE_CONTRACT_VERSION = 6 as const;
@@ -198,3 +200,91 @@ export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageR
     return `Usage read failed (${this.reason}): ${this.detail}`;
   }
 }
+
+export const UsageQuotaSourceKind = Schema.Literals(["provider", "usageLimitSource"]);
+export type UsageQuotaSourceKind = typeof UsageQuotaSourceKind.Type;
+
+export const UsageQuotaCycleCompleteness = Schema.Literals(["complete", "partial"]);
+export type UsageQuotaCycleCompleteness = typeof UsageQuotaCycleCompleteness.Type;
+
+export const UsageQuotaObservationBadgeKind = Schema.Literals(["atReset", "lastObserved"]);
+export type UsageQuotaObservationBadgeKind = typeof UsageQuotaObservationBadgeKind.Type;
+
+export const UsageQuotaCapacityStatus = Schema.Literal("unavailable");
+export type UsageQuotaCapacityStatus = typeof UsageQuotaCapacityStatus.Type;
+
+export const UsageQuotaHistoryInput = Schema.Struct({
+  sinceTime: Schema.optional(IsoDateTime),
+  untilTime: Schema.optional(IsoDateTime),
+  scopeTargetKey: Schema.optional(TrimmedNonEmptyString),
+  driver: Schema.optional(ProviderDriverKind),
+  includeSnapshots: Schema.optional(Schema.Boolean),
+});
+export type UsageQuotaHistoryInput = typeof UsageQuotaHistoryInput.Type;
+
+export const UsageQuotaSnapshotPoint = Schema.Struct({
+  id: Schema.Number,
+  environmentId: Schema.NullOr(TrimmedNonEmptyString),
+  sourceKind: UsageQuotaSourceKind,
+  scopeTargetKey: TrimmedNonEmptyString,
+  accountScopeKey: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  windowId: TrimmedNonEmptyString,
+  windowKind: ServerProviderUsageWindow.fields.kind,
+  windowLabel: TrimmedNonEmptyString,
+  usedPercent: Schema.Number,
+  resetsAt: Schema.NullOr(IsoDateTime),
+  windowDurationMins: Schema.NullOr(Schema.Number),
+  observedAt: IsoDateTime,
+  cycleId: Schema.Number,
+});
+export type UsageQuotaSnapshotPoint = typeof UsageQuotaSnapshotPoint.Type;
+
+export const UsageQuotaCycle = Schema.Struct({
+  id: Schema.Number,
+  sourceKind: UsageQuotaSourceKind,
+  scopeTargetKey: TrimmedNonEmptyString,
+  accountScopeKey: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  windowId: TrimmedNonEmptyString,
+  windowKind: ServerProviderUsageWindow.fields.kind,
+  windowLabel: TrimmedNonEmptyString,
+  resetsAt: Schema.NullOr(IsoDateTime),
+  windowDurationMins: Schema.NullOr(Schema.Number),
+  startedAt: IsoDateTime,
+  closedAt: Schema.NullOr(IsoDateTime),
+  peakUsedPercent: Schema.Number,
+  lastUsedPercent: Schema.Number,
+  lastObservedAt: IsoDateTime,
+  sampleCount: NonNegativeInt,
+  completeness: UsageQuotaCycleCompleteness,
+  /** Milliseconds remaining until resetsAt at lastObservedAt, or null when resetsAt is absent. */
+  msBeforeReset: Schema.NullOr(Schema.Number),
+  observationBadgeKind: UsageQuotaObservationBadgeKind,
+  observationLabel: TrimmedNonEmptyString,
+  capacityStatus: UsageQuotaCapacityStatus,
+});
+export type UsageQuotaCycle = typeof UsageQuotaCycle.Type;
+
+export const UsageQuotaHistoryScope = Schema.Struct({
+  sourceKind: UsageQuotaSourceKind,
+  scopeTargetKey: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  epochId: TrimmedNonEmptyString,
+  identityFingerprint: Schema.NullOr(Schema.String),
+  lastAuthStatus: Schema.NullOr(Schema.String),
+  trackingSince: Schema.NullOr(IsoDateTime),
+  lastObservedAt: Schema.NullOr(IsoDateTime),
+  capacityStatus: UsageQuotaCapacityStatus,
+});
+export type UsageQuotaHistoryScope = typeof UsageQuotaHistoryScope.Type;
+
+export const UsageQuotaHistory = Schema.Struct({
+  trackingSince: Schema.NullOr(IsoDateTime),
+  capacityStatus: UsageQuotaCapacityStatus,
+  generatedAt: IsoDateTime,
+  scopes: ForwardCompatibleArray(UsageQuotaHistoryScope),
+  cycles: ForwardCompatibleArray(UsageQuotaCycle),
+  snapshots: ForwardCompatibleArray(UsageQuotaSnapshotPoint),
+});
+export type UsageQuotaHistory = typeof UsageQuotaHistory.Type;

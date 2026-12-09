@@ -1,12 +1,37 @@
 // @effect-diagnostics globalDate:off -- Usage windows are calendar days in the viewer's zone, derived from wall-clock "now" via Intl.
 import {
   UsageDay,
+  type UsageProviderKind,
   type UsageResolution,
   type UsageSource,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
 import { sourceIdentity } from "./usageMerge.ts";
+
+/** Maps a server driver kind to its aggregate usage provider kind, or null when unmeasured. */
+export function usageProviderForDriver(driver: string): UsageProviderKind | null {
+  switch (driver) {
+    case "claudeAgent":
+      return "claude";
+    case "codex":
+      return "codex";
+    case "cursor":
+      return "cursor";
+    case "opencode":
+      return "opencode";
+    case "antigravity":
+      return "antigravity";
+    case "pi":
+      return "pi";
+    case "muse":
+      return "muse";
+    case "grok":
+      return "grok";
+    default:
+      return null;
+  }
+}
 
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -329,10 +354,84 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
+export type UsageDeltaState = "up" | "down" | "flat" | "zero" | "new" | "unavailable" | "unpriced";
+
+export interface FormatDeltaOptions {
+  readonly state?: UsageDeltaState;
+  readonly locale?: string;
+  readonly maximumFractionDigits?: number;
+  readonly zeroLabel?: string;
+  readonly newLabel?: string;
+  readonly unavailableLabel?: string;
+  readonly unpricedLabel?: string;
+}
+
+const signedPercentFormatters = new Map<string, Intl.NumberFormat>();
+
+function signedDecimalFormatter(locale: string, maximumFractionDigits: number): Intl.NumberFormat {
+  const key = `${locale}:${maximumFractionDigits}`;
+  let formatter = signedPercentFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 0,
+      maximumFractionDigits,
+    });
+    signedPercentFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+// oxlint-disable-next-line t3code/no-em-dash-copy -- Tabular unavailable metric sentinel (distinct from prose copy).
+const UNAVAILABLE_DELTA_PLACEHOLDER = "—";
+
+/**
+ * Formats a relative percentage delta (`+12.4%`, `-100%`, `0%`, or semantic badge labels for
+ * `new` / `unavailable` / `unpriced`).
+ */
+export function formatDeltaPercent(pct: number | null, options?: FormatDeltaOptions): string {
+  const state = options?.state;
+  if (state === "unavailable") return options?.unavailableLabel ?? UNAVAILABLE_DELTA_PLACEHOLDER;
+  if (state === "unpriced") return options?.unpricedLabel ?? UNAVAILABLE_DELTA_PLACEHOLDER;
+  if (state === "new") return options?.newLabel ?? "New";
+  if (pct === null || !Number.isFinite(pct)) {
+    return options?.unavailableLabel ?? UNAVAILABLE_DELTA_PLACEHOLDER;
+  }
+  const maxDigits = options?.maximumFractionDigits ?? 1;
+  const roundedZeroThreshold = Math.pow(10, -(maxDigits + 1));
+  if (Math.abs(pct) < roundedZeroThreshold || Object.is(pct, -0)) {
+    return options?.zeroLabel ?? "0%";
+  }
+  const intlLocale = formatLocale(options?.locale);
+  const absFormatted = signedDecimalFormatter(intlLocale, maxDigits).format(Math.abs(pct));
+  return pct > 0 ? `+${absFormatted}%` : `-${absFormatted}%`;
+}
+
+/** Formats a percentage-point delta (`+4.2 pp`, `-10 pp`, `0 pp`) without misleading % of %. */
+export function formatDeltaPoints(
+  pp: number | null,
+  options?: Omit<FormatDeltaOptions, "newLabel">,
+): string {
+  const state = options?.state;
+  if (state === "unavailable") return options?.unavailableLabel ?? UNAVAILABLE_DELTA_PLACEHOLDER;
+  if (state === "unpriced") return options?.unpricedLabel ?? UNAVAILABLE_DELTA_PLACEHOLDER;
+  if (pp === null || !Number.isFinite(pp)) {
+    return options?.unavailableLabel ?? UNAVAILABLE_DELTA_PLACEHOLDER;
+  }
+  const maxDigits = options?.maximumFractionDigits ?? 1;
+  const roundedZeroThreshold = Math.pow(10, -(maxDigits + 1));
+  if (Math.abs(pp) < roundedZeroThreshold || Object.is(pp, -0)) {
+    return options?.zeroLabel ?? "0 pp";
+  }
+  const intlLocale = formatLocale(options?.locale);
+  const absFormatted = signedDecimalFormatter(intlLocale, maxDigits).format(Math.abs(pp));
+  return pp > 0 ? `+${absFormatted} pp` : `-${absFormatted} pp`;
+}
+
 export function makeWindow(
   days: number,
   now = new Date(),
   resolution: UsageResolution = "day",
+  options?: { readonly floorToMinute?: boolean },
 ): UsageSummaryInput {
   let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let format: Intl.DateTimeFormat;
@@ -354,7 +453,10 @@ export function makeWindow(
   }
   const untilDay = format.format(now);
   if (resolution === "hour") {
-    const untilTimeMs = Math.floor(now.getTime() / 60_000) * 60_000;
+    const untilTimeMs =
+      options?.floorToMinute === false
+        ? now.getTime()
+        : Math.floor(now.getTime() / 60_000) * 60_000;
     const sinceTimeMs = untilTimeMs - 24 * HOUR_MS;
     const sinceTime = new Date(sinceTimeMs);
     const untilTime = new Date(untilTimeMs);

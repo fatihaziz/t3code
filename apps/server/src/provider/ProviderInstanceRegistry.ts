@@ -14,6 +14,7 @@ import {
   withSettingsSecrets,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -32,6 +33,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { makeNeedsUsageAccessLimits } from "@t3tools/provider-core/server/usageLimits";
 
 export class ProviderInstanceRegistry extends Context.Service<
   ProviderInstanceRegistry,
@@ -379,6 +381,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 
   const childScope = yield* Scope.fork(parentScope);
   let usageAccess = entry.usageAccess === "allowed";
+  let usageAccessDenied = entry.usageAccess === "denied";
 
   const createResult = yield* driver
     .create({
@@ -388,6 +391,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       environment: secrets.environment,
       enabled,
       usageAccess: Effect.sync(() => usageAccess),
+      usageAccessDenied: Effect.sync(() => usageAccessDenied),
       config:
         secrets.config.length === 0
           ? typedConfig
@@ -429,6 +433,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const setLiveEntry = (next: ProviderInstanceConfig) => {
     setPresentation(next);
     usageAccess = next.usageAccess === "allowed";
+    usageAccessDenied = next.usageAccess === "denied";
   };
   return {
     kind: "live" as const,
@@ -533,6 +538,12 @@ const makeReconcile = <R>(input: {
             presentationChanged = true;
             if (existing.entry.usageAccess !== entry.usageAccess) {
               const { snapshot } = existing.instance;
+              if (entry.usageAccess === "denied") {
+                const checkedAt = DateTime.formatIso(yield* DateTime.now);
+                yield* snapshot
+                  .applyUsageLimits(makeNeedsUsageAccessLimits(checkedAt))
+                  .pipe(Effect.ignore);
+              }
               // The user changed access, so read now instead of waiting out a provider's interval.
               yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(
                 Effect.ignore,

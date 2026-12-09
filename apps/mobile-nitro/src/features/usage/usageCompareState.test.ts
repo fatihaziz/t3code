@@ -1,0 +1,398 @@
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  type UsageQuotaCycle,
+  type UsageSummary,
+} from "@t3tools/contracts";
+import { computeComparisonWindows } from "@t3tools/shared/usageCompare";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildComparisonPairKey,
+  buildComparisonSelectionKey,
+  buildCompareTotalsCells,
+  buildPairedChartSeries,
+  computeCycleUsedDelta,
+  evaluateUsageComparison,
+  filterAndSortQuotaCycles,
+  formatDeltaValueSummary,
+  selectShownComparison,
+  type ComparisonEnvironmentInput,
+} from "./usageCompareState.ts";
+
+function makeSummary(input: {
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly uncachedInputTokens?: number;
+  readonly cachedInputTokens?: number;
+  readonly outputTokens?: number;
+  readonly unpricedRecords?: number;
+  readonly records?: number;
+}): UsageSummary {
+  const cached = input.cachedInputTokens ?? 0;
+  const uncached = input.uncachedInputTokens ?? 0;
+  const output = input.outputTokens ?? Math.max(0, input.totalTokens - cached - uncached);
+  const records = input.records ?? 10;
+  const unpricedRecords = input.unpricedRecords ?? 0;
+  return {
+    contractVersion: USAGE_CONTRACT_VERSION,
+    readAt: "2026-12-08T12:00:00.000Z",
+    sinceDay: UsageDay.make("2026-12-01"),
+    untilDay: UsageDay.make("2026-12-08"),
+    timeZone: "UTC",
+    buckets: [
+      {
+        day: UsageDay.make("2026-12-08"),
+        provider: "claude",
+        model: "claude-sonnet-4-5",
+        records,
+        sessions: 2,
+        unpricedRecords,
+        unpricedTokens: unpricedRecords >= records ? input.totalTokens : 0,
+        costUsd: input.costUsd,
+        costSource: unpricedRecords >= records ? "unpriced" : "modelPriced",
+        cacheSavingsUsd: unpricedRecords >= records ? 0 : 2.5,
+        totals: {
+          uncachedInputTokens: uncached,
+          cachedInputTokens: cached,
+          cacheCreationTokens: 0,
+          outputTokens: output,
+          reasoningTokens: 0,
+        },
+      },
+    ],
+    sources: [
+      {
+        fingerprint: {
+          hostId: "host-1",
+          provider: "claude",
+          resolvedHomePath: "/home/.claude",
+          volumeId: "vol-1",
+        },
+        status: "ok",
+        scannedFiles: 1,
+        skippedFiles: 0,
+        distinctSessions: 2,
+        malformedRecords: 0,
+        message: null,
+      },
+    ],
+    pricing: { status: "fresh", source: "bundled", fetchedAt: null, knownModels: 1 },
+    scanDurationMs: 5,
+  };
+}
+
+function makeEnv(
+  id: string,
+  summary: UsageSummary | null,
+  overrides: Partial<ComparisonEnvironmentInput> = {},
+): ComparisonEnvironmentInput {
+  return {
+    environmentId: EnvironmentId.make(id),
+    label: `Env ${id}`,
+    isConnected: true,
+    canReadDiagnostics: true,
+    isPending: false,
+    error: null,
+    summary,
+    ...overrides,
+  };
+}
+
+function makeCycle(overrides: Partial<UsageQuotaCycle> = {}): UsageQuotaCycle {
+  return {
+    id: 1,
+    sourceKind: "provider",
+    scopeTargetKey: "provider:claude-main",
+    driver: ProviderDriverKind.make("claudeAgent"),
+    accountScopeKey: "epoch-a",
+    windowId: "five_hour",
+    windowKind: "session",
+    windowLabel: "5h",
+    windowDurationMins: 300,
+    startedAt: "2026-12-08T00:00:00.000Z",
+    closedAt: "2026-12-08T05:00:00.000Z",
+    resetsAt: "2026-12-08T05:00:00.000Z",
+    lastObservedAt: "2026-12-08T04:55:00.000Z",
+    msBeforeReset: 5 * 60_000,
+    observationBadgeKind: "atReset",
+    observationLabel: "At reset",
+    lastUsedPercent: 42,
+    peakUsedPercent: 45,
+    sampleCount: 12,
+    completeness: "complete",
+    capacityStatus: "unavailable",
+    ...overrides,
+  };
+}
+
+describe("nitro usageCompareState", () => {
+  it("intersects healthy environments across both windows and surfaces excluded labels", () => {
+    const windows = computeComparisonWindows(
+      { preset: "7d" },
+      Date.parse("2026-12-08T12:00:00.000Z"),
+      "UTC",
+    );
+    const result = evaluateUsageComparison({
+      windows,
+      environmentsA: [
+        makeEnv("env-1", makeSummary({ costUsd: 12, totalTokens: 1200 })),
+        makeEnv("env-2", makeSummary({ costUsd: 99, totalTokens: 9900 })),
+      ],
+      environmentsB: [
+        makeEnv("env-1", makeSummary({ costUsd: 6, totalTokens: 600 })),
+        makeEnv("env-2", null, { isConnected: false, error: "Offline" }),
+      ],
+    });
+
+    expect(result.comparableCount).toBe(1);
+    expect(result.excludedLabels).toEqual(["Env env-2"]);
+    expect(result.comparison.costUsd.current).toBe(12);
+    expect(result.comparison.costUsd.baseline).toBe(6);
+    expect(result.comparison.costUsd.pct).toBeCloseTo(100);
+  });
+
+  it("holds lastSettled while baseline loads within the same selection", () => {
+    const windows = computeComparisonWindows(
+      { preset: "7d" },
+      Date.parse("2026-12-08T12:00:00.000Z"),
+      "UTC",
+    );
+    const selectionKey = buildComparisonSelectionKey(null);
+    const envA = [makeEnv("env-1", makeSummary({ costUsd: 20, totalTokens: 2000 }))];
+    const envB = [makeEnv("env-1", makeSummary({ costUsd: 10, totalTokens: 1000 }))];
+
+    const first = selectShownComparison({
+      pairKey: buildComparisonPairKey(windows, selectionKey),
+      selectionKey,
+      windows,
+      currentEnvironments: envA,
+      baselineEnvironments: envB,
+      currentPending: false,
+      baselinePending: false,
+      lastSettled: null,
+    });
+    expect(first.nextSettled).not.toBeNull();
+
+    const nextWindows = computeComparisonWindows(
+      { preset: "30d" },
+      Date.parse("2026-12-08T12:00:00.000Z"),
+      "UTC",
+    );
+    const pending = selectShownComparison({
+      pairKey: buildComparisonPairKey(nextWindows, selectionKey),
+      selectionKey,
+      windows: nextWindows,
+      currentEnvironments: [makeEnv("env-1", null, { isPending: true })],
+      baselineEnvironments: [makeEnv("env-1", null, { isPending: true })],
+      currentPending: true,
+      baselinePending: true,
+      lastSettled: first.nextSettled,
+    });
+    expect(pending.display.showingKept).toBe(true);
+    expect(pending.display.baselineLoading).toBe(true);
+    expect(pending.display.shown?.comparison.costUsd.current).toBe(20);
+  });
+
+  it("computes paired chart peak = max(peakA, peakB) across windows", () => {
+    const series = buildPairedChartSeries({
+      daysA: ["2026-12-07", "2026-12-08"],
+      dailyA: [
+        {
+          day: UsageDay.make("2026-12-07"),
+          costUsd: 4,
+          totalTokens: 400,
+          byProvider: new Map([["claude", { costUsd: 4, totalTokens: 400 }]]),
+        },
+        {
+          day: UsageDay.make("2026-12-08"),
+          costUsd: 5,
+          totalTokens: 500,
+          byProvider: new Map([["claude", { costUsd: 5, totalTokens: 500 }]]),
+        },
+      ],
+      daysB: ["2026-12-05", "2026-12-06"],
+      dailyB: [
+        {
+          day: UsageDay.make("2026-12-05"),
+          costUsd: 18,
+          totalTokens: 1800,
+          byProvider: new Map([["claude", { costUsd: 18, totalTokens: 1800 }]]),
+        },
+      ],
+      metric: "cost",
+    });
+
+    expect(series.peak).toBe(18);
+    expect(series.buckets[0]?.baseline?.total).toBe(18);
+  });
+
+  it("injects Cache hit cell with pp delta and retains all 6 existing Totals cells", () => {
+    const windows = computeComparisonWindows(
+      { preset: "7d" },
+      Date.parse("2026-12-08T12:00:00.000Z"),
+      "UTC",
+    );
+    const evaluated = evaluateUsageComparison({
+      windows,
+      environmentsA: [
+        makeEnv(
+          "env-1",
+          makeSummary({
+            costUsd: 10,
+            totalTokens: 1000,
+            cachedInputTokens: 600,
+            uncachedInputTokens: 400,
+          }),
+        ),
+      ],
+      environmentsB: [
+        makeEnv(
+          "env-1",
+          makeSummary({
+            costUsd: 8,
+            totalTokens: 800,
+            cachedInputTokens: 400,
+            uncachedInputTokens: 400,
+          }),
+        ),
+      ],
+    });
+    const cells = buildCompareTotalsCells({
+      merged: evaluated.currentMerged,
+      baselineMerged: evaluated.baselineMerged,
+      comparison: evaluated.comparison,
+      isPast24Hours: false,
+      locale: "en-US",
+      unavailableLabel: "Unavailable",
+      unpricedLabel: "Unpriced",
+      labels: {
+        processedTokens: "Processed tokens",
+        cacheSavings: "Cache savings",
+        cacheHit: "Cache hit",
+        cachedInput: "Cached input",
+        uncachedInput: "Uncached input",
+        output: "Output",
+        unpriced: "Unpriced",
+        perActiveHour: (t) => `${t} per active hour`,
+        perActiveDay: (t) => `${t} per active day`,
+        ratioRawCost: (r) => `${r}x`,
+        vsFullRates: "vs full input rates",
+        ofObservedInput: (s) => `${s} of observed input`,
+        cacheWrites: (t) => `${t} cache writes`,
+        inclReasoning: (t) => `incl. ${t}`,
+        excludedFromCost: "excluded",
+        ofTotalInput: "of total input",
+        vsBaseline: (v) => `vs ${v}`,
+      },
+    });
+
+    expect(cells.map((cell) => cell.id)).toEqual([
+      "processedTokens",
+      "cacheSavings",
+      "cacheHit",
+      "cachedInput",
+      "uncachedInput",
+      "output",
+      "unpriced",
+    ]);
+    const cacheHitCell = cells.find((cell) => cell.id === "cacheHit");
+    expect(cacheHitCell?.delta?.pp).toBeCloseTo(10);
+    expect(
+      formatDeltaValueSummary(cacheHitCell!.delta!, "en-US", {
+        newLabel: "New",
+        unavailableLabel: "Unavailable",
+        unpricedLabel: "Unpriced",
+        perDaySuffix: (v) => `${v}/d`,
+      }),
+    ).toBe("+10 pp");
+  });
+
+  it("renders Unpriced instead of $0.00 for cacheSavings when records are unpriced", () => {
+    const windows = computeComparisonWindows(
+      { preset: "7d" },
+      Date.parse("2026-12-08T12:00:00.000Z"),
+      "UTC",
+    );
+    const evaluated = evaluateUsageComparison({
+      windows,
+      environmentsA: [
+        makeEnv(
+          "env-1",
+          makeSummary({ costUsd: 0, totalTokens: 500, records: 3, unpricedRecords: 3 }),
+        ),
+      ],
+      environmentsB: [
+        makeEnv(
+          "env-1",
+          makeSummary({ costUsd: 0, totalTokens: 400, records: 2, unpricedRecords: 2 }),
+        ),
+      ],
+    });
+    expect(evaluated.comparison.cacheSavingsUsd.state).toBe("unpriced");
+    const cells = buildCompareTotalsCells({
+      merged: evaluated.currentMerged,
+      baselineMerged: evaluated.baselineMerged,
+      comparison: evaluated.comparison,
+      isPast24Hours: false,
+      locale: "en-US",
+      unavailableLabel: "Unavailable",
+      unpricedLabel: "Unpriced",
+      labels: {
+        processedTokens: "Processed tokens",
+        cacheSavings: "Cache savings",
+        cacheHit: "Cache hit",
+        cachedInput: "Cached input",
+        uncachedInput: "Uncached input",
+        output: "Output",
+        unpriced: "Unpriced",
+        perActiveHour: (t) => `${t} per active hour`,
+        perActiveDay: (t) => `${t} per active day`,
+        ratioRawCost: (r) => `${r}x`,
+        vsFullRates: "vs full input rates",
+        ofObservedInput: (s) => `${s} of observed input`,
+        cacheWrites: (t) => `${t} cache writes`,
+        inclReasoning: (t) => `incl. ${t}`,
+        excludedFromCost: "excluded",
+        ofTotalInput: "of total input",
+        vsBaseline: (v) => `vs ${v}`,
+      },
+    });
+    const savingsCell = cells.find((cell) => cell.id === "cacheSavings");
+    expect(savingsCell?.value).toBe("Unpriced");
+    expect(savingsCell?.baselineValue).toBe("vs Unpriced");
+  });
+
+  it("computes cycle pp deltas within same epoch and skips across epochs", () => {
+    const cycles = filterAndSortQuotaCycles(
+      [
+        makeCycle({
+          id: 3,
+          accountScopeKey: "epoch-b",
+          startedAt: "2026-12-08T10:00:00.000Z",
+          lastUsedPercent: 30,
+        }),
+        makeCycle({
+          id: 2,
+          accountScopeKey: "epoch-a",
+          startedAt: "2026-12-08T05:00:00.000Z",
+          lastUsedPercent: 60,
+        }),
+        makeCycle({
+          id: 1,
+          accountScopeKey: "epoch-a",
+          startedAt: "2026-12-08T00:00:00.000Z",
+          lastUsedPercent: 45,
+        }),
+      ],
+      "five_hour",
+      "session",
+      new Set(["provider:claude-main"]),
+    );
+
+    expect(computeCycleUsedDelta(cycles, 0)).toBeNull();
+    expect(computeCycleUsedDelta(cycles, 1)?.pp).toBeCloseTo(15);
+  });
+});

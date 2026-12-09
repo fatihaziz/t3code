@@ -36,6 +36,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+import { UsageCycleHistorySection } from "./UsageCycleHistorySection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -722,6 +723,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 />
               </View>
             ) : null}
+            <UsageCycleHistorySection
+              presentations={selected}
+              account={account}
+              windowId={windowId}
+              windowKind={windowKind}
+            />
           </>
         )}
       </ScrollView>

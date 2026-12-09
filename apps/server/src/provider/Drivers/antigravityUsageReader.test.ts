@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
 import {
+  antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -415,6 +416,28 @@ describe("readAntigravityUsage", () => {
         const afterCorrupt = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("strips -xhigh suffix cleanly in antigravityRateModel", () => {
+    assert.strictEqual(antigravityRateModel("gemini-4-hydrogen-xhigh"), "gemini-4-hydrogen");
+    assert.strictEqual(antigravityRateModel("claude-opus-4-6-thinking"), "claude-opus-4-6");
+  });
+
+  it.effect(
+    "flags zeroRecordDirs when valid Antigravity .db files exist on disk yet yield zero records",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const dbPath = path.join(dir, "empty-records.db");
+        yield* seedDatabase(dbPath, (db) => createTables(db));
+
+        const scanned = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(scanned.errors, []);
+        assert.isTrue(scanned.existingDirs.has(dir));
+        assert.isTrue(scanned.zeroRecordDirs.has(dir));
+        assert.strictEqual(records(scanned).length, 0);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

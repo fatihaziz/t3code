@@ -344,15 +344,9 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               typeof usage.totalCents === "number" ? usage.totalCents / 100 : null;
             const sessionId = typeof event.conversationId === "string" ? event.conversationId : "";
             // No event ID is provided. Preserve identical billed rows with an occurrence index.
+            // Exclude teamId so overlapping personal + team scope reads share one identity.
             const key = yield* accountHash(
-              billedEventIdentity(
-                ...(teamId === undefined ? [] : [teamId]),
-                timestampMs,
-                event.model,
-                sessionId,
-                totals,
-                reportedCostUsd,
-              ),
+              billedEventIdentity(timestampMs, event.model, sessionId, totals, reportedCostUsd),
             );
             normalized.push({
               provider: "cursor",
@@ -411,9 +405,20 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
       );
       const failure = results.find((result) => result.error !== null);
       if (failure !== undefined) return failure;
+      const seenDedupeKeys = new Set<string>();
+      const records: UsageRecord[] = [];
+      for (const result of results) {
+        for (const record of result.records) {
+          if (record.dedupeKey !== null) {
+            if (seenDedupeKeys.has(record.dedupeKey)) continue;
+            seenDedupeKeys.add(record.dedupeKey);
+          }
+          records.push(record);
+        }
+      }
       return {
         accountKey,
-        records: results.flatMap((result) => result.records),
+        records,
         missing: false,
         error: null,
       } satisfies CursorAccountUsageReadResult;

@@ -14,6 +14,7 @@ export class EnvironmentQueryStore extends Context.Reference<{
     key: string,
     payload: string,
   ) => Effect.Effect<void>;
+  readonly remove?: (environmentId: EnvironmentId, key: string) => Effect.Effect<void>;
 } | null>("@t3tools/client-runtime/EnvironmentQueryStore", {
   defaultValue: () => null,
 }) {}
