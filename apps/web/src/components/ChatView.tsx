@@ -68,8 +68,8 @@ import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../lib/contextWindow";
 import {
+  CONTEXT_ROTATION_SUMMARY_PROMPT,
   classifyContextRotation,
-  mergeSummaryPromptIntoDraft,
   shouldShowContextRotationBanner,
   type ContextRotationLevel,
 } from "../lib/contextRotation";
@@ -1744,6 +1744,8 @@ export default function ChatView(props: ChatViewProps) {
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
     (compactionRunning || compactCommandIsActive);
+  const compactionActive =
+    isCompacting || compactCommandIsActive || compactRequestIsActive || compactionRunning;
   const canSteer = threadCanSteer(serverProjection, {
     compactCommandIsActive,
     compactionRunning,
@@ -2920,15 +2922,51 @@ export default function ChatView(props: ChatViewProps) {
   const [dismissedContextRotationByThread, setDismissedContextRotationByThread] = useState<
     Readonly<Record<string, ContextRotationLevel>>
   >(() => ({}));
+  const [summarizeContextThreadKey, setSummarizeContextThreadKey] = useState<string | null>(null);
+  const summarizeInFlightThreadKeyRef = useRef<string | null>(null);
+  const summarizeContextInFlight = summarizeContextThreadKey === routeThreadKey;
   const contextRotationLevel: ContextRotationLevel =
     !freshSessionPending && pendingHandoff === null
       ? classifyContextRotation(activeContextWindow?.usedTokens, efficientContextLimitTokens)
       : "none";
+  const summarizeContextDecisionsDisabled =
+    !canOperateThread ||
+    !activeThread ||
+    !isServerThread ||
+    !clientSettingsHydrated ||
+    isWorking ||
+    compactionActive ||
+    isSendBusy ||
+    summarizeContextInFlight ||
+    missingWorkspace !== null ||
+    activeEnvironmentUnavailable ||
+    threadDetailLoading ||
+    isPreparingWorktree ||
+    isRevertingCheckpoint ||
+    feedbackUploading ||
+    pendingApprovals.length > 0 ||
+    pendingUserInputs.length > 0;
   const handleSummarizeContextDecisions = useStableCallback(() => {
-    const nextPrompt = mergeSummaryPromptIntoDraft(promptRef.current);
-    promptRef.current = nextPrompt;
-    setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-    scheduleComposerFocusStable();
+    if (
+      summarizeContextDecisionsDisabled ||
+      sendInFlightRef.current ||
+      summarizeInFlightThreadKeyRef.current === routeThreadKey
+    ) {
+      return;
+    }
+    const capturedThreadKey = routeThreadKey;
+    summarizeInFlightThreadKeyRef.current = capturedThreadKey;
+    setSummarizeContextThreadKey(capturedThreadKey);
+    const commandText = compactThreadUnavailable ? CONTEXT_ROTATION_SUMMARY_PROMPT : "/compact";
+    const failureMessage = compactThreadUnavailable
+      ? m(msg("Failed to send message."))
+      : gt`Failed to compact context.`;
+    void sendStandaloneCommand(commandText, failureMessage).finally(() => {
+      if (summarizeInFlightThreadKeyRef.current === capturedThreadKey) {
+        summarizeInFlightThreadKeyRef.current = null;
+      }
+      setSummarizeContextThreadKey((current) => (current === capturedThreadKey ? null : current));
+    });
   });
   const handleDismissContextRotation = useStableCallback(() => {
     if (contextRotationLevel === "none") return;
@@ -3068,6 +3106,10 @@ export default function ChatView(props: ChatViewProps) {
                   efficientContextLimitTokens,
                   formattingLocale,
                 ),
+                summarizeDisabled: summarizeContextDecisionsDisabled,
+                compacting:
+                  compactionActive || (summarizeContextInFlight && !compactThreadUnavailable),
+                sending: summarizeContextInFlight,
                 onSummarizeDecisions: handleSummarizeContextDecisions,
                 ...(freshSessionCommandAvailable
                   ? { onFreshSession: armFreshSessionStable }

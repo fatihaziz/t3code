@@ -4,6 +4,7 @@ import { FileTextIcon, RotateCcwIcon, SquarePenIcon, TriangleAlertIcon } from "l
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ContextRotationLevel } from "../../lib/contextRotation";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 export function contextRotationBannerItem(
@@ -11,6 +12,9 @@ export function contextRotationBannerItem(
     level,
     tokensLabel,
     limitLabel,
+    summarizeDisabled = false,
+    compacting = false,
+    sending = false,
     onSummarizeDecisions,
     onFreshSession,
     onNewThread,
@@ -19,6 +23,9 @@ export function contextRotationBannerItem(
     readonly level: Exclude<ContextRotationLevel, "none">;
     readonly tokensLabel: string;
     readonly limitLabel: string;
+    readonly summarizeDisabled?: boolean | undefined;
+    readonly compacting?: boolean | undefined;
+    readonly sending?: boolean | undefined;
     readonly onSummarizeDecisions: () => void;
     readonly onFreshSession?: (() => void) | undefined;
     readonly onNewThread?: (() => void) | undefined;
@@ -30,6 +37,7 @@ export function contextRotationBannerItem(
     level === "error"
       ? resolve(msg`Context reached ${{ tokens: tokensLabel }} / ${{ limit: limitLabel }}`)
       : resolve(msg`Context at ${{ tokens: tokensLabel }} / ${{ limit: limitLabel }}`);
+  const busy = compacting || sending;
   return {
     id: "context-rotation",
     group: "attention",
@@ -41,9 +49,19 @@ export function contextRotationBannerItem(
     ),
     actions: (
       <>
-        <Button size="xs" variant="ghost" onClick={onSummarizeDecisions}>
-          <FileTextIcon className="size-3.5" aria-hidden="true" />
-          {resolve(msg("Summarize decisions"))}
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={summarizeDisabled}
+          aria-busy={busy || undefined}
+          onClick={onSummarizeDecisions}
+        >
+          {busy ? (
+            <Spinner aria-hidden="true" />
+          ) : (
+            <FileTextIcon className="size-3.5" aria-hidden="true" />
+          )}
+          {compacting ? resolve(msg("Compacting…")) : resolve(msg("Summarize decisions"))}
         </Button>
         {onFreshSession ? (
           <Button size="xs" variant="ghost" onClick={onFreshSession}>
