@@ -33,6 +33,11 @@ Ordinary coding tasks need no T3 tools.
 - Keep one feature or bug fix per thread; cut and rotate to a fresh session before context reaches 180K–200K tokens rather than riding repeated compactions.
 - When a feature or bug fix finishes, include a brief **Technical decisions** block in the closing reply (files changed, key invariants or constraints, rejected approaches, and verified state) so a fresh thread can continue cleanly.
 - After any compaction, never rely on the compressed summary alone to rewrite code: inspect \`git diff\`, recent commits, or current file contents before editing any area touched earlier in the thread to prevent Ghost Reverts.`,
+  `### Thread workflow and TokenSaver
+
+- For nontrivial tasks on a server thread, track progress with \`workflow_phase\` (\`FRAME\` -> \`EXPLORE\` -> \`BUILD\` -> \`PROVE\` -> \`DONE\`, or \`BLOCKED\` when waiting on an external dependency). Only the main run advances the parent workflow; child/subagent runs report back to the parent.
+- Record outcome, scope, and acceptance checks in \`FRAME\`; design decision and supporting observation in \`EXPLORE\`; deliverable and workers in \`BUILD\`; and concrete check evidence in \`PROVE\` before entering \`DONE\`.
+- When \`ci_logs\` returns a compressed log containing a \`<<ccr:HASH>>\` marker and exact lines are needed, call \`headroom_retrieve\` with that hash to recover the original bytes.`,
 ];
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `

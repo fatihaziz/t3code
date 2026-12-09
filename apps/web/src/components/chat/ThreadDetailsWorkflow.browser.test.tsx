@@ -13,7 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import stylesheet from "~/index.css?inline";
 import { render } from "../../../test/render";
 import { TooltipProvider } from "../ui/tooltip";
-import { ThreadDetailsWorkflow } from "./ThreadDetailsWorkflow";
+import { ThreadDetailsWorkflow, ThreadWorkflowStatusBar } from "./ThreadDetailsWorkflow";
 
 const NOW = IsoDateTime.make("2026-12-09T20:15:00.000Z");
 
@@ -266,6 +266,42 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     await expect.element(page.getByText("Starts on first phase")).toBeVisible();
     await expect.element(page.getByText("0 saved")).toBeVisible();
     expect(document.querySelector('[data-workflow-state="uninitialized"]')).not.toBeNull();
+
+    await screen.unmount();
+  });
+
+  it("renders the always-visible chat workflow status bar and expands open check details", async () => {
+    using _style = mountStylesheet();
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="w-[720px] bg-background p-4 text-foreground">
+            <div className="overflow-hidden rounded-2xl border border-border/70">
+              <ThreadWorkflowStatusBar
+                workflowState={makeBuildWorkflowState()}
+                tokenSaver={makeSavedAccounting()}
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    expect(document.querySelector("[data-thread-workflow-status-bar]")).not.toBeNull();
+    await expect.element(page.getByText("BUILD")).toBeVisible();
+    await expect.element(page.getByText("Auto on")).toBeVisible();
+    await expect.element(page.getByText("Round 1")).toBeVisible();
+    await expect.element(page.getByText("12k saved")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
+    expect(document.querySelector("[data-thread-workflow-status-bar-details]")).not.toBeNull();
+    await expect
+      .element(
+        page.getByText(
+          "Verify thread status surface shows stage, auto, round, workers, and savings",
+        ),
+      )
+      .toBeVisible();
 
     await screen.unmount();
   });

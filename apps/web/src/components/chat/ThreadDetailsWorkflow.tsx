@@ -561,3 +561,232 @@ export function ThreadDetailsWorkflow({
     </ThreadDetailsSection>
   );
 }
+
+export interface ThreadWorkflowStatusBarProps {
+  readonly workflowState?: ThreadWorkflowState | null;
+  readonly workflowSummary?: ThreadWorkflowSummary | null;
+  readonly tokenSaver?: TokenSaverAccountingSummary | null;
+  readonly tokenSaverPending?: boolean;
+  readonly tokenSaverError?: string | null;
+  readonly defaultExpanded?: boolean;
+}
+
+export function ThreadWorkflowStatusBar({
+  workflowState,
+  workflowSummary,
+  tokenSaver,
+  tokenSaverPending = false,
+  tokenSaverError = null,
+  defaultExpanded = false,
+}: ThreadWorkflowStatusBarProps) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const [expanded, setExpanded] = useState(defaultExpanded);
+
+  const workflow = resolveWorkflowDisplayState(workflowState, workflowSummary);
+  const savings = resolveTokenSaverDisplay({
+    accounting: tokenSaver,
+    isPending: tokenSaverPending,
+    error: tokenSaverError,
+  });
+
+  if (workflow === null) {
+    return (
+      <div
+        data-thread-workflow-status-bar
+        data-workflow-state="uninitialized"
+        className="pointer-events-auto flex min-h-7 w-full min-w-0 items-center justify-between gap-2 border-t border-border/45 px-2.5 py-1 text-2xs text-muted-foreground"
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <CircleDashedIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+          <span className="font-medium text-foreground/75">{gt`Workflow`}</span>
+          <span aria-hidden>·</span>
+          <span className="truncate">{gt`Starts on first phase`}</span>
+        </span>
+        <TokenSaverPill display={savings} locale={locale} />
+      </div>
+    );
+  }
+
+  const stageMeta = STAGE_META[workflow.stage];
+  const StageIcon = stageMeta.Icon;
+  const openCheck = workflow.openCheck;
+  const remainingChecks = workflow.acceptanceChecks.filter(
+    (check) => openCheck === null || check.id !== openCheck.id,
+  );
+  const workerSummaryText =
+    workflow.workerCounts.total === 0
+      ? gt`0 workers`
+      : workflow.workerCounts.blocked > 0
+        ? gt`${{ active: workflow.workerCounts.active }} active · ${{ completed: workflow.workerCounts.completed }} done · ${{ blocked: workflow.workerCounts.blocked }} blocked`
+        : gt`${{ active: workflow.workerCounts.active }} active · ${{ completed: workflow.workerCounts.completed }} done`;
+
+  return (
+    <div
+      data-thread-workflow-status-bar
+      data-workflow-stage={workflow.stage}
+      className="pointer-events-auto flex w-full min-w-0 flex-col border-t border-border/45"
+    >
+      {expanded ? (
+        <div
+          data-thread-workflow-status-bar-details
+          className="flex max-h-56 flex-col gap-2 overflow-y-auto border-b border-border/45 bg-background/60 px-2.5 py-2 text-xs"
+        >
+          {workflow.stage === "BLOCKED" && workflow.blocker ? (
+            <div
+              data-workflow-blocker
+              className="flex flex-col gap-1 rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-2 text-2xs"
+            >
+              <div className="flex items-center gap-1.5 font-medium text-destructive-foreground">
+                <OctagonAlertIcon aria-hidden className="size-3.5 shrink-0" />
+                <span>
+                  {workflow.interruptedStage
+                    ? gt`Blocked in ${{ stage: workflow.interruptedStage }}`
+                    : gt`Blocked`}
+                </span>
+              </div>
+              <p className="wrap-anywhere text-foreground/85">{workflow.blocker.reason}</p>
+              <p className="wrap-anywhere text-muted-foreground">
+                {gt`Resume when: ${{ condition: workflow.blocker.resumeCondition }}`}
+              </p>
+            </div>
+          ) : null}
+
+          {openCheck || remainingChecks.length > 0 ? (
+            <ul className="flex flex-col gap-1.5">
+              {openCheck ? <AcceptanceCheckCard check={openCheck} highlighted /> : null}
+              {remainingChecks.map((check) => (
+                <AcceptanceCheckCard key={check.id} check={check} highlighted={false} />
+              ))}
+            </ul>
+          ) : (
+            <p className="text-2xs text-muted-foreground/70">
+              {gt`No acceptance checks recorded yet.`}
+            </p>
+          )}
+
+          {savings.kind === "unavailable" && savings.reason ? (
+            <div
+              data-token-saver-unavailable-detail
+              className="flex items-start gap-1.5 rounded-lg border border-warning/30 bg-warning/8 px-2.5 py-1.5 text-2xs text-warning-foreground"
+            >
+              <AlertTriangleIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+              <span className="wrap-anywhere">
+                {gt`TokenSaver unavailable: ${{ reason: savings.reason }}`}
+              </span>
+            </div>
+          ) : null}
+
+          {savings.kind === "saved" || savings.kind === "zero" || savings.kind === "negative" ? (
+            <div
+              data-token-saver-breakdown
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/45 px-2.5 py-1.5 text-2xs text-muted-foreground tabular-nums"
+            >
+              <span>{gt`Confirmed: ${{ count: savings.accounting.confirmedCount }}`}</span>
+              <span>
+                {gt`Gross ${{ gross: formatTokenSavingsAmount(savings.accounting.grossSavedTokens, locale) }} · Retrieved ${{ retrieved: formatTokenSavingsAmount(savings.accounting.retrievedTokens, locale) }}`}
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex min-h-7 w-full min-w-0 flex-wrap items-center justify-between gap-2 px-2.5 py-1 text-2xs">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <Badge
+            variant={stageMeta.badgeVariant}
+            size="sm"
+            data-workflow-stage-badge={workflow.stage}
+          >
+            <StageIcon aria-hidden className="size-3 shrink-0" />
+            <span>{workflow.stage}</span>
+          </Badge>
+
+          <div
+            aria-label={gt`Workflow progress`}
+            className="hidden w-14 shrink-0 grid-cols-4 gap-0.5 sm:grid"
+            data-workflow-progress-rail
+          >
+            {workflow.steps.map((step) => (
+              <div
+                key={step.stage}
+                data-workflow-step={step.stage}
+                data-workflow-step-visual={step.visual}
+                className={cn("h-1 rounded-full", stepBarClass(step.visual))}
+              />
+            ))}
+          </div>
+
+          <Badge
+            variant={workflow.auto ? "secondary" : "outline"}
+            size="sm"
+            data-workflow-auto-badge={workflow.auto ? "on" : "off"}
+          >
+            {workflow.auto ? (
+              <ZapIcon aria-hidden className="size-3 shrink-0 text-primary" />
+            ) : (
+              <PauseCircleIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            <span>{workflow.auto ? gt`Auto on` : gt`Auto off`}</span>
+          </Badge>
+
+          <Badge
+            variant={workflow.repairRound > 0 ? "warning" : "outline"}
+            size="sm"
+            data-workflow-repair-round={workflow.repairRound}
+          >
+            <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
+            <span className="tabular-nums">{gt`Round ${{ round: workflow.repairRound }}`}</span>
+          </Badge>
+
+          {workflow.currentTask ? (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  data-workflow-current-task
+                  tabIndex={0}
+                  className="inline-flex min-w-0 max-w-52 items-center gap-1 text-foreground/80"
+                />
+              }
+              label={workflow.currentTask}
+              side="top"
+            >
+              <ClipboardListIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 truncate">{workflow.currentTask}</span>
+            </SharedTooltipTrigger>
+          ) : null}
+
+          <span
+            data-workflow-worker-counts
+            className="hidden items-center gap-1 text-muted-foreground tabular-nums md:inline-flex"
+          >
+            <UsersIcon aria-hidden className="size-3 shrink-0" />
+            <span>{workerSummaryText}</span>
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <TokenSaverPill display={savings} locale={locale} />
+          <Button
+            variant="ghost-muted"
+            size="micro"
+            aria-expanded={expanded}
+            aria-label={expanded ? gt`Collapse workflow details` : gt`Expand workflow details`}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            <span className="text-2xs tabular-nums text-muted-foreground">
+              {workflow.passedCheckCount}/{workflow.totalCheckCount}
+            </span>
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                "size-3 shrink-0 transition-transform duration-150",
+                !expanded && "-rotate-90",
+              )}
+            />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

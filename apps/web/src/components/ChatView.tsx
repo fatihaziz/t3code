@@ -382,6 +382,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import { ThreadWorkflowStatusBar } from "./chat/ThreadDetailsWorkflow";
 import { SwarmHive } from "./chat/SwarmHive";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -4627,6 +4628,14 @@ export default function ChatView(props: ChatViewProps) {
                                 />
                               </div>
                             )}
+                            {isServerThread && !embedded ? (
+                              <ThreadWorkflowStatusBar
+                                workflowState={serverProjection?.thread.workflowState ?? null}
+                                tokenSaver={threadTokenSaver.accounting}
+                                tokenSaverPending={threadTokenSaver.isPending}
+                                tokenSaverError={threadTokenSaver.error}
+                              />
+                            ) : null}
                           </div>
                         </div>
                       </ComposerSurface.Shell>
