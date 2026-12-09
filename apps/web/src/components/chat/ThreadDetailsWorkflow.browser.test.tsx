@@ -1,0 +1,272 @@
+import { StrictMode } from "react";
+import {
+  IsoDateTime,
+  RunId,
+  unavailableTokenSaverAccounting,
+  zeroTokenSaverAccounting,
+  type ThreadWorkflowState,
+  type TokenSaverAccountingSummary,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import stylesheet from "~/index.css?inline";
+import { render } from "../../../test/render";
+import { TooltipProvider } from "../ui/tooltip";
+import { ThreadDetailsWorkflow } from "./ThreadDetailsWorkflow";
+
+const NOW = IsoDateTime.make("2026-12-09T20:15:00.000Z");
+
+function mountStylesheet() {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  return {
+    [Symbol.dispose]: () => {
+      style.remove();
+    },
+  };
+}
+
+function makeBuildWorkflowState(overrides?: Partial<ThreadWorkflowState>): ThreadWorkflowState {
+  return {
+    stage: "BUILD",
+    interruptedStage: null,
+    auto: true,
+    repairRound: 1,
+    ownerRunId: RunId.make("run-main-42"),
+    planOnly: false,
+    outcome: "Deliver T3 workflow status and TokenSaver v1 UI",
+    scope: "apps/web thread details surface",
+    acceptanceChecks: [
+      {
+        id: "W1",
+        description: "Verify thread status surface shows stage, auto, round, workers, and savings",
+        required: true,
+        status: "pending",
+        owner: "desktop-ui",
+        evidence: "Unit tests passing; browser proof running",
+        verifiedAt: null,
+        verifiedByRunId: null,
+        verifiedRound: null,
+      },
+      {
+        id: "W2",
+        description: "Verify resume preserves parent stage and owners",
+        required: true,
+        status: "passed",
+        owner: "workflow-backend",
+        evidence: "Reconnect invariant test passed",
+        verifiedAt: NOW,
+        verifiedByRunId: RunId.make("run-main-42"),
+        verifiedRound: 0,
+      },
+    ],
+    designDecision: "Integrate workflow section inside ThreadDetailsPanel",
+    observations: ["ThreadDetailsCard measures scrollable lists separately"],
+    deliverable: "Wire ThreadDetailsWorkflow into ThreadDetailsPanel and ChatView",
+    workers: [
+      { workerId: "desktop-ui", scope: "apps/web", status: "active", updatedAt: NOW },
+      { workerId: "workflow-backend", scope: "apps/server", status: "active", updatedAt: NOW },
+      { workerId: "tokensaver-backend", scope: "apps/server", status: "completed", updatedAt: NOW },
+    ],
+    acceptedPlans: [],
+    satisfiedStages: ["FRAME", "EXPLORE"],
+    findings: [],
+    blocker: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+function makeSavedAccounting(): TokenSaverAccountingSummary {
+  return {
+    ...zeroTokenSaverAccounting(),
+    confirmedCount: 4,
+    grossSavedTokens: 14_200,
+    retrievedTokens: 1_800,
+    netSavedTokens: 12_400,
+    originalTokens: 18_500,
+    compressedTokens: 4_300,
+  };
+}
+
+describe("ThreadDetailsWorkflow browser rendering", () => {
+  it("renders stage, auto, repair round, current task, worker counts, savings, and expands open acceptance check with owner and evidence", async () => {
+    using _style = mountStylesheet();
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="bg-background p-4 text-foreground">
+            <div className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70">
+              <ThreadDetailsWorkflow
+                workflowState={makeBuildWorkflowState()}
+                tokenSaver={makeSavedAccounting()}
+                compact={false}
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    await expect.element(page.getByText("BUILD", { exact: true }).first()).toBeVisible();
+    await expect.element(page.getByText("Auto on")).toBeVisible();
+    await expect.element(page.getByText("Round 1")).toBeVisible();
+    await expect
+      .element(page.getByText("Wire ThreadDetailsWorkflow into ThreadDetailsPanel and ChatView"))
+      .toBeVisible();
+    await expect.element(page.getByText("2 active · 1 done")).toBeVisible();
+    await expect.element(page.getByText("12k saved")).toBeVisible();
+
+    const expandButton = page.getByRole("button", { name: "Expand workflow details" });
+    await expect.element(expandButton).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(expandButton);
+
+    await expect
+      .element(page.getByRole("button", { name: "Collapse workflow details" }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByText("Open acceptance check")).toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          "Verify thread status surface shows stage, auto, round, workers, and savings",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(page.getByText("desktop-ui")).toBeVisible();
+    await expect.element(page.getByText("Unit tests passing; browser proof running")).toBeVisible();
+
+    await screen.unmount();
+  });
+
+  it("clearly distinguishes measured zero (0 saved) from unavailable helper state", async () => {
+    using _style = mountStylesheet();
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
+            <div
+              data-testid="measured-zero-card"
+              className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70"
+            >
+              <ThreadDetailsWorkflow
+                workflowState={makeBuildWorkflowState({ stage: "PROVE", repairRound: 0 })}
+                tokenSaver={zeroTokenSaverAccounting()}
+                compact={false}
+                defaultExpanded
+              />
+            </div>
+            <div
+              data-testid="unavailable-card"
+              className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70"
+            >
+              <ThreadDetailsWorkflow
+                workflowState={makeBuildWorkflowState({ stage: "PROVE", repairRound: 0 })}
+                tokenSaver={unavailableTokenSaverAccounting(
+                  "omp-headroom protocol-2 not installed",
+                )}
+                compact={false}
+                defaultExpanded
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    const zeroCard = page.getByTestId("measured-zero-card");
+    const unavailableCard = page.getByTestId("unavailable-card");
+
+    await expect.element(zeroCard.getByText("0 saved")).toBeVisible();
+    await expect.element(zeroCard.getByText("Unavailable")).not.toBeInTheDocument();
+    expect(
+      document.querySelector(
+        '[data-testid="measured-zero-card"] [data-token-saver-state="measured-zero"]',
+      ),
+    ).not.toBeNull();
+
+    await expect.element(unavailableCard.getByText("Unavailable")).toBeVisible();
+    await expect.element(unavailableCard.getByText("0 saved")).not.toBeInTheDocument();
+    await expect
+      .element(
+        unavailableCard.getByText("TokenSaver unavailable: omp-headroom protocol-2 not installed"),
+      )
+      .toBeVisible();
+    expect(
+      document.querySelector(
+        '[data-testid="unavailable-card"] [data-token-saver-state="unavailable"]',
+      ),
+    ).not.toBeNull();
+
+    await screen.unmount();
+  });
+
+  it("renders BLOCKED state with interrupted stage, blocker reason, and resume condition", async () => {
+    using _style = mountStylesheet();
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="bg-background p-4 text-foreground">
+            <div className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70">
+              <ThreadDetailsWorkflow
+                workflowState={makeBuildWorkflowState({
+                  stage: "BLOCKED",
+                  interruptedStage: "PROVE",
+                  auto: false,
+                  blocker: {
+                    reason: "Waiting for protocol-2 omp-headroom binary",
+                    resumeCondition: "Binary built and verified on PATH",
+                    blockedAt: NOW,
+                  },
+                })}
+                tokenSaver={unavailableTokenSaverAccounting("binary missing")}
+                compact={false}
+                defaultExpanded
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    await expect.element(page.getByText("BLOCKED")).toBeVisible();
+    await expect.element(page.getByText("Auto off")).toBeVisible();
+    await expect.element(page.getByText("Blocked in PROVE")).toBeVisible();
+    await expect
+      .element(page.getByText("Waiting for protocol-2 omp-headroom binary"))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("Resume when: Binary built and verified on PATH"))
+      .toBeVisible();
+
+    await screen.unmount();
+  });
+
+  it("renders gracefully for existing threads without workflow state yet", async () => {
+    using _style = mountStylesheet();
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="bg-background p-4 text-foreground">
+            <div className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70">
+              <ThreadDetailsWorkflow
+                workflowState={null}
+                workflowSummary={null}
+                tokenSaver={zeroTokenSaverAccounting()}
+                compact={false}
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    await expect.element(page.getByText("Starts on first phase")).toBeVisible();
+    await expect.element(page.getByText("0 saved")).toBeVisible();
+    expect(document.querySelector('[data-workflow-state="uninitialized"]')).not.toBeNull();
+
+    await screen.unmount();
+  });
+});

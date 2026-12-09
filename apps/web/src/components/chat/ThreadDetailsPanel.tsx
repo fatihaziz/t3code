@@ -6,6 +6,9 @@ import {
   type ProjectScript,
   type ResolvedKeybindingsConfig,
   type ThreadId,
+  type ThreadWorkflowState,
+  type ThreadWorkflowSummary,
+  type TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -32,6 +35,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { ThreadDetailsWorkflow } from "./ThreadDetailsWorkflow";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -100,6 +104,11 @@ interface ThreadDetailsPanelProps extends Pick<
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
   taskList: TaskListPlan | null;
+  workflowState?: ThreadWorkflowState | null;
+  workflowSummary?: ThreadWorkflowSummary | null;
+  tokenSaver?: TokenSaverAccountingSummary | null;
+  tokenSaverPending?: boolean;
+  tokenSaverError?: string | null;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
@@ -315,6 +324,17 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 threadId={props.threadId}
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
+              />
+            ) : null,
+          workflow:
+            visible.workflow && !props.draftId ? (
+              <ThreadDetailsWorkflow
+                workflowState={props.workflowState ?? null}
+                workflowSummary={props.workflowSummary ?? null}
+                tokenSaver={props.tokenSaver ?? null}
+                tokenSaverPending={props.tokenSaverPending ?? false}
+                tokenSaverError={props.tokenSaverError ?? null}
+                compact={density !== "full"}
               />
             ) : null,
           tasks:

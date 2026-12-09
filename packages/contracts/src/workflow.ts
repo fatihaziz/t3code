@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { IsoDateTime, NonNegativeInt, RunId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";
 
@@ -384,3 +385,311 @@ export class WorkflowRequestError extends Schema.TaggedError<WorkflowRequestErro
   "WorkflowRequestError",
   { message: Schema.String },
 ) {}
+
+export const ThreadWorkflowCoreStage = Schema.Literals(["FRAME", "EXPLORE", "BUILD", "PROVE"]);
+export type ThreadWorkflowCoreStage = typeof ThreadWorkflowCoreStage.Type;
+
+export const ThreadWorkflowStage = Schema.Literals([
+  "FRAME",
+  "EXPLORE",
+  "BUILD",
+  "PROVE",
+  "BLOCKED",
+  "DONE",
+]);
+export type ThreadWorkflowStage = typeof ThreadWorkflowStage.Type;
+
+export const ThreadWorkflowCheckStatus = Schema.Literals(["pending", "passed", "failed"]);
+export type ThreadWorkflowCheckStatus = typeof ThreadWorkflowCheckStatus.Type;
+
+export const ThreadWorkflowAcceptanceCheck = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  description: TrimmedNonEmptyString,
+  required: Schema.Boolean,
+  status: ThreadWorkflowCheckStatus,
+  owner: Schema.NullOr(TrimmedNonEmptyString),
+  evidence: Schema.NullOr(TrimmedNonEmptyString),
+  verifiedAt: Schema.NullOr(IsoDateTime),
+  verifiedByRunId: Schema.NullOr(RunId),
+  verifiedRound: Schema.NullOr(NonNegativeInt),
+});
+export type ThreadWorkflowAcceptanceCheck = typeof ThreadWorkflowAcceptanceCheck.Type;
+
+export const ThreadWorkflowWorkerStatus = Schema.Literals([
+  "active",
+  "completed",
+  "blocked",
+  "cancelled",
+]);
+export type ThreadWorkflowWorkerStatus = typeof ThreadWorkflowWorkerStatus.Type;
+
+export const ThreadWorkflowWorker = Schema.Struct({
+  workerId: TrimmedNonEmptyString,
+  scope: TrimmedNonEmptyString,
+  role: Schema.optional(TrimmedNonEmptyString),
+  status: ThreadWorkflowWorkerStatus,
+  ownerRunId: Schema.optional(Schema.NullOr(RunId)),
+  updatedAt: IsoDateTime,
+});
+export type ThreadWorkflowWorker = typeof ThreadWorkflowWorker.Type;
+
+export const ThreadWorkflowBlockingCategory = Schema.Literals([
+  "failed_requirement",
+  "regression",
+  "design_invalidation",
+]);
+export type ThreadWorkflowBlockingCategory = typeof ThreadWorkflowBlockingCategory.Type;
+
+export const ThreadWorkflowFindingCategory = Schema.Literals([
+  "failed_requirement",
+  "regression",
+  "design_invalidation",
+  "cleanup",
+  "suggestion",
+  "style",
+]);
+export type ThreadWorkflowFindingCategory = typeof ThreadWorkflowFindingCategory.Type;
+
+export const isBlockingWorkflowFindingCategory = (
+  category: ThreadWorkflowFindingCategory,
+): category is ThreadWorkflowBlockingCategory =>
+  category === "failed_requirement" ||
+  category === "regression" ||
+  category === "design_invalidation";
+
+export const ThreadWorkflowFinding = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  summary: TrimmedNonEmptyString,
+  category: ThreadWorkflowFindingCategory,
+  blocking: Schema.Boolean,
+  affectedCheckIds: Schema.Array(TrimmedNonEmptyString),
+  recordedAt: IsoDateTime,
+  repairRound: NonNegativeInt,
+});
+export type ThreadWorkflowFinding = typeof ThreadWorkflowFinding.Type;
+
+export const ThreadWorkflowBlocker = Schema.Struct({
+  reason: TrimmedNonEmptyString,
+  resumeCondition: TrimmedNonEmptyString,
+  blockedAt: IsoDateTime,
+});
+export type ThreadWorkflowBlocker = typeof ThreadWorkflowBlocker.Type;
+
+export const ThreadWorkflowAcceptedPlan = Schema.Struct({
+  planId: TrimmedNonEmptyString,
+  summary: Schema.optional(TrimmedNonEmptyString),
+  coveredStages: Schema.Array(ThreadWorkflowCoreStage),
+  acceptedAt: IsoDateTime,
+});
+export type ThreadWorkflowAcceptedPlan = typeof ThreadWorkflowAcceptedPlan.Type;
+
+export const ThreadWorkflowWorkerCounts = Schema.Struct({
+  active: NonNegativeInt,
+  completed: NonNegativeInt,
+  blocked: NonNegativeInt,
+  total: NonNegativeInt,
+});
+export type ThreadWorkflowWorkerCounts = typeof ThreadWorkflowWorkerCounts.Type;
+
+export const ThreadWorkflowState = Schema.Struct({
+  stage: ThreadWorkflowStage,
+  /** Preserved stage when `stage === "BLOCKED"`, so resume returns to it. */
+  interruptedStage: Schema.NullOr(ThreadWorkflowCoreStage),
+  /** Auto starts on (`true`). */
+  auto: Schema.Boolean,
+  /** Number of repair batches sent back from review. Starts at 0. */
+  repairRound: NonNegativeInt,
+  /** Current main run owning parent workflow transitions. */
+  ownerRunId: Schema.NullOr(RunId),
+  /** Plan-only requests can finish after checking the plan without entering BUILD. */
+  planOnly: Schema.Boolean,
+  /** FRAME */
+  outcome: Schema.NullOr(TrimmedNonEmptyString),
+  scope: Schema.NullOr(TrimmedNonEmptyString),
+  acceptanceChecks: Schema.Array(ThreadWorkflowAcceptanceCheck),
+  /** EXPLORE */
+  designDecision: Schema.NullOr(TrimmedNonEmptyString),
+  observations: Schema.Array(TrimmedNonEmptyString),
+  /** BUILD */
+  deliverable: Schema.NullOr(TrimmedNonEmptyString),
+  workers: Schema.Array(ThreadWorkflowWorker),
+  /** Previously accepted plans satisfying the stages they already cover. */
+  acceptedPlans: Schema.Array(ThreadWorkflowAcceptedPlan),
+  /** Stages completed or satisfied by an accepted plan. */
+  satisfiedStages: Schema.Array(ThreadWorkflowCoreStage),
+  /** Review findings recorded across rounds (both blocking and non-blocking). */
+  findings: Schema.Array(ThreadWorkflowFinding),
+  /** Active blocker when `stage === "BLOCKED"`. */
+  blocker: Schema.NullOr(ThreadWorkflowBlocker),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type ThreadWorkflowState = typeof ThreadWorkflowState.Type;
+
+export const ThreadWorkflowSummary = Schema.Struct({
+  stage: ThreadWorkflowStage,
+  interruptedStage: Schema.NullOr(ThreadWorkflowCoreStage),
+  auto: Schema.Boolean,
+  repairRound: NonNegativeInt,
+  currentTask: Schema.NullOr(TrimmedNonEmptyString),
+  ownerRunId: Schema.NullOr(RunId),
+  planOnly: Schema.Boolean,
+  workerCounts: ThreadWorkflowWorkerCounts,
+  openCheckCount: NonNegativeInt,
+  passedCheckCount: NonNegativeInt,
+  totalCheckCount: NonNegativeInt,
+  /** First open (non-passed) acceptance check for status and expanded views. */
+  openCheck: Schema.NullOr(ThreadWorkflowAcceptanceCheck),
+  blocker: Schema.NullOr(ThreadWorkflowBlocker),
+  updatedAt: IsoDateTime,
+});
+export type ThreadWorkflowSummary = typeof ThreadWorkflowSummary.Type;
+
+export const ThreadWorkflowActorRole = Schema.Literals(["main", "child", "user"]);
+export type ThreadWorkflowActorRole = typeof ThreadWorkflowActorRole.Type;
+
+export const ThreadWorkflowCheckInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  description: TrimmedNonEmptyString,
+  required: Schema.optional(Schema.Boolean),
+  owner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type ThreadWorkflowCheckInput = typeof ThreadWorkflowCheckInput.Type;
+
+export const ThreadWorkflowWorkerInput = Schema.Struct({
+  workerId: TrimmedNonEmptyString,
+  scope: TrimmedNonEmptyString,
+  role: Schema.optional(TrimmedNonEmptyString),
+  status: ThreadWorkflowWorkerStatus,
+  ownerRunId: Schema.optional(Schema.NullOr(RunId)),
+});
+export type ThreadWorkflowWorkerInput = typeof ThreadWorkflowWorkerInput.Type;
+
+export const ThreadWorkflowEvidenceInput = Schema.Struct({
+  checkId: TrimmedNonEmptyString,
+  status: Schema.Literals(["passed", "failed"]),
+  evidence: TrimmedNonEmptyString,
+  owner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type ThreadWorkflowEvidenceInput = typeof ThreadWorkflowEvidenceInput.Type;
+
+export const ThreadWorkflowFindingInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  summary: TrimmedNonEmptyString,
+  category: ThreadWorkflowFindingCategory,
+  affectedCheckIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ThreadWorkflowFindingInput = typeof ThreadWorkflowFindingInput.Type;
+
+export const ThreadWorkflowAcceptedPlanInput = Schema.Struct({
+  planId: TrimmedNonEmptyString,
+  summary: Schema.optional(TrimmedNonEmptyString),
+  coveredStages: Schema.Array(ThreadWorkflowCoreStage),
+});
+export type ThreadWorkflowAcceptedPlanInput = typeof ThreadWorkflowAcceptedPlanInput.Type;
+
+export const ThreadWorkflowPhaseOperation = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("frame"),
+    outcome: TrimmedNonEmptyString,
+    scope: TrimmedNonEmptyString,
+    acceptanceChecks: Schema.Array(ThreadWorkflowCheckInput),
+    planOnly: Schema.optional(Schema.Boolean),
+    auto: Schema.optional(Schema.Boolean),
+    acceptedPlan: Schema.optional(ThreadWorkflowAcceptedPlanInput),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("explore"),
+    designDecision: TrimmedNonEmptyString,
+    observations: Schema.Array(TrimmedNonEmptyString),
+    acceptedPlan: Schema.optional(ThreadWorkflowAcceptedPlanInput),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("build"),
+    deliverable: TrimmedNonEmptyString,
+    workers: Schema.optional(Schema.Array(ThreadWorkflowWorkerInput)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("prove"),
+    evidence: Schema.Array(ThreadWorkflowEvidenceInput),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("review"),
+    findings: Schema.Array(ThreadWorkflowFindingInput),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("block"),
+    reason: TrimmedNonEmptyString,
+    resumeCondition: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resume"),
+    resolution: Schema.optional(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("complete"),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("set_auto"),
+    auto: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("accept_plan"),
+    plan: ThreadWorkflowAcceptedPlanInput,
+  }),
+]);
+export type ThreadWorkflowPhaseOperation = typeof ThreadWorkflowPhaseOperation.Type;
+
+function threadWorkflowWorkerCounts(
+  workers: ReadonlyArray<ThreadWorkflowWorker>,
+): ThreadWorkflowWorkerCounts {
+  let active = 0;
+  let completed = 0;
+  let blocked = 0;
+  for (const worker of workers) {
+    if (worker.status === "active") active += 1;
+    else if (worker.status === "completed") completed += 1;
+    else if (worker.status === "blocked") blocked += 1;
+  }
+  return {
+    active,
+    completed,
+    blocked,
+    total: workers.length,
+  };
+}
+
+export function threadWorkflowSummary(
+  state: ThreadWorkflowState | null | undefined,
+): ThreadWorkflowSummary | undefined {
+  if (state == null) return undefined;
+  let passedCheckCount = 0;
+  let openCheckCount = 0;
+  let openCheck: ThreadWorkflowAcceptanceCheck | null = null;
+  for (const check of state.acceptanceChecks) {
+    if (check.status === "passed") {
+      passedCheckCount += 1;
+    } else {
+      openCheckCount += 1;
+      if (openCheck === null) {
+        openCheck = check;
+      }
+    }
+  }
+  return {
+    stage: state.stage,
+    interruptedStage: state.interruptedStage,
+    auto: state.auto,
+    repairRound: state.repairRound,
+    currentTask: state.deliverable ?? state.outcome,
+    ownerRunId: state.ownerRunId,
+    planOnly: state.planOnly,
+    workerCounts: threadWorkflowWorkerCounts(state.workers),
+    openCheckCount,
+    passedCheckCount,
+    totalCheckCount: state.acceptanceChecks.length,
+    openCheck,
+    blocker: state.blocker,
+    updatedAt: state.updatedAt,
+  };
+}

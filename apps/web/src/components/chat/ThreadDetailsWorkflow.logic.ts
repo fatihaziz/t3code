@@ -1,0 +1,189 @@
+import {
+  threadWorkflowSummary,
+  type ThreadWorkflowAcceptanceCheck,
+  type ThreadWorkflowBlocker,
+  type ThreadWorkflowCoreStage,
+  type ThreadWorkflowStage,
+  type ThreadWorkflowState,
+  type ThreadWorkflowSummary,
+  type ThreadWorkflowWorkerCounts,
+  type TokenSaverAccountingSummary,
+} from "@t3tools/contracts";
+
+import { formatContextWindowTokens } from "../../lib/contextWindow";
+
+const WORKFLOW_CORE_STAGES: readonly ThreadWorkflowCoreStage[] = [
+  "FRAME",
+  "EXPLORE",
+  "BUILD",
+  "PROVE",
+];
+
+export type WorkflowStageStepVisual = "completed" | "current" | "blocked" | "skipped" | "upcoming";
+
+export interface WorkflowStageStepItem {
+  readonly stage: ThreadWorkflowCoreStage;
+  readonly visual: WorkflowStageStepVisual;
+}
+
+export interface WorkflowDisplayState {
+  readonly stage: ThreadWorkflowStage;
+  readonly interruptedStage: ThreadWorkflowCoreStage | null;
+  readonly auto: boolean;
+  readonly repairRound: number;
+  readonly currentTask: string | null;
+  readonly planOnly: boolean;
+  readonly workerCounts: ThreadWorkflowWorkerCounts;
+  readonly openCheckCount: number;
+  readonly passedCheckCount: number;
+  readonly totalCheckCount: number;
+  readonly openCheck: ThreadWorkflowAcceptanceCheck | null;
+  readonly acceptanceChecks: readonly ThreadWorkflowAcceptanceCheck[];
+  readonly blocker: ThreadWorkflowBlocker | null;
+  readonly steps: readonly WorkflowStageStepItem[];
+}
+
+export type TokenSaverDisplayState =
+  | { readonly kind: "empty" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "unavailable"; readonly reason: string | null }
+  | {
+      readonly kind: "zero";
+      readonly accounting: TokenSaverAccountingSummary;
+    }
+  | {
+      readonly kind: "saved";
+      readonly netSavedTokens: number;
+      readonly accounting: TokenSaverAccountingSummary;
+    }
+  | {
+      readonly kind: "negative";
+      readonly netSavedTokens: number;
+      readonly accounting: TokenSaverAccountingSummary;
+    };
+
+export function resolveStageProgressSteps(input: {
+  readonly stage: ThreadWorkflowStage;
+  readonly interruptedStage: ThreadWorkflowCoreStage | null;
+  readonly satisfiedStages?: readonly ThreadWorkflowCoreStage[];
+  readonly planOnly: boolean;
+}): readonly WorkflowStageStepItem[] {
+  const satisfied = new Set(input.satisfiedStages ?? []);
+  const activeStage: ThreadWorkflowCoreStage | null =
+    input.stage === "BLOCKED"
+      ? input.interruptedStage
+      : input.stage === "DONE"
+        ? null
+        : input.stage;
+  const activeIndex = activeStage === null ? -1 : WORKFLOW_CORE_STAGES.indexOf(activeStage);
+
+  return WORKFLOW_CORE_STAGES.map((coreStage, index) => {
+    if (input.planOnly && coreStage === "BUILD") {
+      return { stage: coreStage, visual: "skipped" };
+    }
+    if (input.stage === "DONE") {
+      return { stage: coreStage, visual: "completed" };
+    }
+    if (input.stage === "BLOCKED" && input.interruptedStage === coreStage) {
+      return { stage: coreStage, visual: "blocked" };
+    }
+    if (activeStage === coreStage) {
+      return { stage: coreStage, visual: "current" };
+    }
+    if (satisfied.has(coreStage) || (activeIndex !== -1 && index < activeIndex)) {
+      return { stage: coreStage, visual: "completed" };
+    }
+    return { stage: coreStage, visual: "upcoming" };
+  });
+}
+
+export function resolveWorkflowDisplayState(
+  workflowState: ThreadWorkflowState | null | undefined,
+  workflowSummary: ThreadWorkflowSummary | null | undefined,
+): WorkflowDisplayState | null {
+  const summary =
+    workflowState != null
+      ? (threadWorkflowSummary(workflowState) ?? null)
+      : (workflowSummary ?? null);
+  if (summary === null) {
+    return null;
+  }
+
+  const acceptanceChecks: readonly ThreadWorkflowAcceptanceCheck[] =
+    workflowState?.acceptanceChecks ?? (summary.openCheck ? [summary.openCheck] : []);
+
+  return {
+    stage: summary.stage,
+    interruptedStage: summary.interruptedStage,
+    auto: summary.auto,
+    repairRound: summary.repairRound,
+    currentTask: summary.currentTask,
+    planOnly: summary.planOnly,
+    workerCounts: summary.workerCounts,
+    openCheckCount: summary.openCheckCount,
+    passedCheckCount: summary.passedCheckCount,
+    totalCheckCount: summary.totalCheckCount,
+    openCheck: summary.openCheck,
+    acceptanceChecks,
+    blocker: summary.blocker,
+    steps: resolveStageProgressSteps({
+      stage: summary.stage,
+      interruptedStage: summary.interruptedStage,
+      ...(workflowState?.satisfiedStages ? { satisfiedStages: workflowState.satisfiedStages } : {}),
+      planOnly: summary.planOnly,
+    }),
+  };
+}
+
+export function resolveTokenSaverDisplay(input: {
+  readonly accounting: TokenSaverAccountingSummary | null | undefined;
+  readonly isPending?: boolean;
+  readonly error?: string | null;
+}): TokenSaverDisplayState {
+  const { accounting, isPending = false, error = null } = input;
+  if (accounting == null) {
+    if (isPending) {
+      return { kind: "loading" };
+    }
+    if (error !== null) {
+      return { kind: "unavailable", reason: error };
+    }
+    return { kind: "empty" };
+  }
+
+  if (accounting.status === "unavailable" || accounting.netSavedTokens === null) {
+    return {
+      kind: "unavailable",
+      reason: accounting.unavailableReason,
+    };
+  }
+
+  if (accounting.netSavedTokens === 0) {
+    return {
+      kind: "zero",
+      accounting,
+    };
+  }
+
+  if (accounting.netSavedTokens > 0) {
+    return {
+      kind: "saved",
+      netSavedTokens: accounting.netSavedTokens,
+      accounting,
+    };
+  }
+
+  return {
+    kind: "negative",
+    netSavedTokens: accounting.netSavedTokens,
+    accounting,
+  };
+}
+
+export function formatTokenSavingsAmount(value: number, locale: string | undefined): string {
+  if (!Number.isFinite(value) || value === 0) {
+    return "0";
+  }
+  const sign = value < 0 ? "-" : "";
+  return `${sign}${formatContextWindowTokens(Math.abs(value), locale)}`;
+}
