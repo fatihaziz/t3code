@@ -2,6 +2,7 @@ import stylesheet from "~/index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
@@ -1407,6 +1408,103 @@ it.each(["running", "failed", "default", "user_input", "command"] as const)(
         dispatchedCommands().some((command) => command.type === "thread.interaction-mode.set"),
       ).toBe(false);
     }
+  },
+);
+
+it.each([
+  { label: "plain-Markdown", formal: false },
+  { label: "formal proposed_plan", formal: true },
+] as const)(
+  "keeps Accept and Rethink actionable after a completed /compact run for a $label plan reply",
+  async ({ formal }) => {
+    const settled = settledPlan(`compact-${formal ? "formal" : "plain"}`, formal);
+    const compactRunId = RunId.make(`${settled.thread.id}-compact-run`);
+    const compactUserMessageId = MessageId.make(`${settled.thread.id}-compact-user`);
+    const compactAt = settled.latest.completedAt ?? settled.latest.requestedAt;
+    const compactRun = {
+      ...settled.latest,
+      id: compactRunId,
+      ordinal: 3,
+      userMessageId: compactUserMessageId,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: compactAt,
+      startedAt: compactAt,
+      completedAt: compactAt,
+    } as const;
+    const compactUser = {
+      id: TurnItemId.make(`${settled.thread.id}-compact-user-item`),
+      threadId: settled.thread.id,
+      runId: compactRunId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 6,
+      status: "completed",
+      title: null,
+      startedAt: compactAt,
+      completedAt: compactAt,
+      updatedAt: compactAt,
+      type: "user_message",
+      messageId: compactUserMessageId,
+      text: "/compact",
+      attachments: [],
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    const compaction = {
+      id: TurnItemId.make(`${settled.thread.id}-compaction-item`),
+      threadId: settled.thread.id,
+      runId: compactRunId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 7,
+      status: "completed",
+      title: null,
+      startedAt: compactAt,
+      completedAt: compactAt,
+      updatedAt: compactAt,
+      type: "compaction",
+      driver: ProviderDriverKind.make("claude"),
+      beforeTokenCount: 100_000,
+      afterTokenCount: 20_000,
+    } as const;
+    const thread: FakeThread = {
+      ...settled.thread,
+      runs: [...settled.thread.runs, compactRun],
+      items: [...settled.thread.items, compactUser, compaction],
+    };
+
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    await using _app = await mountDesktopPlanThread(thread);
+
+    await expect.element(page.getByText(/Context compacted/)).toBeVisible();
+    const accept = page.getByRole("button", { name: "Accept", exact: true });
+    const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+    await expect.element(accept).toBeVisible();
+    await expect.element(rethink).toBeVisible();
+    expect(
+      accept.element().closest("[data-timeline-row-kind]")?.getAttribute("data-timeline-row-kind"),
+    ).toBe(formal ? "proposed-plan" : "message");
+
+    await accept.click();
+    const sends = () =>
+      dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    expect(sends()[0]!).toMatchObject({ threadId: thread.id });
+    expect(sends()[0]!.sourcePlanRef).toEqual(
+      formal ? { threadId: thread.id, planId: settled.planId } : undefined,
+    );
+    expect(sends()[0]!.text).toContain(
+      `PLEASE IMPLEMENT THIS PLAN:\n${formal ? formalMarkdown : planTable}`,
+    );
   },
 );
 

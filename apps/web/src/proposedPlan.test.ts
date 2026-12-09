@@ -1,4 +1,12 @@
-import { PlanId, RunId, type OrchestrationV2Run } from "@t3tools/contracts";
+import {
+  MessageId,
+  PlanId,
+  ProviderDriverKind,
+  RunId,
+  TurnItemId,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import { stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -44,9 +52,48 @@ function fakeRun(
 ): OrchestrationV2Run {
   return {
     id: RunId.make(id),
+    userMessageId: MessageId.make(`msg-${id}`),
     status,
     delegatedCompletion,
   } as unknown as OrchestrationV2Run;
+}
+
+function fakeCompactionItem(id: string, runId: string): OrchestrationV2TurnItem {
+  return {
+    id: TurnItemId.make(id),
+    runId: RunId.make(runId),
+    type: "compaction",
+    driver: ProviderDriverKind.make("claude"),
+    status: "completed",
+  } as unknown as OrchestrationV2TurnItem;
+}
+
+function fakeUserMessageItem(
+  id: string,
+  runId: string,
+  text: string,
+  attachments: ReadonlyArray<unknown> = [],
+): OrchestrationV2TurnItem {
+  return {
+    id: TurnItemId.make(id),
+    runId: RunId.make(runId),
+    type: "user_message",
+    messageId: MessageId.make(id),
+    text,
+    attachments,
+  } as unknown as OrchestrationV2TurnItem;
+}
+
+function fakeAssistantItem(id: string, runId: string, text: string): OrchestrationV2TurnItem {
+  return {
+    id: TurnItemId.make(id),
+    runId: RunId.make(runId),
+    type: "assistant_message",
+    messageId: MessageId.make(id),
+    text,
+    streaming: false,
+    status: "completed",
+  } as unknown as OrchestrationV2TurnItem;
 }
 
 function fakeProposedPlan(id: string, runId: string, status: string) {
@@ -118,6 +165,164 @@ describe("resolveActionablePlanRun", () => {
       resolveActionablePlanRun({
         runs: [plainPlanRun],
         plans: [],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("skips single or multiple trailing completed compaction-only runs after a plain-Markdown plan", () => {
+    const planRun = fakeRun("run-1", "completed");
+    const compactRun1 = fakeRun("run-compact-1", "completed");
+    const compactRun2 = fakeRun("run-compact-2", "completed");
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, compactRun1, compactRun2],
+        plans: [],
+        turnItems: [
+          fakeUserMessageItem("user-1", "run-1", "Propose a plan"),
+          fakeAssistantItem("assistant-1", "run-1", "1. Step one"),
+          fakeUserMessageItem("msg-run-compact-1", "run-compact-1", "/compact"),
+          fakeCompactionItem("compact-1", "run-compact-1"),
+          fakeUserMessageItem("msg-run-compact-2", "run-compact-2", "/COMPACT"),
+          fakeCompactionItem("compact-2", "run-compact-2"),
+        ],
+        interactionMode: "plan",
+      }),
+    ).toBe(planRun);
+  });
+
+  it("keeps an active formal proposed_plan actionable after compaction in plan or default mode", () => {
+    const planRun = fakeRun("run-1", "completed");
+    const compactRun = fakeRun("run-compact", "completed");
+    const activePlan = fakeProposedPlan("plan-1", "run-1", "active");
+    const turnItems = [
+      fakeUserMessageItem("msg-run-compact", "run-compact", "/compact"),
+      fakeCompactionItem("compact-1", "run-compact"),
+    ];
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, compactRun],
+        plans: [activePlan],
+        turnItems,
+        interactionMode: "plan",
+      }),
+    ).toBe(planRun);
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, compactRun],
+        plans: [activePlan],
+        turnItems,
+        interactionMode: "default",
+      }),
+    ).toBe(planRun);
+  });
+
+  it("does not skip completed runs with non-compaction prompts, assistant replies, or mid-turn compaction", () => {
+    const planRun = fakeRun("run-1", "completed");
+    const normalRun = fakeRun("run-2", "completed");
+    const activePlan = fakeProposedPlan("plan-1", "run-1", "active");
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, normalRun],
+        plans: [activePlan],
+        turnItems: [
+          fakeUserMessageItem("msg-run-2", "run-2", "Continue"),
+          fakeCompactionItem("compact-2", "run-2"),
+          fakeAssistantItem("assistant-2", "run-2", "Implemented."),
+        ],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, normalRun],
+        plans: [activePlan],
+        turnItems: [
+          fakeUserMessageItem("msg-run-2", "run-2", "/compact"),
+          fakeCompactionItem("compact-2", "run-2"),
+          fakeAssistantItem("assistant-2", "run-2", "Summary reply"),
+        ],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, normalRun],
+        plans: [activePlan],
+        turnItems: [fakeCompactionItem("compact-2", "run-2")],
+        messages: [
+          {
+            id: normalRun.userMessageId,
+            runId: normalRun.id,
+            role: "user",
+            text: "Continue",
+            attachments: [],
+          },
+        ],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, normalRun],
+        plans: [activePlan],
+        turnItems: [
+          fakeUserMessageItem("msg-run-2", "run-2", "/compact", [{ name: "file.txt" }]),
+          fakeCompactionItem("compact-2", "run-2"),
+        ],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("hides plan actions while compaction is running and restores them once completed", () => {
+    const planRun = fakeRun("run-1", "completed");
+    const runningCompact = fakeRun("run-compact", "running");
+    const activePlan = fakeProposedPlan("plan-1", "run-1", "active");
+    const turnItems = [
+      fakeUserMessageItem("msg-run-compact", "run-compact", "/compact"),
+      fakeCompactionItem("compact-1", "run-compact"),
+    ];
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, runningCompact],
+        plans: [activePlan],
+        turnItems,
+        interactionMode: "plan",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [planRun, { ...runningCompact, status: "completed" }],
+        plans: [activePlan],
+        turnItems,
+        interactionMode: "plan",
+      }),
+    ).toBe(planRun);
+  });
+
+  it("still shows no plan actions after compaction when the prior turn was a non-plan reply", () => {
+    const normalReplyRun = fakeRun("run-1", "completed");
+    const compactRun = fakeRun("run-compact", "completed");
+    expect(
+      resolveActionablePlanRun({
+        runs: [normalReplyRun, compactRun],
+        plans: [],
+        turnItems: [
+          fakeUserMessageItem("user-1", "run-1", "Explain X"),
+          fakeAssistantItem("assistant-1", "run-1", "X is ..."),
+          fakeUserMessageItem("msg-run-compact", "run-compact", "/compact"),
+          fakeCompactionItem("compact-1", "run-compact"),
+        ],
         interactionMode: "default",
       }),
     ).toBeUndefined();

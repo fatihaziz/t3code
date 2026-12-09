@@ -1,6 +1,9 @@
 import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
+import { isCompactionCommandMessage } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type {
+  MessageId,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   PlanId,
@@ -119,11 +122,71 @@ const RECOVERABLE_TRAILING_RUN_STATUSES = new Set([
   "rolled_back",
 ]);
 
+interface CompactionCheckMessage {
+  readonly id: MessageId;
+  readonly runId: RunId | null;
+  readonly role: string;
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}
+
+function isCompactionOnlyRun(input: {
+  readonly run: OrchestrationV2Run;
+  readonly plans: ReadonlyArray<{
+    readonly runId: RunId | null;
+  }>;
+  readonly turnItems: ReadonlyArray<ThreadStructureTurnItem>;
+  readonly messages: ReadonlyArray<CompactionCheckMessage>;
+}): boolean {
+  if (input.plans.some((plan) => plan.runId === input.run.id)) {
+    return false;
+  }
+  let hasCompactionEvidence = false;
+  for (const item of input.turnItems) {
+    if (item.runId !== input.run.id) continue;
+    if (item.type === "compaction") {
+      hasCompactionEvidence = true;
+      continue;
+    }
+    if (item.type === "user_message") {
+      if (!isCompactionCommandMessage({ role: "user", ...item })) {
+        return false;
+      }
+      hasCompactionEvidence = true;
+      continue;
+    }
+    if (item.type === "assistant_message") {
+      if ("text" in item && typeof item.text === "string" && item.text.trim().length === 0) {
+        continue;
+      }
+      return false;
+    }
+    if (item.type === "checkpoint" || item.type === "system_notice") {
+      continue;
+    }
+    return false;
+  }
+  for (const message of input.messages) {
+    if (message.runId !== input.run.id && message.id !== input.run.userMessageId) {
+      continue;
+    }
+    if (message.role === "user") {
+      if (!isCompactionCommandMessage(message)) return false;
+      hasCompactionEvidence = true;
+      continue;
+    }
+    if (message.role === "assistant" && message.text.trim().length > 0) {
+      return false;
+    }
+  }
+  return hasCompactionEvidence;
+}
+
 /**
  * Resolves the completed run whose plan can still be accepted or rethought.
- * Trailing interrupted/failed/cancelled/rolled-back runs do not hide an earlier
- * completed plan, and an active formal proposed plan stays actionable even if
- * interactionMode switched out of Plan.
+ * Trailing delegated, recoverable, or compaction-only runs do not hide an
+ * earlier completed plan, and an active formal proposed plan stays actionable
+ * even if interactionMode switched out of Plan.
  */
 export function resolveActionablePlanRun(input: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -132,13 +195,20 @@ export function resolveActionablePlanRun(input: {
     readonly status: string;
     readonly runId: RunId | null;
   }>;
+  readonly turnItems?: ReadonlyArray<ThreadStructureTurnItem>;
+  readonly messages?: ReadonlyArray<CompactionCheckMessage>;
   readonly interactionMode: ProviderInteractionMode | null | undefined;
 }): OrchestrationV2Run | undefined {
+  const turnItems = input.turnItems ?? [];
+  const messages = input.messages ?? [];
   let latestCompleted: OrchestrationV2Run | undefined;
   for (let index = input.runs.length - 1; index >= 0; index--) {
     const run = input.runs[index]!;
     if (run.delegatedCompletion) continue;
     if (run.status === "completed") {
+      if (isCompactionOnlyRun({ run, plans: input.plans, turnItems, messages })) {
+        continue;
+      }
       latestCompleted = run;
       break;
     }

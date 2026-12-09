@@ -3574,6 +3574,8 @@ export default function ChatView(props: ChatViewProps) {
       ? resolveActionablePlanRun({
           runs: serverProjection.runs,
           plans: serverProjection.plans,
+          turnItems: serverProjection.turnItems,
+          messages: serverProjection.messages,
           interactionMode: composerInteractionMode ?? serverThread?.interactionMode,
         })
       : undefined;
