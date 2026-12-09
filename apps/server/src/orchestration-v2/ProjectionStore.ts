@@ -4,6 +4,7 @@ import {
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
+  pendingGuestConnection,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -270,6 +271,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
+  | "pendingGuestConnection"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
@@ -1408,6 +1410,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "snoozedUntil"
     | "snoozedAt"
     | "pendingGuestMessageCount"
+    | "pendingGuestConnection"
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
@@ -2191,6 +2194,7 @@ export function threadShellFromProjection(
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
+    pendingGuestConnection: pendingGuestConnection(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -2517,6 +2521,7 @@ function shellFromState(input: {
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
+    pendingGuestConnection: pendingGuestConnection(input.state.thread.guestShare),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
@@ -11085,6 +11090,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
+                  pendingGuestConnection: pendingGuestConnection(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
                       latestRunId === null || status === "idle"
@@ -11608,6 +11614,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
     const mayBeLiveSql = sql`
       t.thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE CASE WHEN json_valid(payload_json) THEN
+          json_type(payload_json, '$.guestShare.guestName') = 'text'
+          AND json_type(payload_json, '$.guestShare.approvedAt') IS NULL END
+      ) OR t.thread_id IN (
         SELECT r.thread_id FROM orchestration_v2_projection_runs r
         WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
       )
@@ -11756,6 +11767,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
+              pendingGuestConnection: pendingGuestConnection(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,

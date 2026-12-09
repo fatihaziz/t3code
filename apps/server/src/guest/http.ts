@@ -32,7 +32,11 @@ import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";
 import type { GuestUpload } from "./guestAttachments.ts";
-import { GuestShareAccessError, GuestShareService } from "./GuestShareService.ts";
+import {
+  guestSessionForShare,
+  GuestShareAccessError,
+  GuestShareService,
+} from "./GuestShareService.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
 // A file never runs as a page on this origin, whatever its bytes.
@@ -77,7 +81,9 @@ const badRequest = HttpServerResponse.json(
 );
 
 const sessionFor = (request: HttpServerRequest.HttpServerRequest, shareId: string | null) =>
-  shareId === null ? "" : (request.cookies[guestSessionCookieName(shareId)] ?? "");
+  shareId === null
+    ? ""
+    : guestSessionForShare(request.cookies[guestSessionCookieName(shareId)] ?? "", shareId);
 
 const requestedShareId = (request: HttpServerRequest.HttpServerRequest) =>
   new URLSearchParams(request.url.split("?", 2)[1] ?? "").get(GUEST_SHARE_PARAM);
@@ -163,6 +169,7 @@ const readSubmission = Effect.gen(function* () {
   const text = parts.text ?? "";
   const fields = yield* decodeSubmit({
     shareId: parts.shareId,
+    ...(parts.clientMessageId === undefined ? {} : { clientMessageId: parts.clientMessageId }),
     // Form data sends every line break as CRLF; the textarea gave the guest LF.
     text: typeof text === "string" ? text.replaceAll("\r\n", "\n") : text,
   }).pipe(Effect.option);
@@ -225,12 +232,10 @@ const sessionRoute = HttpRouter.add(
   `${GUEST_ROUTE_PREFIX}/session`,
   Effect.gen(function* () {
     const guestShares = yield* GuestShareService;
-    return yield* guestShares
-      .check(yield* sessionToken)
-      .pipe(
-        Effect.as(HttpServerResponse.empty({ status: 204, headers: NO_STORE })),
-        Effect.catchTags({ GuestShareAccessError: errorResponse }),
-      );
+    return yield* guestShares.sessionStatus(yield* sessionToken).pipe(
+      Effect.flatMap((status) => HttpServerResponse.json({ status }, { headers: NO_STORE })),
+      Effect.catchTags({ GuestShareAccessError: errorResponse }),
+    );
   }),
 );
 

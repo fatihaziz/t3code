@@ -23,19 +23,22 @@ export interface HiveEvent {
     | { kind: "tool"; from: HiveMember | null; title: string; waiting: boolean };
 }
 
+export function isNativeSwarmMember(agent: Agent): agent is HiveGroup[number] {
+  return (
+    agent.origin === "provider_native" &&
+    agent.driver === "antigravity" &&
+    !!agent.swarm &&
+    !!agent.childThreadId
+  );
+}
+
 export function swarmGroups(agents: readonly Agent[]) {
   const groups = new Map<ProviderThreadId, HiveGroup>();
   for (const agent of agents) {
-    if (
-      agent.origin !== "provider_native" ||
-      agent.driver !== "antigravity" ||
-      !agent.swarm ||
-      !agent.childThreadId
-    )
-      continue;
+    if (!isNativeSwarmMember(agent)) continue;
     const key = agent.swarm.coordinator;
     const group = groups.get(key) ?? [];
-    group.push({ ...agent, childThreadId: agent.childThreadId, swarm: agent.swarm });
+    group.push(agent);
     groups.set(key, group);
   }
   return groups;
@@ -52,7 +55,7 @@ export function workerDisplayTitle(title: string | undefined | null, threadId: T
     : undefined;
 }
 
-export function delegateHiveEvents(
+export function workerHiveEvents(
   agents: readonly OrchestrationV2Subagent[],
   workerTitle: (id: ThreadId) => string | undefined,
   agentLabel: string,
@@ -60,7 +63,7 @@ export function delegateHiveEvents(
   const events: HiveEvent[] = [];
   const numbers = new Map<ThreadId, number>();
   for (const agent of agents) {
-    if (agent.origin !== "app_owned" || !agent.childThreadId) continue;
+    if (!agent.childThreadId || isNativeSwarmMember(agent)) continue;
     const number = numbers.get(agent.childThreadId) ?? numbers.size + 1;
     numbers.set(agent.childThreadId, number);
     const name =

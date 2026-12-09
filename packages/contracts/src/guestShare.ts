@@ -11,8 +11,8 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
+ * A guest share lets one approved browser read and send messages to one thread.
+ * The thread projection holds this public state; the
  * credentials are derived from the share id with a server key and never stored.
  */
 export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ export const GUEST_RESOLVED_MESSAGE_LIMIT = 20;
 /** Files a guest can attach to one message, and their total size. */
 export const GUEST_MESSAGE_MAX_ATTACHMENTS = 4;
 export const GUEST_MESSAGE_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-/** Total size of the files in a share's waiting messages, so a guest cannot fill the disk. */
+/** Total attachment size in the share's unfinished turns and legacy pending messages. */
 export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 
 export const ThreadGuestMessageStatus = Schema.Literals(["pending", "sent", "dismissed"]);
@@ -40,22 +40,45 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+export const GuestShareRoute = Schema.Literals(["connect", "independent"]);
+export type GuestShareRoute = typeof GuestShareRoute.Type;
+
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
-  /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
+  /** Shares created before route selection always use T3 Connect. */
+  route: Schema.optionalKey(GuestShareRoute),
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   expiresAt: IsoDateTime,
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
+  approvedAt: Schema.optionalKey(IsoDateTime),
   messages: Schema.Array(ThreadGuestMessage),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
+export const PendingGuestConnection = Schema.Struct({
+  shareId: GuestShareId,
+  guestName: TrimmedNonEmptyString,
+  expiresAt: IsoDateTime,
+});
+
+export function pendingGuestConnection(share: ThreadGuestShare | null | undefined) {
+  return share?.guestName && share.approvedAt === undefined
+    ? { shareId: share.id, guestName: share.guestName, expiresAt: share.expiresAt }
+    : undefined;
+}
+
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  route: Schema.optionalKey(GuestShareRoute),
+  hostname: Schema.optionalKey(TrimmedNonEmptyString),
+  expectedShareId: Schema.optionalKey(Schema.NullOr(GuestShareId)),
+  reuseExisting: Schema.optionalKey(Schema.Boolean),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -67,6 +90,7 @@ export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
+  independent_unavailable: "The separate HTTPS guest route is unavailable.",
   thread_unavailable: "This thread cannot be shared.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
@@ -78,6 +102,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
     reason: Schema.Literals([
       "disabled",
       "connect_unavailable",
+      "independent_unavailable",
       "thread_unavailable",
       "read_failed",
       "changed",
@@ -113,6 +138,7 @@ export const GuestSubmitRequest = Schema.Struct({
       of reaching the new one. */
   shareId: GuestShareId,
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  clientMessageId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 

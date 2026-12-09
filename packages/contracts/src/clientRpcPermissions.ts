@@ -145,6 +145,15 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+    typeof input === "object" &&
+    input !== null &&
+    "type" in input &&
+    (input.type === "thread.guest-share.approve" || input.type === "thread.guest-share.close")
+  ) {
+    return [AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
+  }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];

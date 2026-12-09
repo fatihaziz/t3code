@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type ProviderInteractionMode, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -49,9 +49,13 @@ function setup() {
   state.threadActions = {};
 }
 
-function threadInput(threadId: string, branch: string) {
+function threadInput(
+  threadId: string,
+  branch: string,
+  interactionMode: ProviderInteractionMode = "default",
+) {
   const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
-  const thread = { id: ref.threadId, environmentId, branch, worktreePath: null };
+  const thread = { id: ref.threadId, environmentId, branch, worktreePath: null, interactionMode };
   return {
     routeThreadKey: scopedThreadKey(ref),
     activeThread: thread as never,
@@ -108,6 +112,7 @@ function RestoreBranchHarness(props: {
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
   readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
+  readonly sendContext?: Record<string, unknown>;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -133,7 +138,16 @@ function RestoreBranchHarness(props: {
     composerRef: {
       current: {
         focusAtEnd: props.focusComposer,
-        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: null }),
+        validateProviderInput: () => true,
+        getSendContext: () => ({
+          providerAvailable: true,
+          providerSendBlockReason: null,
+          runtimeModeCeilingDenial: undefined,
+          planModeAvailable: true,
+          interactionMode: "default",
+          selectedModelSelection: null,
+          ...props.sendContext,
+        }),
       },
     } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
@@ -164,6 +178,16 @@ function RestoreBranchHarness(props: {
         onClick={() => void lifecycle.sendStandaloneCommand("/goal clear", "Failed")}
       >
         Clear goal
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void lifecycle.sendStandaloneCommand("/swarm implement", "Failed to send message.", {
+            interactionMode: "default",
+          })
+        }
+      >
+        Accept plan
       </button>
     </>
   );
@@ -323,3 +347,82 @@ it.each([{ switchThread: false, resets: 1 }])(
     expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
   },
 );
+
+it.each([
+  {
+    name: "providerSendBlockReason",
+    sendContext: {
+      providerAvailable: false,
+      providerSendBlockReason: "Sign in to Antigravity in provider settings before sending.",
+    },
+    expectedError: "Sign in to Antigravity in provider settings before sending.",
+  },
+  {
+    name: "failureMessage fallback when providerSendBlockReason is null",
+    sendContext: {
+      providerAvailable: false,
+      providerSendBlockReason: null,
+    },
+    expectedError: "Failed to send message.",
+  },
+  {
+    name: "runtimeModeCeilingDenial",
+    sendContext: {
+      providerAvailable: true,
+      runtimeModeCeilingDenial: "Managed policy blocks this runtime mode.",
+    },
+    expectedError: "Managed policy blocks this runtime mode.",
+  },
+])("surfaces $name on blocked Plan actions", async ({ sendContext, expectedError }) => {
+  setup();
+  const dispatch = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  state.switchRef = dispatch;
+  const setThreadError = vi.fn();
+  const thread = threadInput("thread:blocked", "main", "plan");
+  await using _screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      setThreadError={setThreadError}
+      sendContext={sendContext}
+    />,
+  );
+  await page.getByRole("button", { name: "Accept plan" }).click();
+  expect(setThreadError).toHaveBeenCalledWith(thread.activeThreadId, expectedError);
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it("allows Plan action when planModeAvailable is false and persisted thread mode is plan", async () => {
+  setup();
+  const dispatch = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  state.switchRef = dispatch;
+  const setThreadError = vi.fn();
+  const thread = threadInput("thread:handoff", "main", "plan");
+  await using _screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      setThreadError={setThreadError}
+      sendContext={{
+        providerAvailable: true,
+        planModeAvailable: false,
+        interactionMode: "default",
+      }}
+    />,
+  );
+  await page.getByRole("button", { name: "Accept plan" }).click();
+  await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        threadId: thread.activeThreadId,
+        interactionMode: "default",
+        dispatchMode: "start",
+      }),
+    }),
+  );
+});

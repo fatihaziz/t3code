@@ -154,7 +154,7 @@ describe("extractKeybindingOverrides", () => {
 
     // Stripping the identical steer rules back to [] would restore default order, where
     // `composer.sendAlternate` / `composer.sendBackground` / `composer.sendAndNextThread`
-    // transform to `mod+shift+enter` later.
+    // and the shifted speed command are ordered after the first steer rule.
     expect(extracted).toBe(reorderedSteer);
     const roundTripped = mergeWithDefaultKeybindings(extracted);
     expect(roundTripped).toEqual(reorderedSteer);
@@ -220,7 +220,7 @@ describe("extractKeybindingOverrides", () => {
     );
     expect(extractKeybindingOverrides(sendAltAfterCtrlEnterSteer)).toBe(sendAltAfterCtrlEnterSteer);
 
-    // `composer.sendAndNextThread` transforms `mod+enter` -> `mod+shift+enter` when
+    // `composer.sendAndNextThread` transforms `mod+enter` -> `mod+alt+shift+enter` when
     // `composerRequiresModifier` is true and stays `mod+enter` when false.
     const defaultSendNext = DEFAULT_RESOLVED_KEYBINDINGS.find(
       (rule) => rule.command === "composer.sendAndNextThread",
@@ -231,13 +231,14 @@ describe("extractKeybindingOverrides", () => {
     expect(resolveShortcutForComposerModifier(defaultSendNext, true)).toEqual({
       ...defaultSendNext.shortcut,
       shiftKey: true,
+      altKey: true,
     });
 
-    // Re-declaring `composer.sendAndNextThread` after a custom `mod+shift+enter` rule must fall
+    // Re-declaring `composer.sendAndNextThread` after a custom `mod+alt+shift+enter` rule must fall
     // back to the full list because re-merging would invert precedence under `composerRequiresModifier`.
     const sendNextAfterShiftedOverride = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
-        { key: "mod+shift+enter", command: "script.shifted.run" },
+        { key: "mod+alt+shift+enter", command: "script.shifted.run" },
         {
           key: "mod+enter",
           command: "composer.sendAndNextThread",

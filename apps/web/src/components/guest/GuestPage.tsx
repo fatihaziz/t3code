@@ -21,7 +21,7 @@ import {
   nextEarlierHistoryContinuationBudget,
 } from "@t3tools/client-runtime/state/thread-history-merge";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, LogInIcon, PaperclipIcon, XIcon } from "lucide-react";
 import {
   useEffect,
   useReducer,
@@ -39,7 +39,7 @@ import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -106,16 +106,18 @@ function writeAwaitingRowIds(ids: ReadonlySet<GuestMessageId>) {
  * only submitting a name does, so a reload before that leaves the link usable.
  */
 function takeGuestEntry(): GuestEntry {
-  if (capturedEntry === null) {
+  const queryShare = new URLSearchParams(window.location.search).get(GUEST_SHARE_PARAM);
+  if (
+    capturedEntry === null ||
+    window.location.hash !== "" ||
+    capturedEntry.shareId !== queryShare
+  ) {
     // A malformed fragment is an invalid link, not a crash.
     let credential = "";
     try {
       credential = decodeURIComponent(window.location.hash.slice(1)).trim();
     } catch {}
-    const shareId =
-      credential !== ""
-        ? inviteShareId(credential)
-        : new URLSearchParams(window.location.search).get(GUEST_SHARE_PARAM);
+    const shareId = credential !== "" ? inviteShareId(credential) : queryShare;
     // The share stays in the URL, so a reload or bookmark finds this browser's session for it.
     window.history.replaceState(
       window.history.state,
@@ -193,31 +195,50 @@ const STATUS_LABEL: Record<ThreadGuestMessageStatus, string | Msg> = {
 /** Same column as the owner's timeline, so both views wrap text at the same width. */
 const LANE = "chat-content-lane px-4";
 
-type GuestAccess = "checking" | "session" | "name" | "none";
+type GuestAccess = "checking" | "pending" | "approved" | "name" | "offline" | "none";
 
 export function GuestPage() {
   const gt = useGT();
-  const [{ credential, shareId }] = useState(takeGuestEntry);
-  // A browser that already joined this share goes straight back in, even from the spent link.
-  // Sessions are per share, so one for another link never stands in for this one.
+  const [{ credential, shareId }, setEntry] = useState(takeGuestEntry);
   const [access, setAccess] = useState<GuestAccess>(shareId === null ? "none" : "checking");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches whether this browser already has a guest session and ignores the answer after cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the share-scoped admission endpoint until the owner decides
   useEffect(() => {
     if (shareId === null) return;
-    let live = true;
-    void fetch(`${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`)
-      .then(
-        (response): GuestAccess =>
-          response.ok ? "session" : credential !== null ? "name" : "none",
-        // Offline: an invite still needs the name form; without one, the stream reports what
-        // it finds once the network is back.
-        (): GuestAccess => (credential !== null ? "name" : "session"),
-      )
-      .then((next) => {
-        if (live) setAccess(next);
-      });
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let canRedeem = credential !== null;
+    const url = `${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`;
+    const check = async () => {
+      let next: GuestAccess = "offline";
+      try {
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+        if (response.ok) {
+          const body: unknown = await response.json();
+          if (
+            typeof body === "object" &&
+            body !== null &&
+            "status" in body &&
+            (body.status === "approved" || body.status === "pending")
+          ) {
+            next = body.status;
+            canRedeem = false;
+          }
+        } else if ([400, 401, 403, 404, 410].includes(response.status)) {
+          next = canRedeem ? "name" : "none";
+        }
+      } catch {
+        // Network loss or an unreadable response cannot establish admission.
+      }
+      if (controller.signal.aborted) return;
+      setAccess(next);
+      if (next === "pending" || next === "offline") {
+        timer = setTimeout(() => void check(), 2000);
+      }
+    };
+    void check();
     return () => {
-      live = false;
+      controller.abort();
+      clearTimeout(timer);
     };
   }, [credential, shareId]);
   // Pasting another guest link into this tab changes only the hash, which does not reload the
@@ -235,16 +256,20 @@ export function GuestPage() {
     <div className="flex h-dvh flex-col bg-background text-foreground">
       {access === "checking" ? (
         <Notice title={gt`Connecting...`} />
+      ) : access === "pending" ? (
+        <Notice title={gt`Waiting for the owner to let you in`} />
+      ) : access === "offline" ? (
+        <Notice title={gt`Reconnecting...`} />
       ) : access === "name" && credential !== null ? (
         <NameForm
           credential={credential}
           onJoined={() => {
-            // The invite is spent; a remount must open the session, not the name form again.
             capturedEntry = { credential: null, shareId };
-            setAccess("session");
+            setEntry(capturedEntry);
+            setAccess("pending");
           }}
         />
-      ) : access === "session" && shareId !== null ? (
+      ) : access === "approved" && shareId !== null ? (
         <GuestSession shareId={shareId} />
       ) : (
         <Notice
@@ -267,6 +292,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   // EventSource closes for good only on a non-200 response, which the guest routes send for a
   // missing, invalid, or ended session. Network drops reconnect on their own.
   const [rejected, setRejected] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const [historyLoad, setHistoryLoad] = useState<{
     readonly cursor: string;
@@ -321,14 +347,20 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
-    if (stream.view) document.title = stream.view.title;
-  }, [stream.view]);
+    if (!stream.view || stream.ended || rejected) return;
+    const previous = document.title;
+    document.title = stream.view.title;
+    return () => {
+      document.title = previous;
+    };
+  }, [stream.view, stream.ended, rejected]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
     const source = new EventSource(
       `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
     );
+    source.addEventListener("open", () => setReconnecting(false));
     source.addEventListener("message", (message) => {
       const event = parseGuestStreamEvent(message.data);
       if (event === null) return;
@@ -341,6 +373,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     });
     source.addEventListener("error", () => {
       if (source.readyState === EventSource.CLOSED) setRejected(true);
+      else setReconnecting(true);
     });
     return () => {
       snapshotGenRef.current += 1;
@@ -356,15 +389,23 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   if (stream.view !== null) {
     if (stream.projection === null) return <Notice title={gt`Connecting...`} />;
     return (
-      <GuestThread
-        view={stream.view}
-        projection={stream.projection}
-        awaitingRowIds={stream.awaitingRowIds}
-        historyControls={historyControls}
-      />
+      <>
+        {reconnecting ? (
+          <p
+            role="status"
+            className="bg-muted px-4 py-1 text-xs text-muted-foreground"
+          >{gt`Reconnecting...`}</p>
+        ) : null}
+        <GuestThread
+          view={stream.view}
+          projection={stream.projection}
+          awaitingRowIds={stream.awaitingRowIds}
+          historyControls={historyControls}
+        />
+      </>
     );
   }
-  if (!rejected) return <Notice title={gt`Connecting...`} />;
+  if (!rejected) return <Notice title={reconnecting ? gt`Reconnecting...` : gt`Connecting...`} />;
   return (
     <Notice
       title={gt`This link has ended or is not valid`}
@@ -375,7 +416,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
 function Notice({ title, detail }: { readonly title: string; readonly detail?: string }) {
   return (
-    <div className="m-auto flex max-w-sm flex-col gap-1 p-6 text-center">
+    <div role="status" className="m-auto flex max-w-sm flex-col gap-1 p-6 text-center">
       <p className="text-sm font-medium">{title}</p>
       {detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
     </div>
@@ -425,10 +466,14 @@ function NameForm({
         </p>
       ) : null}
       <Button type="submit" disabled={submitting || name.trim() === ""}>
-        <T context="verb, join a shared thread">Join</T>
+        <LogInIcon aria-hidden />
+        <T>Request to join</T>
       </Button>
       <p className="text-xs text-muted-foreground">
-        <T>The owner sees your name and approves each message before the agent gets it.</T>
+        <T>
+          The owner will see your name. Once they let you in, you can read the thread and message
+          the agent.
+        </T>
       </p>
     </form>
   );
@@ -624,6 +669,9 @@ function GuestComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nextFileKey = useRef(0);
   const textEdits = useRef(0);
+  const attempt = useRef<{ id: string; textEdit: number; files: ReadonlyArray<StagedFile> } | null>(
+    null,
+  );
   const { resolvedTheme } = useTheme();
   const addFiles = (added: ReadonlyArray<File>) => {
     if (added.length === 0) return;
@@ -644,8 +692,16 @@ function GuestComposer({
     setSending(true);
     const sentFiles = files;
     const sentTextEdit = textEdits.current;
+    if (
+      !attempt.current ||
+      attempt.current.textEdit !== sentTextEdit ||
+      attempt.current.files !== files
+    ) {
+      attempt.current = { id: randomUUID(), textEdit: sentTextEdit, files };
+    }
     const form = new FormData();
     form.append("shareId", shareId);
+    form.append("clientMessageId", attempt.current.id);
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
     const failure = await postGuest(
@@ -656,6 +712,7 @@ function GuestComposer({
     setError(failure);
     // Keep anything typed or attached while the request was in flight.
     if (failure === null) {
+      attempt.current = null;
       onSent();
       if (textEdits.current === sentTextEdit) setText("");
       setFiles((current) => current.filter((staged) => !sentFiles.includes(staged)));
@@ -773,9 +830,7 @@ function GuestComposer({
             {error}
           </p>
         ) : (
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
-          </p>
+          <span className="flex-1" />
         )}
         <button
           type="submit"

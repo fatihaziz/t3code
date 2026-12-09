@@ -190,11 +190,112 @@ function visit(path: string): Disposable {
 }
 
 describe("GuestPage", () => {
+  it("asks for a name, waits across reload and a network loss, then opens the approved stream", async () => {
+    using _page = visit(`/guest#${SHARE_ID}.invite`);
+    let status: "new" | "pending" | "offline" | "approved" = "new";
+    const requests: string[] = [];
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+      requests.push(String(url));
+      if (url === "/api/guest/redeem") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          credential: `${SHARE_ID}.invite`,
+          name: "Sam",
+        });
+        status = "pending";
+        return new Response(null, { status: 204 });
+      }
+      expect(url).toBe(`/api/guest/session?share=${SHARE_ID}`);
+      if (status === "offline") throw new TypeError("offline");
+      return status === "new" ? new Response(null, { status: 401 }) : Response.json({ status });
+    });
+    using stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    {
+      await using screen = await render(<GuestPage />);
+      await userEvent.fill(screen.getByRole("textbox", { name: "Your name" }), "Sam");
+      await userEvent.click(screen.getByRole("button", { name: "Request to join" }));
+      await expect.element(screen.getByText("Waiting for the owner to let you in")).toBeVisible();
+      expect(window.location.hash).toBe("");
+      expect(stream).not.toHaveBeenCalled();
+      await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+    }
+    status = "offline";
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Reconnecting...")).toBeVisible();
+    status = "pending";
+    await expect
+      .element(screen.getByText("Waiting for the owner to let you in"), { timeout: 5000 })
+      .toBeVisible();
+    expect(stream).not.toHaveBeenCalled();
+    await expect.element(screen.getByText(view.title)).not.toBeInTheDocument();
+    expect(requests.filter((url) => url.endsWith("/redeem"))).toHaveLength(1);
+    status = "approved";
+    await expect
+      .element(screen.getByRole("textbox", { name: "Message" }), { timeout: 5000 })
+      .toBeVisible();
+    expect(stream).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a pending guest outside the thread when the owner declines", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockResolvedValueOnce(Response.json({ status: "pending" }))
+      .mockResolvedValue(new Response(null, { status: 403 }));
+    using stream = vi.spyOn(window, "EventSource");
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Waiting for the owner to let you in")).toBeVisible();
+    await expect
+      .element(screen.getByText("This link has ended or is not valid"), { timeout: 5000 })
+      .toBeVisible();
+    expect(stream).not.toHaveBeenCalled();
+    await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("reuses the submission ID after a lost response and sends the next prompt with its own ID", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const posts: FormData[] = [];
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+      if (url === `/api/guest/session?share=${SHARE_ID}`)
+        return Response.json({ status: "approved" });
+      expect(url).toBe(`/api/guest/messages?share=${SHARE_ID}`);
+      posts.push(init?.body as FormData);
+      if (posts.length === 1) throw new TypeError("Response lost");
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    const send = screen.getByRole("button", { name: "Send" });
+    await userEvent.fill(composer, "First prompt");
+    await userEvent.click(send);
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Could not reach the server.");
+    await userEvent.click(send);
+    await expect.element(composer).toHaveValue("");
+    await userEvent.fill(composer, "Second prompt");
+    await userEvent.click(send);
+    await expect.element(composer).toHaveValue("");
+    expect(posts.map((p) => p.get("text"))).toEqual([
+      "First prompt",
+      "First prompt",
+      "Second prompt",
+    ]);
+    const ids = posts.map((p) => p.get("clientMessageId"));
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   it("shows the shared thread in the real timeline without opening an environment connection", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using _session = vi
       .spyOn(window, "fetch")
-      .mockImplementation(async () => new Response(null, { status: 204 }));
+      .mockImplementation(async () => Response.json({ status: "approved" }));
     using _stream = vi
       .spyOn(window, "EventSource")
       .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
@@ -227,7 +328,11 @@ describe("GuestPage", () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using fetchSpy = vi
       .spyOn(window, "fetch")
-      .mockImplementation(async () => new Response(null, { status: 204 }));
+      .mockImplementation(async (_url, init) =>
+        init?.method === "POST"
+          ? new Response(null, { status: 204 })
+          : Response.json({ status: "approved" }),
+      );
     using _stream = vi
       .spyOn(window, "EventSource")
       .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
@@ -264,7 +369,7 @@ describe("GuestPage", () => {
       .mockImplementation((url) =>
         url === `/api/guest/messages?share=${SHARE_ID}`
           ? post.promise
-          : Promise.resolve(new Response(null, { status: 204 })),
+          : Promise.resolve(Response.json({ status: "approved" })),
       );
     using _stream = vi
       .spyOn(window, "EventSource")
@@ -339,7 +444,7 @@ describe("GuestPage", () => {
           headers: { "content-type": "application/json" },
         });
       }
-      return new Response(null, { status: 204 });
+      return Response.json({ status: "approved" });
     });
     using _stream = vi
       .spyOn(window, "EventSource")

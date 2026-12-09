@@ -1,4 +1,6 @@
 import { readAloudController } from "../../speech/readAloud";
+import { findPlanReply } from "../../proposedPlan";
+import type { OrchestrationV2RunAttempt } from "@t3tools/contracts";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
@@ -248,6 +250,13 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  planTurn?:
+    | {
+        runId: RunId;
+        attempt: OrchestrationV2RunAttempt | undefined;
+        onAction: NonNullable<TimelineRowSharedState["planReply"]>["onAction"];
+      }
+    | undefined;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -391,6 +400,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
+  planTurn,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -1321,7 +1331,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  const reply =
+    planTurn && !syncing && !detailBehindShell
+      ? findPlanReply(timelineEntries, planTurn.runId, planTurn.attempt)
+      : null;
   const sharedState: TimelineRowSharedState = {
+    planReply: reply && planTurn ? { ...reply, onAction: planTurn.onAction } : undefined,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,

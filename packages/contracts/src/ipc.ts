@@ -377,6 +377,29 @@ export const NineRouterResult = Schema.Struct({
 });
 export type NineRouterResult = typeof NineRouterResult.Type;
 
+export const GuestHostSetup = Schema.Struct({
+  hostname: Schema.String.check(Schema.isMaxLength(253)),
+  credentialProject: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(255))),
+  apiToken: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
+});
+export type GuestHostSetup = typeof GuestHostSetup.Type;
+
+export const GuestHostStatus = Schema.Struct({
+  configured: Schema.Boolean,
+  hostname: Schema.NullOr(Schema.String),
+  port: Schema.NullOr(Schema.Int),
+  hosts: Schema.Array(
+    Schema.Struct({
+      hostname: Schema.String,
+      port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+      state: Schema.optionalKey(Schema.Literals(["connecting", "ready", "unavailable"])),
+    }),
+  ),
+  message: Schema.optionalKey(Schema.String),
+  errorCode: Schema.optionalKey(Schema.String),
+});
+export type GuestHostStatus = typeof GuestHostStatus.Type;
+
 export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
@@ -1270,6 +1293,10 @@ export interface DesktopBridge {
     run: (action: NineRouterAction) => Promise<NineRouterResult>;
     logs: () => Promise<readonly string[]>;
     openLogsFolder: () => Promise<void>;
+  };
+  guestHosts?: {
+    status: () => Promise<GuestHostStatus>;
+    configure: (input: GuestHostSetup) => Promise<GuestHostStatus>;
   };
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

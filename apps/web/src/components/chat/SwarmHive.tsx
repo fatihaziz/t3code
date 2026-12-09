@@ -20,7 +20,7 @@ import {
   UsersIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { environmentThreadDetails } from "../../state/threads";
 import {
@@ -46,7 +46,8 @@ import {
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { Bee, HiveComb } from "./HiveComb";
 import {
-  delegateHiveEvents,
+  isNativeSwarmMember,
+  workerHiveEvents,
   hiveEvents,
   hiveFrame,
   swarmGroups,
@@ -67,10 +68,12 @@ interface HiveProps {
 
 export function SwarmHive(props: {
   threadRef: ScopedThreadRef;
+  openRef?: Ref<() => void>;
   onPrepareSwarm?: (() => boolean) | undefined;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  useImperativeHandle(props.openRef, () => () => setOpen(true), []);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button type="button" size="xs" variant="ghost-muted" />}>
@@ -123,7 +126,7 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
   );
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
   const missing = agents.flatMap((agent) =>
-    agent.origin === "app_owned" && agent.childThreadId && !titles.has(agent.childThreadId)
+    !isNativeSwarmMember(agent) && agent.childThreadId && !titles.has(agent.childThreadId)
       ? [agent.childThreadId]
       : [],
   );
@@ -136,7 +139,7 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
       : null,
   );
   const groups = swarmGroups(agents);
-  const delegates = delegateHiveEvents(
+  const delegates = workerHiveEvents(
     agents,
     (id) => titles.get(id) ?? lookup.data?.[id],
     gt`Agent`,

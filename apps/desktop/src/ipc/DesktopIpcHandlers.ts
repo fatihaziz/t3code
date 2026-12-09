@@ -83,6 +83,7 @@ import {
 } from "./methods/snapShot.ts";
 import * as PreviewIpc from "./methods/preview.ts";
 import * as NineRouterIpc from "./methods/nineRouter.ts";
+import * as GuestHosts from "./methods/guestHosts.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
 import {
@@ -187,6 +188,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(checkForUpdate);
   yield* ipc.handle(getCliCommandState);
   yield* ipc.handle(NineRouterIpc.control);
+  yield* ipc.handle(GuestHosts.status);
+  yield* ipc.handle(GuestHosts.configure);
   yield* ipc.handle(NineRouterIpc.logs);
   yield* ipc.handle(NineRouterIpc.folder);
   yield* ipc.handle(installCliCommand);

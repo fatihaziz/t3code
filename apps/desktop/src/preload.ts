@@ -355,6 +355,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   installUpdate: (expectedVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_INSTALL_CHANNEL, expectedVersion),
   ...(clientPlatform === "win32" && {
+    ...(location.protocol === "t3code:" &&
+      location.host === "app" &&
+      !/^\/guest(?:[/.]|$)/i.test(location.pathname) && {
+        guestHosts: {
+          status: () => ipcRenderer.invoke(IpcChannels.GUEST_HOSTS_STATUS),
+          configure: (input) => ipcRenderer.invoke(IpcChannels.GUEST_HOSTS_CONFIGURE, input),
+        },
+      }),
     nineRouter: {
       run: (action) => ipcRenderer.invoke(IpcChannels.NINE_ROUTER_CHANNEL, action),
       logs: () => ipcRenderer.invoke(IpcChannels.NINE_ROUTER_LOGS_CHANNEL),

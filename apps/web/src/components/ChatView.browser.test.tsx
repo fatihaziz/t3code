@@ -1,7 +1,21 @@
 import stylesheet from "~/index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
+  PlanId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -21,6 +35,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
+  CODEX_PROVIDER,
   PROJECT_ID,
   answerRpc,
   assistantItem,
@@ -30,6 +45,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -429,6 +445,86 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it("sends the draft once at the fastest speed, then sends normally and leaves the queue head available", async () => {
+  const history = threadWithHistory("speed-shortcut", 2);
+  const head = { ...history.runs[1]!, status: "queued" as const, queueHeld: true };
+  using _environment = installFakeEnvironment([{ ...history, runs: [history.runs[0]!, head] }], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        models: CODEX_PROVIDER.models.map((model) => ({
+          ...model,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "serviceTier",
+                type: "select",
+                label: "Speed",
+                options: [
+                  { id: "default", label: "Standard", isDefault: true },
+                  { id: "priority", label: "Fast" },
+                  { id: "ultrafast", label: "Ultrafast" },
+                ],
+              },
+              {
+                id: "reasoningEffort",
+                type: "select",
+                label: "Reasoning",
+                options: [
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "ultra", label: "Ultra" },
+                ],
+              },
+            ],
+          },
+        })),
+      },
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Speed draft");
+  const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  const chord = `{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`;
+  await userEvent.keyboard(chord);
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sends()).toHaveLength(1));
+  expect(sends()[0]).toMatchObject({
+    text: "Speed draft",
+    turnSpeed: {
+      speed: { id: "serviceTier", value: "ultrafast" },
+      effort: { id: "reasoningEffort", value: "ultra" },
+    },
+  });
+  await expect.element(editor).toHaveTextContent("");
+  await userEvent.click(editor);
+  await insertText("Ordinary draft");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sends()).toHaveLength(2));
+  expect(sends()[1]?.text).toBe("Ordinary draft");
+  expect(sends()[1]?.turnSpeed).toBeUndefined();
+  expect(sends()[0]?.modelSelection).toEqual(sends()[1]?.modelSelection);
+  expect(dispatchedCommands().some((command) => command.type === "queued-run.start")).toBe(false);
+  await userEvent.click(editor);
+  await userEvent.keyboard(chord);
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "queued-run.start", runId: head.id }),
+    ),
+  );
+  expect(sends()).toHaveLength(2);
+});
+
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
@@ -550,6 +646,727 @@ it("starts a swarm from an empty Hive by prefilling the existing draft", async (
   await expect.element(editor).toHaveTextContent("/swarm Inspect this change");
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
+
+const planTable = "| Step | File |\n| --- | --- |\n| Check imports | module.ts |";
+const formalMarkdown = "# Proposed change\n\n1. Update the module.";
+
+function settledPlan(name: string, formal = false, modelSelection?: FakeThread["modelSelection"]) {
+  const history = threadWithHistory(name, 2, modelSelection);
+  const latest = history.runs[1]!;
+  const rootNodeId = NodeId.make(name + "-root");
+  const attempt = {
+    id: RunAttemptId.make(name + "-attempt"),
+    runId: latest.id,
+    rootNodeId,
+    attemptOrdinal: 1,
+    providerInstanceId: latest.providerInstanceId,
+    providerThreadId: ProviderThreadId.make(name),
+    providerTurnId: null,
+    reason: "initial",
+    status: "completed",
+    startedAt: latest.startedAt,
+    completedAt: latest.completedAt,
+    startedModes: { interactionMode: "plan", runtimeMode: "approval-required" },
+  } as const;
+  const note = {
+    ...assistantItem(history.id, latest.id, name + "-note", 3, "Checking the module."),
+    nodeId: NodeId.make(name + "-note"),
+    phase: "commentary",
+  } as const;
+  const final = {
+    ...assistantItem(history.id, latest.id, name + "-final", 4, planTable),
+    nodeId: NodeId.make(name + "-final"),
+    phase: "final_answer",
+  } as const;
+  const planId = PlanId.make(name + "-plan");
+  const proposal = {
+    ...final,
+    type: "proposed_plan",
+    id: TurnItemId.make(name + "-proposal"),
+    ordinal: 5,
+    nodeId: NodeId.make(name + "-proposal"),
+    planId,
+    markdown: formalMarkdown,
+  } as const;
+  const thread: FakeThread = {
+    ...history,
+    interactionMode: "plan",
+    runtimeMode: "approval-required",
+    runs: [history.runs[0]!, { ...latest, activeAttemptId: attempt.id }],
+    attempts: [attempt],
+    nodes: [note, final, ...(formal ? [proposal] : [])].map((item) => ({
+      id: item.nodeId,
+      threadId: history.id,
+      runId: latest.id,
+      parentNodeId: rootNodeId,
+      rootNodeId,
+      kind: item.type === "assistant_message" ? "assistant_message" : "plan",
+      status: "completed",
+      countsForRun: true,
+      providerThreadId: attempt.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: latest.startedAt,
+      completedAt: latest.completedAt,
+    })),
+    items: [...history.items.slice(0, -1), note, final, ...(formal ? [proposal] : [])],
+    plans: formal
+      ? [
+          {
+            id: planId,
+            threadId: history.id,
+            runId: latest.id,
+            nodeId: proposal.nodeId,
+            kind: "proposed_plan",
+            status: "active",
+            markdown: formalMarkdown,
+          },
+        ]
+      : [],
+  };
+  return { thread, latest, final, attempt, planId };
+}
+
+async function mountPlanThread(
+  thread: FakeThread,
+  router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] })),
+) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await router.load();
+  return render(<AppRoot router={router} />, { router: false });
+}
+
+it.each(["Accept", "Accept as Orchestrator", "Accept as Worker", "Rethink", "Feedback"] as const)(
+  "a reopened Plan reply handles %s in the current thread with the existing permissions",
+  async (action) => {
+    const native = action === "Accept as Orchestrator";
+    const formal = native || action === "Accept as Worker";
+    await using viewport = new AsyncDisposableStack();
+    const { innerWidth, innerHeight } = window;
+    viewport.defer(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1280, 800);
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const nativeModel = {
+      instanceId: ProviderInstanceId.make("opencode"),
+      model: "openai/gpt-5.4",
+    };
+    const { thread, final, planId, latest, attempt } = settledPlan(
+      "plan-" + action.replaceAll(" ", "-"),
+      formal,
+      native ? nativeModel : undefined,
+    );
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      ...(native
+        ? {
+            settings: {
+              providerInstances: { opencode: { driver: "opencode", enabled: true, config: {} } },
+            },
+            providers: [
+              {
+                ...CODEX_PROVIDER,
+                instanceId: nativeModel.instanceId,
+                driver: "opencode",
+                showInteractionModeToggle: true,
+                models: [{ ...CODEX_PROVIDER.models[0], slug: nativeModel.model }],
+                slashCommands: [{ name: "Swarm" }],
+              },
+            ],
+          }
+        : {}),
+    });
+    await using _app = await mountDesktopPlanThread(thread);
+    const accept = page.getByRole("button", { name: "Accept", exact: true });
+    const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+    const chooser = page.getByRole("button", { name: "Plan acceptance options" });
+    const hive = page.getByRole("dialog", { name: "Hive" });
+    await expect.element(rethink).toBeVisible();
+    expect(accept.elements()).toHaveLength(1);
+    expect(rethink.elements()).toHaveLength(1);
+    const row = accept.element().closest("[data-timeline-row-kind]");
+    expect(row?.getAttribute("data-timeline-row-kind")).toBe(formal ? "proposed-plan" : "message");
+    if (!formal) expect(row?.getAttribute("data-message-id")).toBe(final.messageId);
+    const editor = page.getByTestId("composer-editor");
+    await editor.click();
+    await insertText("Keep the public API");
+    if (action === "Feedback") {
+      await userEvent.keyboard("{Enter}");
+    } else {
+      using _uploads = acceptAttachmentUploads();
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "saved.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+      if (formal) {
+        const trigger = chooser.element() as HTMLButtonElement;
+        trigger.focus();
+        await userEvent.keyboard("{ArrowDown}");
+        const orchestrator = page.getByRole("menuitem", { name: /Accept as Orchestrator/ });
+        const worker = page.getByRole("menuitem", { name: "Accept as Worker" });
+        await expect.element(orchestrator).toHaveFocus();
+        if (native) await page.screenshot({ path: "__screenshots__/plan-accept-options.png" });
+        await userEvent.keyboard("{Escape}");
+        await expect.element(chooser).toHaveFocus();
+        expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(
+          false,
+        );
+        await userEvent.keyboard("{ArrowDown}");
+        await expect.element(orchestrator).toHaveFocus();
+        if (action === "Accept as Worker") {
+          await userEvent.keyboard("{ArrowDown}");
+          await expect.element(worker).toHaveFocus();
+        }
+        await userEvent.keyboard("{Enter}");
+      } else {
+        const button = (action === "Rethink" ? rethink : accept).element();
+        if (!(button instanceof HTMLButtonElement))
+          throw new Error("Expected a plan action button");
+        await act(() => {
+          button.click();
+          button.click();
+        });
+      }
+    }
+    const sends = () =>
+      dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    const message = sends()[0]!;
+    expect(message).toMatchObject({ threadId: thread.id, attachments: [] });
+    const modes = dispatchedCommands().filter(
+      (command) => command.type === "thread.interaction-mode.set",
+    );
+    expect(
+      dispatchedCommands().filter((command) => command.type === "thread.runtime-mode.set"),
+    ).toEqual([]);
+    if (action.startsWith("Accept")) {
+      const body = "PLEASE IMPLEMENT THIS PLAN:\n" + (formal ? formalMarkdown : planTable);
+      expect(message.text.endsWith(body)).toBe(true);
+      expect(message.dispatchMode.type).toBe("start_immediately");
+      if (native) expect(message.text).toBe("/Swarm " + body);
+      else if (action === "Accept") expect(message.text).toMatch(/^Use T3 Code's delegate_task/);
+      else
+        expect(message.text).toMatch(/^Implement .* in this thread without delegating this turn/);
+      expect(message.sourcePlanRef).toEqual(formal ? { threadId: thread.id, planId } : undefined);
+      expect(modes.map((command) => command.interactionMode)).toEqual(["default"]);
+      await vi.waitFor(() =>
+        expect(
+          useComposerDraftStore
+            .getState()
+            .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))?.interactionMode,
+        ).toBe("default"),
+      );
+      expect(dispatchedCommands().indexOf(modes[0]!)).toBeLessThan(
+        dispatchedCommands().indexOf(message),
+      );
+    } else {
+      expect(modes).toEqual([]);
+      expect(message.sourcePlanRef).toBeUndefined();
+      if (action === "Feedback") expect(message.text).toBe("Keep the public API");
+      else expect(message.text).toMatch(/revised plan.*do not implement/i);
+    }
+    if (action === "Accept" || native) {
+      await expect.element(hive).toBeVisible();
+      await expect.element(hive.getByText("No agents yet")).toBeVisible();
+      const agent = {
+        id: NodeId.make("observed-worker"),
+        threadId: thread.id,
+        runId: latest.id,
+        parentNodeId: attempt.rootNodeId,
+        origin: native ? ("provider_native" as const) : ("app_owned" as const),
+        createdBy: "agent" as const,
+        driver: ProviderDriverKind.make(native ? "opencode" : "codex"),
+        providerInstanceId: latest.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: ThreadId.make("observed-worker-thread"),
+        nativeTaskRef: null,
+        prompt: "",
+        title: "Check imports",
+        model: null,
+        status: "running" as const,
+        result: null,
+        startedAt: latest.requestedAt,
+        completedAt: null,
+        updatedAt: latest.requestedAt,
+      };
+      await act(() => emitThreadEvent(thread.id, { type: "subagent.updated", payload: agent }));
+      await hive.getByRole("button", { name: /Agents/ }).click();
+      await expect.element(hive.getByRole("button", { name: /Check imports/ })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await act(() =>
+        emitThreadEvent(thread.id, {
+          type: "subagent.updated",
+          payload: { ...agent, status: "completed" },
+        }),
+      );
+    }
+    await expect.element(hive).not.toBeInTheDocument();
+    if (action !== "Feedback") {
+      expect(editor.element().textContent).toContain("Keep the public API");
+      await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+    }
+  },
+);
+
+it("keeps Hive closed and the draft in Plan when acceptance is refused", async () => {
+  const { thread } = settledPlan("refused-plan", true);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using _app = await mountPlanThread(thread);
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await rejectPendingCommand("Dispatch refused.");
+  await expect.element(page.getByText("Dispatch refused.").first()).toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.interactionMode,
+  ).toBe("plan");
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+});
+
+const ANTIGRAVITY_INSTANCE_ID = ProviderInstanceId.make("antigravity");
+const ANTIGRAVITY_MODEL = "gemini-2.5-pro";
+const ANTIGRAVITY_MODEL_NAME = "Gemini 2.5 Pro";
+
+function makeAntigravityProvider(
+  authStatus: "authenticated" | "unauthenticated" = "authenticated",
+) {
+  return {
+    ...CODEX_PROVIDER,
+    instanceId: ANTIGRAVITY_INSTANCE_ID,
+    driver: "antigravity",
+    displayName: "Antigravity",
+    showInteractionModeToggle: false,
+    auth: { status: authStatus },
+    models: [
+      { ...CODEX_PROVIDER.models[0]!, slug: ANTIGRAVITY_MODEL, name: ANTIGRAVITY_MODEL_NAME },
+    ],
+    slashCommands: [{ name: "swarm" }],
+  };
+}
+
+function withCodexProviderThread(settled: ReturnType<typeof settledPlan>): FakeThread {
+  const { thread, latest, attempt } = settled;
+  return {
+    ...thread,
+    providerThreads: [
+      {
+        id: attempt.providerThreadId!,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: latest.providerInstanceId,
+        providerSessionId: null,
+        appThreadId: thread.id,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: `native-${thread.id}`,
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 2,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [],
+        contextUsage: null,
+        nativeMetadata: null,
+        goal: null,
+        createdAt: latest.requestedAt,
+        updatedAt: latest.requestedAt,
+      },
+    ],
+  };
+}
+
+async function mountDesktopPlanThread(thread: FakeThread) {
+  const stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  stack.use(await mountPlanThread(thread));
+  return stack;
+}
+
+async function switchComposerToAntigravity() {
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("Expected model picker");
+  await userEvent.click(picker);
+  await userEvent.type(page.getByPlaceholder("Search models..."), ANTIGRAVITY_MODEL_NAME);
+  await page.getByRole("option", { name: ANTIGRAVITY_MODEL_NAME, exact: false }).click();
+  await expect
+    .element(page.getByRole("button", { name: ANTIGRAVITY_MODEL_NAME, exact: false }))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+}
+
+it.each([
+  { action: "Accept" as const, formal: false },
+  { action: "Accept as Orchestrator" as const, formal: true },
+  { action: "Accept as Worker" as const, formal: true },
+  { action: "Rethink" as const, formal: false },
+])(
+  "handles %s on a Codex Plan reply after switching the composer to Antigravity",
+  async ({ action, formal }) => {
+    const settled = settledPlan("handoff-plan-" + action.replaceAll(" ", "-"), formal);
+    const thread = withCodexProviderThread(settled);
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      settings: {
+        providerInstances: {
+          antigravity: { driver: "antigravity", enabled: true, config: {} },
+        },
+      },
+      providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+    });
+    await using _app = await mountDesktopPlanThread(thread);
+    await switchComposerToAntigravity();
+
+    const editor = page.getByTestId("composer-editor");
+    await editor.click();
+    await insertText("Keep the public API");
+    using _uploads = acceptAttachmentUploads();
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([PNG], "saved.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+
+    if (formal) {
+      const chooser = page.getByRole("button", { name: "Plan acceptance options" });
+      (chooser.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{ArrowDown}");
+      const orchestrator = page.getByRole("menuitem", { name: /Accept as Orchestrator/ });
+      const worker = page.getByRole("menuitem", { name: "Accept as Worker" });
+      await expect.element(orchestrator).toHaveFocus();
+      if (action === "Accept as Worker") {
+        await userEvent.keyboard("{ArrowDown}");
+        await expect.element(worker).toHaveFocus();
+      }
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await page.getByRole("button", { name: action, exact: true }).click();
+    }
+
+    const sends = () =>
+      dispatchedCommands().filter((command) => command.type === "message.dispatch");
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    const message = sends()[0]!;
+    expect(message).toMatchObject({
+      threadId: thread.id,
+      attachments: [],
+      modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_MODEL },
+      dispatchMode: { type: "start_immediately" },
+    });
+    expect(
+      dispatchedCommands().filter((command) => command.type === "thread.runtime-mode.set"),
+    ).toEqual([]);
+    const modes = dispatchedCommands().filter(
+      (command) => command.type === "thread.interaction-mode.set",
+    );
+    const hive = page.getByRole("dialog", { name: "Hive" });
+    if (action === "Rethink") {
+      expect(modes).toEqual([]);
+      expect(message.sourcePlanRef).toBeUndefined();
+      expect(message.text).toMatch(/revised plan.*do not implement/i);
+      expect(hive.elements()).toHaveLength(0);
+    } else {
+      const body = "PLEASE IMPLEMENT THIS PLAN:\n" + (formal ? formalMarkdown : planTable);
+      expect(message.text).toBe(
+        action === "Accept as Worker"
+          ? `Implement this plan directly in this thread without delegating this turn.\n\n${body}`
+          : `/swarm ${body}`,
+      );
+      expect(message.sourcePlanRef).toEqual(
+        formal ? { threadId: thread.id, planId: settled.planId } : undefined,
+      );
+      expect(modes.map((command) => command.interactionMode)).toEqual(["default"]);
+      expect(dispatchedCommands().indexOf(modes[0]!)).toBeLessThan(
+        dispatchedCommands().indexOf(message),
+      );
+      await vi.waitFor(() =>
+        expect(
+          useComposerDraftStore
+            .getState()
+            .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))?.interactionMode,
+        ).toBe("default"),
+      );
+      if (action === "Accept as Worker") {
+        expect(hive.elements()).toHaveLength(0);
+      } else {
+        await expect.element(hive).toBeVisible();
+        await userEvent.keyboard("{Escape}");
+      }
+    }
+    expect(editor.element().textContent).toContain("Keep the public API");
+    await expect.element(page.getByRole("img", { name: "saved.png" })).toBeVisible();
+  },
+);
+
+it("exposes Accept and Rethink on a completed Antigravity plan reply", async () => {
+  const settled = settledPlan("antigravity-plan-reply", false, {
+    instanceId: ANTIGRAVITY_INSTANCE_ID,
+    model: ANTIGRAVITY_MODEL,
+  });
+  using _environment = installFakeEnvironment([settled.thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+  });
+  await using _app = await mountDesktopPlanThread(settled.thread);
+  const accept = page.getByRole("button", { name: "Accept", exact: true });
+  const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+  await expect.element(accept).toBeVisible();
+  await expect.element(rethink).toBeVisible();
+  await accept.click();
+
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sends()).toHaveLength(1));
+  expect(sends()[0]!).toMatchObject({
+    threadId: settled.thread.id,
+    modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_MODEL },
+    text: `/swarm PLEASE IMPLEMENT THIS PLAN:\n${planTable}`,
+    dispatchMode: { type: "start_immediately" },
+  });
+  expect(
+    dispatchedCommands()
+      .filter((command) => command.type === "thread.interaction-mode.set")
+      .map((command) => command.interactionMode),
+  ).toEqual(["default"]);
+  await expect.element(page.getByRole("dialog", { name: "Hive" })).toBeVisible();
+});
+
+it("keeps Hive closed and the draft in Plan when Antigravity handoff acceptance is refused", async () => {
+  const settled = settledPlan("refused-antigravity-handoff", true);
+  const thread = withCodexProviderThread(settled);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+  });
+  await using _app = await mountPlanThread(thread);
+  await switchComposerToAntigravity();
+
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await rejectPendingCommand("Dispatch refused.");
+  await expect.element(page.getByText("Dispatch refused.").first()).toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.interactionMode,
+  ).toBe("plan");
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+});
+
+it("surfaces providerSendBlockReason when an unauthenticated Antigravity destination blocks Plan acceptance", async () => {
+  const settled = settledPlan("blocked-antigravity-handoff", true);
+  const thread = withCodexProviderThread(settled);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore
+    .getState()
+    .setModelSelection(
+      threadRef,
+      { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_MODEL },
+      { explicit: true },
+    );
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider("unauthenticated")],
+  });
+  await using _app = await mountPlanThread(thread);
+  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  const blockMessage = "Sign in to Antigravity in provider settings before sending.";
+  expect(page.getByText(blockMessage).elements()).toHaveLength(0);
+
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.element(page.getByText(blockMessage).first()).toBeVisible();
+  expect(
+    dispatchedCommands().filter(
+      (command) =>
+        command.type === "message.dispatch" || command.type === "thread.interaction-mode.set",
+    ),
+  ).toEqual([]);
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+});
+
+it("stays on the new thread when an earlier plan acceptance finishes", async () => {
+  const { thread } = settledPlan("leaving-plan");
+  const other = settledPlan("next-plan").thread;
+  using _environment = installFakeEnvironment([thread, other], { acceptCommands: true });
+  const submitted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  using _rpc = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) => {
+      if (command.type === "message.dispatch") {
+        submitted.resolve();
+        return Effect.promise(() => release.promise).pipe(Effect.as({ sequence: 1 }));
+      }
+      return Effect.succeed({ sequence: 1 });
+    },
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await using _app = await mountPlanThread(thread, router);
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await submitted.promise;
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: other.id },
+    }),
+  );
+  await expect.element(page.getByText("next-plan: question 1")).toBeVisible();
+  release.resolve();
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+        ?.interactionMode,
+    ).toBe("default"),
+  );
+  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+  await expect.element(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+});
+
+it("turning Plan off dismisses reply actions without dispatching", async () => {
+  const { thread } = settledPlan("exit-plan");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await mountPlanThread(thread);
+  const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+  await expect.element(rethink).toBeVisible();
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("Expected model picker");
+  await userEvent.click(picker);
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(rethink).not.toBeInTheDocument();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+});
+
+it.each(["running", "failed", "default", "user_input", "command"] as const)(
+  "a %s turn keeps the Plan reply actions out of the timeline",
+  async (state) => {
+    const { thread, latest, attempt, final } = settledPlan("blocked-plan-" + state);
+    const fixture = { ...thread };
+    if (state === "running" || state === "failed") {
+      fixture.runs = [thread.runs[0]!, { ...thread.runs[1]!, status: state }];
+    } else if (state === "default") {
+      fixture.attempts = [
+        { ...attempt, startedModes: { ...attempt.startedModes, interactionMode: "default" } },
+      ];
+    } else {
+      const requestId = RuntimeRequestId.make(state);
+      fixture.runtimeRequests = [
+        {
+          id: requestId,
+          kind: state,
+          status: "pending",
+          nodeId: attempt.rootNodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          responseCapability: { type: "message" },
+          createdAt: latest.requestedAt,
+          resolvedAt: null,
+        },
+      ];
+      const base = {
+        ...final,
+        id: TurnItemId.make(state),
+        ordinal: 5,
+        requestId,
+        nodeId: attempt.rootNodeId,
+      };
+      fixture.items = [
+        ...thread.items,
+        state === "command"
+          ? {
+              ...base,
+              type: "approval_request",
+              requestKind: "command",
+              prompt: "Check the module?",
+            }
+          : {
+              ...base,
+              type: "user_input_request",
+              questions: [
+                {
+                  id: "q",
+                  header: "Module",
+                  question: "Which module?",
+                  options: [{ label: "Core", description: "Core module" }],
+                  multiSelect: false,
+                },
+              ],
+            },
+      ];
+    }
+    using _environment = installFakeEnvironment([fixture], { acceptCommands: true });
+    await using _app = await mountPlanThread(fixture);
+    await expect.element(page.getByText("Check imports", { exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: "Rethink", exact: true }).elements()).toHaveLength(0);
+    if (state === "user_input")
+      await expect.element(page.getByText("Which module?").first()).toBeVisible();
+    if (state === "command")
+      await expect.element(page.getByText("Check the module?").first()).toBeVisible();
+    if (state === "running") {
+      await page.getByTestId("composer-editor").click();
+      await insertText("Include the tests in the plan");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(dispatchedCommands()).toContainEqual(
+          expect.objectContaining({
+            type: "message.dispatch",
+            threadId: thread.id,
+            text: "Include the tests in the plan",
+          }),
+        ),
+      );
+      expect(
+        dispatchedCommands().some((command) => command.type === "thread.interaction-mode.set"),
+      ).toBe(false);
+    }
+  },
+);
 
 it("/plan switches the picker and sends the task in provider plan mode", async () => {
   const thread = threadWithHistory("plan-command", 1);

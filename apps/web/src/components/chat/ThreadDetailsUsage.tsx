@@ -5,19 +5,27 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
+  CHATGPT_USAGE_URL,
   type LimitPace,
   type LimitPoolWindow,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usesChatGptSharing,
 } from "@t3tools/shared/usageLimits";
+import {
+  refreshUsageLimits,
+  USAGE_LIMITS_REFRESH_INTERVAL_MS,
+} from "@t3tools/client-runtime/state/usage";
+import { useAtomValue } from "@effect/atom-react";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   updateClientSettings,
@@ -26,6 +34,9 @@ import {
 } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -36,8 +47,10 @@ import {
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -76,13 +89,29 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+  allowLocalCodex,
+}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+  readonly environmentId: EnvironmentId;
+  readonly allowLocalCodex: boolean;
+}) {
   const gt = useGT();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-  if (!resolved && quotas.length === 0) return null;
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const codex = provider?.driver === "codex" ? provider : undefined;
+  const managed = codex?.enabled && usesChatGptSharing(codex);
+  const showCli = managed && allowLocalCodex;
+  const external =
+    managed && codex.usageLimits?.externalUsage?.url === CHATGPT_USAGE_URL
+      ? codex.usageLimits.externalUsage
+      : null;
+  const accountLabel = codex?.auth.email ?? codex?.displayName;
+  const managedDescription = [accountLabel, codex?.usageLimits?.unavailable?.message]
+    .filter(Boolean)
+    .join(" · ");
+  if (!resolved && quotas.length === 0 && !showCli && !external) return null;
 
   return (
     <ThreadDetailsSection
@@ -92,6 +121,18 @@ export function ThreadDetailsUsage({
       data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+        {external ? (
+          <div className="col-span-3 flex h-6 items-center justify-between gap-2 px-2.5">
+            <SharedTooltipTrigger
+              render={<span className="truncate text-muted-foreground" tabIndex={0} />}
+              label={managedDescription}
+              side="left"
+            >
+              {external.label}
+            </SharedTooltipTrigger>
+            <ChatGptUsageButton size="micro" aria-description={managedDescription} />
+          </div>
+        ) : null}
         {resolved?.kind === "pool" ? (
           resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
         ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
@@ -102,24 +143,80 @@ export function ThreadDetailsUsage({
           />
         ) : (
           resolved &&
-          (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} />
+          ((!external && quotas.length === 0) || limitsNotice(resolved.limits) === null) && (
+            <InstanceRows limits={resolved.limits} now={now} accountLabel={accountLabel} />
           )
         )}
         {quotas.map(({ key, accountLabel, window }) => (
           <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
         ))}
+        {showCli ? (
+          <CodexCliRows
+            environmentId={environmentId}
+            source={sources.find((source) => source.kind === "codexCli")}
+            now={now}
+          />
+        ) : null}
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+function CodexCliRows({
+  environmentId,
+  source,
+  now,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly source: UsageLimitSourceSnapshot | undefined;
+  readonly now: number;
+}) {
+  const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const checkedAt = source?.checkedAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server probes the local CLI only on a limits refresh; the minute tick retries missing or stale readings while the card is open
+  useEffect(() => {
+    if (
+      phase !== "connected" ||
+      (checkedAt && Math.abs(now - Date.parse(checkedAt)) < USAGE_LIMITS_REFRESH_INTERVAL_MS)
+    )
+      return;
+    void refreshUsageLimits(
+      environmentId,
+      () => refresh({ environmentId, input: { limitsOnly: true, fresh: false } }),
+      true,
+    );
+  }, [environmentId, phase, checkedAt, now, refresh]);
+  if (!source || source.error) return null;
+  return source.quotaAccounts?.map(
+    (account) =>
+      account.windows.length > 0 && (
+        <Fragment key={account.id}>
+          <div className="col-span-3 flex min-w-0 items-center gap-2 px-2.5 pt-1 text-2xs text-muted-foreground">
+            <span className="shrink-0 font-medium">{source.label}</span>
+            <span className="truncate">{account.label}</span>
+          </div>
+          {account.windows.map((window) => (
+            <LimitRow
+              key={window.id}
+              window={window}
+              now={now}
+              accountLabel={`${source.label} · ${account.label}`}
+            />
+          ))}
+        </Fragment>
+      ),
   );
 }
 
 function InstanceRows({
   limits,
   now,
+  accountLabel,
 }: {
   readonly limits: ServerProviderUsageLimits;
   readonly now: number;
+  readonly accountLabel?: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -137,7 +234,9 @@ function InstanceRows({
       />
     );
   }
-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
+  return limits.windows.map((window) => (
+    <LimitRow key={window.id} window={window} now={now} accountLabel={accountLabel} />
+  ));
 }
 
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
@@ -472,7 +571,7 @@ function LimitRow({
 }: {
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
-  readonly accountLabel?: string;
+  readonly accountLabel?: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();

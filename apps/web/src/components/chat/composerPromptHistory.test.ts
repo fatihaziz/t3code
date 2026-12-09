@@ -1,5 +1,6 @@
 import { ScheduledTaskId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import { planImplementationPrompt } from "../../proposedPlan";
 
 import {
   buildComposerPromptHistoryEntries,
@@ -24,6 +25,18 @@ function forward(position: ComposerPromptHistoryPosition | null, currentPrompt: 
 }
 
 describe("recallableComposerPrompt", () => {
+  it("omits generated plan acceptances and keeps ordinary typed commands", () => {
+    const plan = "Map the routes\n\n1. Update tests.";
+    for (const text of [
+      "PLEASE IMPLEMENT THIS PLAN:\n" + plan,
+      planImplementationPrompt("orchestrator", plan, []),
+      planImplementationPrompt("orchestrator", plan, [{ name: "Swarm" }]),
+      planImplementationPrompt("worker", plan, []),
+    ])
+      expect(recallableComposerPrompt(text)).toBe("");
+    expect(recallableComposerPrompt("/swarm Map the routes")).toBe("/swarm Map the routes");
+  });
+
   it("removes canonical references without restoring dangling chips", () => {
     const sent =
       "Look at [Terminal](t3-context://v1/terminal/term-1) please\n    indented  code\n![image](t3-context://v1/image/img-1)";

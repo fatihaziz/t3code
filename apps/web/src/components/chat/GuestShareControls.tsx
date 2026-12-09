@@ -1,24 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
+import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  pendingGuestMessageCount,
   type ChatAttachment,
   type GuestMessageId,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, LinkIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Checkbox } from "../ui/checkbox";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadProjection } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
+import { environmentPresentations } from "~/state/presentation";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -39,6 +46,8 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
+import { GuestAdmissionActions } from "./GuestAdmission";
+import { canManageGuestShare, useCanManageGuestShare } from "./guestShareAvailability";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialogThreadAtom } from "./guestShareDialogState";
 
@@ -58,6 +67,8 @@ export function GuestShareDialogHost() {
   );
 }
 
+const guestRoutePreference = Schema.NullOr(Schema.String);
+
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
@@ -72,7 +83,33 @@ function GuestShareDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const activeShare = useThreadGuestShare(threadRef);
+  const thread = useQuietThreadProjection(threadRef)?.projection.thread;
+  const activeShare = thread?.guestShare ?? null;
+  const config = useAtomValue(environmentPresentations.serverConfigsAtom).get(
+    threadRef.environmentId,
+  );
+  const origins =
+    config?.independentGuestOrigins ??
+    (config?.independentGuestOrigin ? [config.independentGuestOrigin] : []);
+  const connectAllowed = managedCapabilityDenial(config?.managedPolicy, "connect") === undefined;
+  const routes = [...origins, ...(connectAllowed ? ["connect"] : [])];
+  const [preference, setPreference] = useLocalStorage(
+    `t3.guest-route.${JSON.stringify([threadRef.environmentId, thread?.projectId])}`,
+    null,
+    guestRoutePreference,
+  );
+  const [picked, setPicked] = useState<string | null>(null);
+  const currentRoute = activeShare
+    ? activeShare.route === "independent"
+      ? `https://${activeShare.host}`
+      : "connect"
+    : null;
+  const selected =
+    [picked, currentRoute, preference].find((value) => value && routes.includes(value)) ??
+    routes[0];
+  const [replaceId, setReplaceId] = useState<string | null>(null);
+  const pending = activeShare?.messages.some((message) => message.status === "pending") ?? false;
+  const expired = useDeadlinePassed(activeShare ? Date.parse(activeShare.expiresAt) : null);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
@@ -88,14 +125,26 @@ function GuestShareDialog({
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
 
-  const create = async () => {
+  const create = async (reuse = false) => {
+    const route = reuse ? currentRoute : selected;
+    if (!thread || !route || !routes.includes(route)) return;
+    if (activeShare && !reuse && replaceId !== activeShare.id) {
+      setReplaceId(activeShare.id);
+      return;
+    }
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: {
+        threadId: threadRef.threadId,
+        expectedShareId: activeShare?.id ?? null,
+        ...(reuse ? { reuseExisting: true } : {}),
+        ...(route === "connect" ? {} : { route: "independent", hostname: new URL(route).host }),
+      },
     });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url });
+      void copyToClipboard(result.value.url);
       return;
     }
     if (isAtomCommandInterrupted(result)) {
@@ -123,12 +172,39 @@ function GuestShareDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
+              Once you allow the guest to join, they can see the thread, including command output
+              and the agent&apos;s reasoning, and send messages directly to the agent.
             </T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {state.status !== "created" && routes.length > 0 && (
+            <div className="mb-3 space-y-2">
+              <Select value={selected ?? null} onValueChange={setPicked}>
+                <SelectTrigger aria-label={gt`Guest hostname`}>
+                  <SelectValue>
+                    {selected === "connect" ? "T3 Connect" : selected?.slice(8)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {routes.map((origin) => (
+                    <SelectItem key={origin} value={origin}>
+                      {origin === "connect" ? "T3 Connect" : new URL(origin).host}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              {thread?.projectId && (
+                <label className="flex items-center gap-2 text-xs">
+                  <Checkbox
+                    checked={preference === selected}
+                    onCheckedChange={(value) => setPreference(value ? (selected ?? null) : null)}
+                  />
+                  <T>Use this route by default for this project</T>
+                </label>
+              )}
+            </div>
+          )}
           {state.status === "created" ? (
             <div className="flex items-center gap-2">
               <Input
@@ -144,10 +220,41 @@ function GuestShareDialog({
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
+              {activeShare !== null ? (
+                <GuestShareStatus share={activeShare} />
+              ) : (
+                gt`The link works once and expires in 24 hours.`
+              )}
             </p>
+          )}
+          {activeShare && state.status !== "created" && (
+            <div className="mt-2 space-y-2 text-sm">
+              {pending ? (
+                <p>
+                  <T>Resolve the waiting messages before replacing the link.</T>
+                </p>
+              ) : replaceId === activeShare.id ? (
+                <p>
+                  <T>Replacing the link ends the current guest session.</T>
+                </p>
+              ) : null}
+              <GuestShareOwnerActions threadRef={threadRef} share={activeShare} />
+              {config?.independentGuestOrigins &&
+                !expired &&
+                activeShare.guestName === null &&
+                currentRoute &&
+                routes.includes(currentRoute) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canCreate || state.status === "creating"}
+                    onClick={() => void create(true)}
+                  >
+                    <CopyIcon />
+                    <T>Copy existing link</T>
+                  </Button>
+                )}
+            </div>
           )}
           {state.status === "failed" ? (
             <p role="alert" className="text-destructive text-xs">
@@ -155,7 +262,7 @@ function GuestShareDialog({
             </p>
           ) : null}
         </DialogPanel>
-        <DialogFooter>
+        <DialogFooter aria-busy={state.status === "creating"}>
           {state.status === "created" ? (
             <Button size="sm" onClick={onClose}>
               <T context="button that closes the dialog">Done</T>
@@ -170,13 +277,28 @@ function GuestShareDialog({
               >
                 <T>Cancel</T>
               </Button>
-              <Button
-                size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
-              >
-                {state.status === "creating" ? gt`Creating...` : gt`Create link`}
-              </Button>
+              {selected && (
+                <Button
+                  size="sm"
+                  onClick={() => void create()}
+                  disabled={
+                    !thread ||
+                    !canCreate ||
+                    !routes.includes(selected) ||
+                    pending ||
+                    state.status === "creating"
+                  }
+                >
+                  <LinkIcon />
+                  {state.status === "creating"
+                    ? gt`Creating...`
+                    : activeShare
+                      ? replaceId === activeShare.id
+                        ? gt`Confirm replacement`
+                        : gt`Replace link`
+                      : gt`Generate link`}
+                </Button>
+              )}
             </>
           )}
         </DialogFooter>
@@ -188,31 +310,58 @@ function GuestShareDialog({
 /** Header status for a shared thread, with the way to end the share. */
 export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const share = useThreadGuestShare(threadRef);
-  const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
-    label: "stop guest share",
-  });
-  const [closing, setClosing] = useState(false);
-  if (share === null) return null;
+  if (!share) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 text-muted-foreground text-xs">
       <UserIcon aria-hidden className="size-3.5" />
       <GuestShareStatus share={share} />
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        disabled={closing}
-        onClick={async () => {
-          setClosing(true);
-          await closeGuestShare({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId },
-          });
-          setClosing(false);
-        }}
-      >
-        <T>Stop sharing</T>
-      </Button>
+      <GuestShareOwnerActions threadRef={threadRef} share={share} />
     </div>
+  );
+}
+
+function GuestShareOwnerActions({
+  threadRef,
+  share,
+}: {
+  threadRef: ScopedThreadRef;
+  share: ThreadGuestShare;
+}) {
+  const canManage = useCanManageGuestShare(threadRef.environmentId);
+  const closeGuestShare = useOrchestrationCommand(
+    threadEnvironment.closeGuestShare,
+    { label: "stop guest share" },
+    canManageGuestShare,
+  );
+  const [closing, setClosing] = useState(false);
+  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  if (!canManage) return null;
+  if (!expired && share.guestName !== null && !share.approvedAt) {
+    return (
+      <GuestAdmissionActions
+        {...threadRef}
+        shareId={share.id}
+        expiresAt={share.expiresAt}
+        waitingCount={pendingGuestMessageCount(share)}
+      />
+    );
+  }
+  return (
+    <Button
+      size="xs"
+      variant="ghost-muted"
+      disabled={closing}
+      onClick={async () => {
+        setClosing(true);
+        await closeGuestShare({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, expectedShareId: share.id },
+        });
+        setClosing(false);
+      }}
+    >
+      <T>Stop sharing</T>
+    </Button>
   );
 }
 
@@ -230,15 +379,16 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   return (
     <span>
       {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
+        ? share.approvedAt
+          ? gt`${{ guestName: share.guestName }} is a guest`
+          : gt`${{ guestName: share.guestName }} is waiting to join`
         : gt`Guest link active`}
     </span>
   );
 }
 
 /**
- * A guest's messages wait at the end of the timeline until the owner sends or dismisses each one.
- * Sent ones then show in the timeline as normal user messages with the guest's name.
+ * Keep earlier proposals visible until the owner admits the guest or dismisses the proposal.
  */
 export function GuestPendingMessages({
   threadRef,
@@ -338,14 +488,16 @@ export function GuestPendingMessages({
                 >
                   <T>Dismiss</T>
                 </Button>
-                <Button
-                  size="xs"
-                  disabled={busy}
-                  aria-label={gt`Send message from ${{ guestName }}`}
-                  onClick={() => void resolve(message.id, "send")}
-                >
-                  <T>Send</T>
-                </Button>
+                {share.approvedAt ? (
+                  <Button
+                    size="xs"
+                    disabled={busy}
+                    aria-label={gt`Send message from ${{ guestName }}`}
+                    onClick={() => void resolve(message.id, "send")}
+                  >
+                    <T>Send</T>
+                  </Button>
+                ) : null}
               </div>
             ) : null}
           </li>

@@ -13,10 +13,20 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  GitForkIcon,
+  NetworkIcon,
+  ReplyIcon,
+  RotateCcwIcon,
+  UserIcon,
+} from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
+import { Group, GroupSeparator } from "../ui/group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
@@ -31,6 +41,56 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+function PlanReplyActions({ rowId }: { rowId: string }) {
+  const { planReply } = use(TimelineRowCtx);
+  const gt = useGT();
+  if (planReply?.rowId !== rowId) return null;
+  const orchestrate = () => planReply.onAction("orchestrator", planReply);
+  const orchestratorLabel = gt`Accept as Orchestrator`;
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      <Group aria-label={gt`Plan acceptance options`}>
+        <Button type="button" size="sm" title={orchestratorLabel} onClick={orchestrate}>
+          <CheckIcon aria-hidden="true" />
+          <T>Accept</T>
+        </Button>
+        <GroupSeparator />
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button type="button" size="icon-sm" aria-label={gt`Plan acceptance options`} />
+            }
+          >
+            <ChevronDownIcon aria-hidden="true" />
+          </MenuTrigger>
+          <MenuPopup align="end" width="content">
+            <MenuItem onClick={orchestrate}>
+              <NetworkIcon aria-hidden="true" />
+              {orchestratorLabel}
+              <span className="ms-auto ps-2 text-xs text-muted-foreground">
+                <T>Default</T>
+              </span>
+            </MenuItem>
+            <MenuItem onClick={() => planReply.onAction("worker", planReply)}>
+              <UserIcon aria-hidden="true" />
+              <T>Accept as Worker</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </Group>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => planReply.onAction("rethink", planReply)}
+      >
+        <RotateCcwIcon aria-hidden="true" />
+        <T>Rethink</T>
+      </Button>
+    </div>
+  );
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -91,6 +151,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        <PlanReplyActions rowId={row.id} />
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
@@ -375,6 +436,7 @@ export function ProposedPlanTimelineRow({
           listRef: ctx.listRef,
         }}
       />
+      <PlanReplyActions rowId={row.id} />
     </div>
   );
 }

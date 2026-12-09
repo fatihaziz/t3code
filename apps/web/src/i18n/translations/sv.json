@@ -1,4 +1,52 @@
 {
+  "240f88bb3594aec3": "Acceptera som samordnare",
+  "c7f629c7f4dcebc3": "Alternativ för att acceptera planen",
+  "affaa9baf4210546": "Standard",
+  "5b9ff2bfebfc4344": "Acceptera som utförare",
+  "1ce32298d5826604": "Ompröva",
+  "8b8af3c34a43e219": [["guestName"], " vill gå med i ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " väntar på att få gå med"],
+  "efe7838e919d703a": "När du släpper in gästen kan gästen läsa tråden, inklusive utdata från kommandon och agentens resonemang, och skicka meddelanden direkt till agenten.",
+  "5bb44a80ca813e83": "Hantera de väntande meddelandena innan du ersätter länken.",
+  "c57fc99eb9c18745": "Väntar på att ägaren ska släppa in dig",
+  "a3bc41bed97ac579": "Be om att få gå med",
+  "b96b129301e33698": "Ägaren ser ditt namn. När du blir insläppt kan du läsa tråden och skriva till agenten.",
+  "71a4d5b465450bea": "Logga in på T3 Connect för att dela en tråd. När du släpper in en gäst kan gästen följa tråden och skriva direkt till agenten.",
+  "b5b906abc9376a2b": [
+    "När du släpper in en gäst kan gästen följa tråden och skriva direkt till agenten. Logga in på T3 Connect och länka den här datorn under",
+    " ",
+    { "t": "Link", "i": 1, "c": "Delning och åtkomst" },
+    ". Om du stänger av det stoppas alla gästlänkar."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tillåt och skicka ", ["count"], " väntande meddelande"],
+        "other": ["Tillåt och skicka ", ["count"], " väntande meddelanden"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Tillåt",
+  "b3b64259d6648e1d": "Avböj",
+  "ff96685beb22bae8": "Värdnamn för gäster",
+  "0cee0cefb270b3f9": "Bekräfta byte",
+  "a99d0703887d1c7b": "Ersätt länk",
+  "3d00c88d6589d315": "Skapa länk",
+  "4658ab51282de2b9": "Använd den här anslutningen som standard för projektet",
+  "f83c1b4c0d9c17c4": "Om du ersätter länken avslutas den aktuella gästsessionen.",
+  "e3af35af3aed4bb5": "Kopiera befintlig länk",
+  "7d351f2e006182b8": "Cloudflare-värdnamn för gäster",
+  "8802cb5a47247ea1": "Använd dessa värdnamn för gästlänkar som delar en enskild tråd.",
+  "620a6f8c1f32b53c": "Det gick inte att konfigurera värdnamnet för gäster.",
+  "06093982f3e55398": "Konfigurerar…",
+  "397b3838b2821b73": "Konfigurera värdnamn",
+  "c03028b840782776": "Värdnamn för gäster",
+  "cecb53f85ea6cab0": "Ange ett värdnamn utan protokoll, port eller sökväg.",
+  "b56db9d0ec138e07": "Projekt för autentiseringsuppgifter",
+  "c8a87ddc7d59a982": "API-token för Cloudflare",
+  "16e52b0501c6f2a1": "Det gick inte att nå det lokala hjälpprogrammet för gästvärdar.",
   "153dca26049e2574": "Klar",
   "8a1f9bbe21d7c3c8": "Föregående",
   "5eb8c8980296dbfb": "Nästa",
@@ -9801,7 +9849,6 @@
   "ff14af278ec777a8": ["Avvisa meddelande från ", ["guestName"]],
   "8f08cbfce09b2162": ["Skicka meddelande från ", ["guestName"]],
   "1b8e5125412bfefb": "Dela med gäst",
-  "356ec2ce33231586": "Gästen ser tråden som du gör, inklusive kommandoutdata och agentens resonemang. Varje meddelande gästen skickar väntar på dig.",
   "abd89e9eefedf11b": "Klar",
   "18d166056c1ab6ff": "Sluta dela",
   "7a2d510eac9e4587": "Gästlänken har gått ut",
@@ -12623,9 +12670,6 @@
   "9d6809340878123a": "Filer att bifoga",
   "da213f610a6cea88": "Skicka",
   "cca4308fd3271348": "Gå med i en delad tråd",
-  "5ff008032f77bf33": "Gå med",
-  "bbdf85f06b8cc315": "Ägaren ser ditt namn och godkänner varje meddelande innan agenten får det.",
-  "dc1543f009a27f50": "Ägaren godkänner varje meddelande",
   "adbd941b0bcc0657": [["hours"], " h kvar"],
   "ef237bd6b17dbad7": [["minutes"], " min kvar"],
   "9c9580fffa6eb6c2": ["Bifoga upp till ", ["count"], " filer i ett meddelande."],
@@ -17368,7 +17412,6 @@
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
-  "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "8d64869059ad6f90": "Gästlänkar",
   "1c1929d5704758d3": "Länkade miljöer",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
@@ -17386,16 +17429,6 @@
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "c883c4e2a030429c": "De valda datorerna använder olika lägen för återkoppling från agenter.",
   "81db114dcfa23e26": "Återkoppling från agenter",
-  "ec7623deed751c05": [
-    "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Kräver T3 Connect: logga in och länka den här datorn under",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Delning och åtkomst"
-    },
-    ". Om du stänger av det stoppas alla gästlänkar."
-  ],
   "bff0033ea41eb38e": [
     "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
     " ",
@@ -18969,17 +19002,18 @@
   "67684646fd3d0740": "Ta även med färdigheter i kommandomenyn /. Färdigheter visas alltid när du skriver $.",
   "5330d83faeb09d76": "Återställ färdigheter i snedstrecksmenyn till standard",
   "35e215c75ee4d42c": "Uppföljningar",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Skicka den här turen med högsta hastighet",
+  "3333894194152db9": [
     "Köa uppföljningar medan agenten körs eller styr om den pågående körningen. Tryck ",
     ["modifier"],
     " + Enter för promptar på en rad eller ",
     ["modifier"],
-    " + Shift + Enter för promptar på flera rader för att göra tvärtom för ett meddelande."
+    " + Alt + Shift + Enter för promptar på flera rader för att göra tvärtom för ett meddelande."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Köa uppföljningar medan agenten körs eller styr om den pågående körningen. Tryck ",
     ["modifier"],
-    " + Shift + Enter för att göra tvärtom för ett meddelande."
+    " + Alt + Shift + Enter för att göra tvärtom för ett meddelande."
   ],
   "8c117d69555d4a8d": [
     "Köa uppföljningar medan agenten körs eller styr om den pågående körningen. Tryck ",

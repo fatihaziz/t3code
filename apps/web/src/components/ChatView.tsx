@@ -1,6 +1,6 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -355,6 +355,7 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
+import { planImplementationPrompt, type PlanReply, type PlanReplyAction } from "../proposedPlan";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -594,6 +595,7 @@ export default function ChatView(props: ChatViewProps) {
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
+  const openHiveRef = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
@@ -765,6 +767,9 @@ export default function ChatView(props: ChatViewProps) {
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
+  );
+  const composerInteractionMode = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.interactionMode,
   );
   const composerActiveProvider = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.activeProvider ?? null,
@@ -3483,6 +3488,64 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
+  const composerSendBlockReason = !canOperateThread
+    ? gt`This connection cannot change threads.`
+    : ((missingWorkspace && !queuedRunEdit.isEditing ? gt`Workspace folder missing` : null) ??
+      threadHandoffSendBlockReason(activeThreadShell, messages) ??
+      (isEnvironmentChanging
+        ? gt`Preparing machine`
+        : isRevertingCheckpoint
+          ? gt`Rewinding conversation`
+          : feedbackUploading
+            ? gt`Sending feedback`
+            : threadDetailLoading
+              ? gt`Messages loading`
+              : worktreeSetupBlocksSend
+                ? gt`Preparing worktree`
+                : projectCloneSendBlockReason));
+  const planRun =
+    (composerInteractionMode ?? serverThread?.interactionMode) === "plan" &&
+    composerSendBlockReason === null &&
+    composerMounted &&
+    clientSettingsHydrated &&
+    threadStatus === "live" &&
+    !isWorking &&
+    !isResuming &&
+    !activeEnvironmentUnavailable &&
+    !composerSendHeld &&
+    !queuedRunEdit.isEditing &&
+    !pendingApprovals.length &&
+    !pendingUserInputs.length &&
+    !activeThreadShell?.hasPendingApprovals &&
+    !activeThreadShell?.hasPendingUserInput &&
+    activeLatestRun?.status === "completed" &&
+    activeActivityRun?.status === "completed"
+      ? serverProjection?.runs.find(
+          (run) => run.id === activeLatestRun.runId && !run.delegatedCompletion,
+        )
+      : undefined;
+  const onPlanAction = (action: PlanReplyAction, reply: PlanReply) => {
+    if (!planRun) return;
+    const sendContext = composerRef.current?.getSendContext();
+    if (!sendContext) return;
+    if (action !== "rethink") {
+      void sendStandaloneCommand(
+        planImplementationPrompt(action, reply.markdown, sendContext.providerSlashCommands),
+        m(msg("Failed to send message.")),
+        {
+          interactionMode: "default",
+          ...(action === "orchestrator" ? { onSuccess: () => openHiveRef.current?.() } : {}),
+          ...(reply.planId ? { planId: reply.planId } : {}),
+        },
+      );
+    } else {
+      void sendStandaloneCommand(
+        "Rethink the plan above and propose a revised plan. Stay in Plan mode and do not implement it.",
+        m(msg("Failed to send message.")),
+        { interactionMode: "plan" },
+      );
+    }
+  };
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3919,6 +3982,7 @@ export default function ChatView(props: ChatViewProps) {
   const hiveControl = isServerThread ? (
     <SwarmHive
       key={scopedThreadKey(routeThreadRef)}
+      openRef={openHiveRef}
       threadRef={routeThreadRef}
       onPrepareSwarm={
         composerMounted &&
@@ -4054,6 +4118,17 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  planTurn={
+                    planRun
+                      ? {
+                          runId: planRun.id,
+                          attempt: serverProjection?.attempts.find(
+                            (attempt) => attempt.id === planRun.activeAttemptId,
+                          ),
+                          onAction: onPlanAction,
+                        }
+                      : undefined
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4315,25 +4390,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
-                                sendDisabledReason={
-                                  !canOperateThread
-                                    ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
-                                        ? gt`Workspace folder missing`
-                                        : null) ??
-                                      threadHandoffSendBlockReason(activeThreadShell, messages) ??
-                                      (isEnvironmentChanging
-                                        ? gt`Preparing machine`
-                                        : isRevertingCheckpoint
-                                          ? gt`Rewinding conversation`
-                                          : feedbackUploading
-                                            ? gt`Sending feedback`
-                                            : threadDetailLoading
-                                              ? gt`Messages loading`
-                                              : worktreeSetupBlocksSend
-                                                ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
-                                }
+                                sendDisabledReason={composerSendBlockReason}
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0

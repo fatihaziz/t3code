@@ -109,6 +109,50 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     );
   });
 
+  it.effect(
+    "loads a separate HTTPS guest listener only from this T3 home's valid operator configuration",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const stateDir = path.join(baseDir, "userdata");
+        yield* fs.makeDirectory(stateDir);
+        const config = resolveServerConfig(
+          { ...minimalWebFlags(baseDir), port: Option.some(3773) },
+          Option.none(),
+          { prepareDirectories: false },
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              NetService.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ),
+          ),
+        );
+        assert.isUndefined((yield* config).independentGuest);
+        const filename = path.join(stateDir, "guest-ingress.json");
+        for (const [origin, port] of [
+          ["http://guest.example", 4343],
+          ["https://guest.example/owner", 4343],
+          ["https://user@guest.example", 4343],
+          ["https://guest.example", 3773],
+          ["https://guest.example", 0],
+        ] as const) {
+          yield* fs.writeFileString(filename, JSON.stringify({ origin, port }));
+          assert.isUndefined((yield* config).independentGuest);
+        }
+        yield* fs.writeFileString(
+          filename,
+          JSON.stringify({ origin: "https://guest.example:8443", port: 43771 }),
+        );
+        assert.deepEqual((yield* config).independentGuest, {
+          origin: "https://guest.example:8443",
+          port: 43771,
+        });
+      }),
+  );
+
   it.effect("keeps stale records and supervised startup out of the manual launch preflight", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -190,6 +190,8 @@ export function isAutoSettlementCandidate(
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
   // A guest is waiting on the owner; settling would hide the Request.
+  if (thread.pendingGuestConnection && Date.parse(thread.pendingGuestConnection.expiresAt) > nowMs)
+    return false;
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
@@ -209,12 +211,15 @@ export function isSnoozed(
     | "status"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
+    | "pendingGuestConnection"
   >,
   nowMs: number,
 ): boolean {
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
   // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
+  if (thread.pendingGuestConnection && Date.parse(thread.pendingGuestConnection.expiresAt) > nowMs)
+    return false;
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = toMillis(thread.snoozedAt);
   if (

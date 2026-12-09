@@ -1,4 +1,5 @@
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type { ComposerTaskCommand } from "./components/chat/composerTaskCommand";
 import type {
   AssistantCitation,
@@ -28,7 +29,23 @@ import {
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | ComposerTaskCommand;
-export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
+export type ComposerSubmissionIntent =
+  | "foreground"
+  | "background"
+  | "next"
+  | "alternate"
+  | "fastest";
+
+export function fastestSendModifiers(
+  event: Pick<ShortcutEventLike, "shiftKey" | "ctrlKey" | "metaKey" | "altKey">,
+  platform: string,
+) {
+  return (
+    event.shiftKey &&
+    !event.altKey &&
+    (isMacPlatform(platform) ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+  );
+}
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
@@ -91,6 +108,7 @@ export function composerSubmissionIntentForKey(input: {
       : {
           matchCommand: (candidate) =>
             candidate === "composer.sendAlternate" ||
+            candidate === "composer.sendFastest" ||
             candidate === "composer.sendBackground" ||
             candidate === "composer.sendAndNewThread" ||
             candidate === "composer.sendAndNextThread",
@@ -105,6 +123,7 @@ export function composerSubmissionIntentForKey(input: {
     }),
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
+  if (command === "composer.sendFastest") return "fastest";
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
   if (command === "composer.sendAndNextThread" && !input.isDraftThread) return "next";

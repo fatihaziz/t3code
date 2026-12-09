@@ -59,6 +59,74 @@ type ComposerTraitsTarget = {
   includePlanAgent?: boolean | undefined;
 };
 
+export function composerFastestSpeed(
+  provider: ProviderDriverKind,
+  model: string,
+  models: ReadonlyArray<ServerProviderModel>,
+) {
+  const { optionDescriptors } = getProviderModelCapabilities(models, model, provider);
+  for (const descriptor of optionDescriptors ?? []) {
+    if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
+      return { icon: "fast", option: { id: "fastMode", value: true } } as const;
+    }
+    if (descriptor.id === "serviceTier" && descriptor.type === "select") {
+      for (const label of ["Ultrafast", "Fast"] as const) {
+        const tier = descriptor.options.find((option) => option.label === label);
+        if (tier)
+          return {
+            icon: label === "Ultrafast" ? "ultrafast" : "fast",
+            option: { id: "serviceTier", value: tier.id },
+          } as const;
+      }
+    }
+  }
+}
+
+export function composerTurnSpeed(
+  provider: ProviderDriverKind,
+  model: string,
+  models: ReadonlyArray<ServerProviderModel>,
+  intent: import("../../composer-logic").ComposerSubmissionIntent | undefined,
+  instanceId: ProviderInstanceId,
+): import("@t3tools/contracts").TurnSpeedOption | undefined {
+  if (intent !== "fastest") return;
+  const speed = composerFastestSpeed(provider, model, models)?.option;
+  const advertised = models.find((candidate) => candidate.slug === model);
+  // Artificial Analysis Coding Agent Index, Codex harness, November 2026.
+  // Astra xhigh and max tied at 53 (16.5 vs 25.1 min/task). Sol scored 50 vs 49.
+  const measured =
+    provider === "codex" &&
+    instanceId === "codex" &&
+    !advertised?.isCustom &&
+    (model === "gpt-6.2-astra" || model === "gpt-6.2-sol");
+  for (const descriptor of advertised?.capabilities?.optionDescriptors ?? []) {
+    const { id } = descriptor;
+    if (
+      descriptor.type !== "select" ||
+      (id !== "reasoningEffort" && id !== "effort" && id !== "thinking" && id !== "variant")
+    )
+      continue;
+    const highestFirst = [
+      "ultra",
+      "max",
+      "xhigh",
+      "high",
+      "medium",
+      "low",
+      "minimal",
+      "none",
+      "off",
+    ];
+    const order =
+      measured && id === "reasoningEffort"
+        ? ["xhigh", "max", "high", "medium", "low", ...highestFirst]
+        : highestFirst;
+    const value = order.find((level) => descriptor.options.some((option) => option.id === level));
+    if (value) return { effort: { id, value }, ...(speed ? { speed } : {}) };
+  }
+  return speed;
+}
+
 export function getComposerPromptInjectionState(prompt: string): ComposerPromptInjectionState {
   return isClaudeUltrathinkPrompt(prompt) ? "ultrathink" : "none";
 }

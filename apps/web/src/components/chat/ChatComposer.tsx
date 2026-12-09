@@ -95,6 +95,7 @@ import {
   collapseExpandedComposerCursor,
   composerRequiresModifier,
   composerSubmissionIntentForKey,
+  fastestSendModifiers,
   composerStateAtPromptEnd,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
@@ -249,7 +250,11 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
-import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
+import {
+  composerFastestSpeed,
+  getComposerPromptInjectionState,
+  getComposerReasoningStep,
+} from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
@@ -424,6 +429,8 @@ export interface ChatComposerHandle {
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
+    providerSendBlockReason: string | null;
+    runtimeModeCeilingDenial: string | undefined;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -2608,11 +2615,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (
       options?.fromShortcut &&
-      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier,
-      // and migrated non-Mac configs keep composer Mod+Enter after prepended Ctrl+Enter.
+      // Migrated non-Mac configs can keep composer Mod+Enter after prepended Ctrl+Enter.
       ((submissionIntent === "next" &&
-        (composerRequiresModifier(settings.sendShortcut, promptRef.current) ||
-          (options.ctrlEnter === true && !isMacPlatform(navigator.platform)))) ||
+        options.ctrlEnter === true &&
+        !isMacPlatform(navigator.platform)) ||
         (submissionIntent === "alternate" &&
           (dispatchMode === "steer" ||
             (options.ctrlEnter === true && !isMacPlatform(navigator.platform))))) &&
@@ -2698,7 +2704,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
-    const alternateModifier = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    const fastest = fastestSendModifiers(event, navigator.platform);
+    const alternateModifier =
+      !fastest && (isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey);
     submitComposer(
       event,
       resolveComposerDispatchMode({
@@ -2707,7 +2715,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
-      running && alternateModifier ? "alternate" : undefined,
+      fastest ? "fastest" : running && alternateModifier ? "alternate" : undefined,
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
@@ -4089,6 +4097,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
+        providerSendBlockReason,
+        runtimeModeCeilingDenial,
         selectedProvider,
         selectedModel,
         selectedProviderModels,
@@ -4176,6 +4186,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind,
       noProviderAvailable,
       providerSendBlockReason,
+      runtimeModeCeilingDenial,
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,
@@ -4688,8 +4699,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {(composerAttachButton || props.hiveControl) && !dictationTakesFooter ? (
-                  <div className="me-2 flex shrink-0 items-center gap-0.5">
+                {composerAttachButton || props.hiveControl ? (
+                  <div
+                    className={cn(
+                      "me-2 flex shrink-0 items-center gap-0.5",
+                      dictationTakesFooter && "hidden",
+                    )}
+                  >
                     {composerAttachButton}
                     {props.hiveControl}
                   </div>
@@ -4725,6 +4741,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
+                    speedIcon={
+                      composerFastestSpeed(selectedProvider, selectedModel, selectedProviderModels)
+                        ?.icon
+                    }
                     voiceInputActive={voiceInputActive}
                     isSendBusy={isSendBusy}
                     isSendHeld={composerSendHeld}

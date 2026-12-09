@@ -1,4 +1,52 @@
 {
+  "240f88bb3594aec3": "Aceitar como orquestrador",
+  "c7f629c7f4dcebc3": "Opções para aceitar o plano",
+  "affaa9baf4210546": "Padrão",
+  "5b9ff2bfebfc4344": "Aceitar como executor",
+  "1ce32298d5826604": "Repensar",
+  "8b8af3c34a43e219": [["guestName"], " quer entrar na conversa ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " aguarda permissão para entrar"],
+  "efe7838e919d703a": "Quando você permitir a entrada do convidado, ele poderá ler a conversa, incluindo a saída dos comandos e o raciocínio do agente, e enviar mensagens diretamente ao agente.",
+  "5bb44a80ca813e83": "Resolva as mensagens pendentes antes de substituir o link.",
+  "c57fc99eb9c18745": "Aguardando o proprietário permitir sua entrada",
+  "a3bc41bed97ac579": "Solicitar entrada",
+  "b96b129301e33698": "O proprietário verá seu nome. Quando ele permitir sua entrada, você poderá ler a conversa e enviar mensagens ao agente.",
+  "71a4d5b465450bea": "Entre no T3 Connect para compartilhar uma conversa. Quando você permitir a entrada de um convidado, ele poderá acompanhar a conversa e enviar mensagens diretamente ao agente.",
+  "b5b906abc9376a2b": [
+    "Quando você permitir a entrada de um convidado, ele poderá acompanhar a conversa e enviar mensagens diretamente ao agente. Para usar o T3 Connect, entre na sua conta e vincule esta máquina em",
+    " ",
+    { "t": "Link", "i": 1, "c": "Compartilhamento" },
+    ". Desativar encerra todos os links de convidado."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Permitir e enviar ", ["count"], " mensagem pendente"],
+        "other": ["Permitir e enviar ", ["count"], " mensagens pendentes"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Permitir",
+  "b3b64259d6648e1d": "Recusar",
+  "ff96685beb22bae8": "Nome de host para convidados",
+  "0cee0cefb270b3f9": "Confirmar substituição",
+  "a99d0703887d1c7b": "Substituir link",
+  "3d00c88d6589d315": "Gerar link",
+  "4658ab51282de2b9": "Usar esta rota por padrão neste projeto",
+  "f83c1b4c0d9c17c4": "Substituir o link encerra a sessão atual do convidado.",
+  "e3af35af3aed4bb5": "Copiar link existente",
+  "7d351f2e006182b8": "Nomes de host da Cloudflare para convidados",
+  "8802cb5a47247ea1": "Use estes nomes de host nos links que compartilham uma única conversa com convidados.",
+  "620a6f8c1f32b53c": "Não foi possível configurar o nome de host para convidados.",
+  "06093982f3e55398": "Configurando…",
+  "397b3838b2821b73": "Configurar nome de host",
+  "c03028b840782776": "Nome de host para convidados",
+  "cecb53f85ea6cab0": "Digite um nome de host sem protocolo, porta ou caminho.",
+  "b56db9d0ec138e07": "Projeto de credenciais",
+  "c8a87ddc7d59a982": "Token de API da Cloudflare",
+  "16e52b0501c6f2a1": "Não foi possível acessar o serviço local de hosts para convidados.",
   "153dca26049e2574": "Concluídos",
   "8a1f9bbe21d7c3c8": "Anterior",
   "5eb8c8980296dbfb": "Próximo",
@@ -9885,7 +9933,6 @@
   "ff14af278ec777a8": ["Dispensar a mensagem de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar a mensagem de ", ["guestName"]],
   "1b8e5125412bfefb": "Compartilhar com convidado",
-  "356ec2ce33231586": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda você.",
   "abd89e9eefedf11b": "Concluído",
   "18d166056c1ab6ff": "Parar de compartilhar",
   "7a2d510eac9e4587": "Link de convidado expirado",
@@ -12711,9 +12758,6 @@
   "9d6809340878123a": "Arquivos para anexar",
   "da213f610a6cea88": "Enviar",
   "cca4308fd3271348": "Entrar em uma thread compartilhada",
-  "5ff008032f77bf33": "Entrar",
-  "bbdf85f06b8cc315": "O proprietário vê seu nome e aprova cada mensagem antes que o agente a receba.",
-  "dc1543f009a27f50": "O proprietário aprova cada mensagem",
   "adbd941b0bcc0657": ["Faltam ", ["hours"], "h"],
   "ef237bd6b17dbad7": ["Faltam ", ["minutes"], "min"],
   "9c9580fffa6eb6c2": ["Anexe até ", ["count"], " arquivos a uma mensagem."],
@@ -17495,7 +17539,6 @@
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "d15c3375b72fa1de": "Mostra as threads das pastas em duas linhas: o título e, abaixo, os itens que você coloca no cartão de thread da barra lateral em Aparência.",
   "6601877529f4e924": "Linhas de pasta em duas linhas",
-  "53d1365efb943e75": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no T3 Connect para usar links de convidado.",
   "8d64869059ad6f90": "Links de convidado",
   "1c1929d5704758d3": "Ambientes vinculados",
   "612cd1682e2c6ea7": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T3 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
@@ -17513,16 +17556,6 @@
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "c883c4e2a030429c": "As máquinas selecionadas usam modos diferentes de feedback dos agentes.",
   "81db114dcfa23e26": "Feedback dos agentes",
-  "ec7623deed751c05": [
-    "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Requer T3 Connect: entre e vincule esta máquina em",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Compartilhamento"
-    },
-    ". Desativar encerra todos os links de convidado."
-  ],
   "bff0033ea41eb38e": [
     "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
     " ",
@@ -19104,17 +19137,18 @@
   "67684646fd3d0740": "Inclui também as skills no menu de comandos /. As skills sempre aparecem quando você digita $.",
   "5330d83faeb09d76": "Redefinir as skills no menu de barra para o padrão",
   "35e215c75ee4d42c": "Mensagens de acompanhamento",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Enviar este turno na velocidade máxima",
+  "3333894194152db9": [
     "Enfileire mensagens de acompanhamento enquanto o agente trabalha ou direcione a execução atual. Pressione ",
     ["modifier"],
     " + Enter em prompts de uma linha ou ",
     ["modifier"],
-    " + Shift + Enter em prompts de várias linhas para fazer o contrário em uma mensagem."
+    " + Alt + Shift + Enter em prompts de várias linhas para fazer o contrário em uma mensagem."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Enfileire mensagens de acompanhamento enquanto o agente trabalha ou direcione a execução atual. Pressione ",
     ["modifier"],
-    " + Shift + Enter para fazer o contrário em uma mensagem."
+    " + Alt + Shift + Enter para fazer o contrário em uma mensagem."
   ],
   "8c117d69555d4a8d": [
     "Enfileire mensagens de acompanhamento enquanto o agente trabalha ou direcione a execução atual. Pressione ",

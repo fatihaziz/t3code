@@ -8,7 +8,11 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -24,6 +28,7 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
+import { canManageGuestShare } from "./chat/guestShareAvailability";
 import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
@@ -160,8 +165,15 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     state: NotificationState,
     kind: ThreadNotificationKind,
+    guest?: NonNullable<OrchestrationV2ThreadShell["pendingGuestConnection"]>,
   ) => {
     const { thread, status } = state;
+    // The admission toast supplies both decisions in the foreground. A legacy proposal can
+    // also produce a generic request transition for this same share.
+    if (!guest && kind === "input" && status === "request" && state.raw.pendingGuestConnection)
+      return;
+    if (guest && (!canManageGuestShare(environmentId) || Date.parse(guest.expiresAt) <= Date.now()))
+      return;
     if (
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
@@ -170,8 +182,9 @@ export function startThreadNotifications(
       return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
-    const title =
-      kind === "completion"
+    const title = guest
+      ? m(msg("Guest request"))
+      : kind === "completion"
         ? m(msg("Thread completed"))
         : status === "approval"
           ? m(msg("Approval needed"))
@@ -188,6 +201,7 @@ export function startThreadNotifications(
       );
     }
     if (
+      !guest &&
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
@@ -239,7 +253,9 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
-        body: thread.title,
+        body: guest
+          ? m(msg`${{ guestName: guest.guestName }} wants to join ${{ threadTitle: thread.title }}`)
+          : thread.title,
         // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
         // trackNotification closes the thread's previous one instead.
         tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
@@ -336,6 +352,14 @@ export function startThreadNotifications(
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
+      const guest = state.raw.pendingGuestConnection;
+      if (
+        guest &&
+        state.thread.archivedAt === null &&
+        prior?.raw.pendingGuestConnection?.shareId !== guest.shareId
+      ) {
+        present(environmentId, state, "input", guest);
+      }
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet: state.raw.latestRunStopRequested === true,

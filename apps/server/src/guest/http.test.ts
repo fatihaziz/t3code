@@ -107,7 +107,10 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       );
       const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const cookie = `${guestSessionCookieName(shareId)}=session-token`;
+      const payload = Buffer.from(JSON.stringify({ kind: "session", shareId, threadId })).toString(
+        "base64url",
+      );
+      const cookie = `${guestSessionCookieName(shareId)}=${payload}.test-signature`;
 
       // Default requests without opt-in flags stay uncompacted for older guest pages.
       const defaultStreamResponse = yield* Effect.promise(() =>

@@ -127,6 +127,52 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect.each([false, true])(
+    "migrates only the shipped shifted steer rule (existing ledger: %s)",
+    (hasLedger) =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const legacy = {
+          key: "mod+shift+enter",
+          command: "thread.steerQueuedMessage",
+          when: "!terminalFocus",
+        } as const;
+        const custom = { ...legacy, key: "alt+q" };
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [legacy, custom]);
+        if (hasLedger) {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fs.writeFileString(
+            path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+            "thread.steerQueuedMessage:ctrl+enter\n",
+          );
+        }
+        const keybindings = yield* Keybindings.Keybindings;
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const saved = yield* readKeybindingsConfig(keybindingsConfigPath);
+        assert.includeDeepMembers(
+          [...saved],
+          [
+            custom,
+            { ...legacy, when: "!terminalFocus && (!composerFocus || composerEmpty)" },
+            {
+              key: "mod+shift+enter",
+              command: "composer.sendFastest",
+              when: "composerFocus && !composerEmpty",
+            },
+          ],
+        );
+        assert.notDeepInclude(saved, legacy);
+        assert.equal(
+          saved.some((rule) => rule.command === legacy.command && rule.key === "ctrl+enter"),
+          !hasLedger,
+        );
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [...saved, legacy]);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), [...saved, legacy]);
+      }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("uses defaults in runtime when config is malformed without overriding file", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

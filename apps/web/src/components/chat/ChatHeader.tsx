@@ -16,7 +16,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, Share2Icon } from "lucide-react";
+import { Button } from "../ui/button";
+import { openGuestShareDialog } from "./guestShareDialogState";
 import {
   memo,
   useEffect,
@@ -428,6 +430,19 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread && canShareWithGuest && (
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={gt`Share with guest`}
+          onClick={() => openGuestShareDialog(activeThreadRef)}
+        >
+          <Share2Icon />
+          <span className="hidden sm:inline">
+            <T>Share</T>
+          </span>
+        </Button>
+      )}
     </div>
   );
 });

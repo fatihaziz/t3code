@@ -1111,43 +1111,53 @@ function usageLimitEntries(resetAt: string) {
 }
 
 describe("MessagesTimeline usage limit notice", () => {
-  it("offers Retry on the current failed turn and disables it while submitting", async () => {
-    setup();
-    const runId = RunId.make("retry-400");
-    const onRetry = vi.fn();
-    const entries = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: [
-        v2Item("error", {
-          runId,
-          startedAt: DateTime.makeUnsafe(CREATED_AT),
-          updatedAt: DateTime.makeUnsafe(CREATED_AT),
-          status: "failed",
-          failure: {
-            class: "provider_error",
-            message: "Bad Request",
-            code: "other",
-            retryable: null,
-          },
-        }),
-      ],
-      optimisticMessages: [],
-    });
-    await using enabled = await renderTimeline(entries, {
-      failedRunRetry: { runId, disabled: false, onRetry },
-    });
-    await click(enabled.button("Retry"));
-    expect(onRetry).toHaveBeenCalledOnce();
-    await using disabled = await renderTimeline(entries, {
-      failedRunRetry: { runId, disabled: true, onRetry },
-    });
-    expect(disabled.button("Retry").hasAttribute("disabled")).toBe(true);
-    await click(disabled.button("Retry"));
-    expect(onRetry).toHaveBeenCalledOnce();
-    await using old = await renderTimeline(entries, {
-      failedRunRetry: { runId: RunId.make("newer"), disabled: false, onRetry },
-    });
-    expect(old.buttons("Retry")).toHaveLength(0);
-  });
+  it.each(["provider_error", "usage_limit"] as const)(
+    "offers inline Retry on the current %s failure and disables it while submitting",
+    async (failureClass) => {
+      setup();
+      const runId = RunId.make("retry-400");
+      const onRetry = vi.fn();
+      const entries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("error", {
+            runId,
+            startedAt: DateTime.makeUnsafe(CREATED_AT),
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+            status: "failed",
+            failure: {
+              class: failureClass,
+              message: failureClass === "usage_limit" ? "Usage limit reached." : "Bad Request",
+              code:
+                failureClass === "usage_limit"
+                  ? "subscription_sharing_usage_limit_exceeded"
+                  : "other",
+              retryable: null,
+            },
+          }),
+        ],
+        optimisticMessages: [],
+      });
+      await using enabled = await renderTimeline(entries, {
+        failedRunRetry: { runId, disabled: false, onRetry },
+      });
+      if (failureClass === "usage_limit") {
+        expect(enabled.text()).toContain("Usage limit reached.");
+        expect(enabled.text()).not.toContain("Retry after");
+      }
+      await click(enabled.button("Retry"));
+      expect(onRetry).toHaveBeenCalledOnce();
+      await using disabled = await renderTimeline(entries, {
+        failedRunRetry: { runId, disabled: true, onRetry },
+      });
+      expect(disabled.button("Retry").hasAttribute("disabled")).toBe(true);
+      await click(disabled.button("Retry"));
+      expect(onRetry).toHaveBeenCalledOnce();
+      await using old = await renderTimeline(entries, {
+        failedRunRetry: { runId: RunId.make("newer"), disabled: false, onRetry },
+      });
+      expect(old.buttons("Retry")).toHaveLength(0);
+    },
+  );
 
   it("labels the retry time with the viewer's timezone", async () => {
     await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));

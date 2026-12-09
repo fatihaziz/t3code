@@ -47,6 +47,7 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { GuestHostsSettings } from "./GuestHostsSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1428,6 +1429,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
                 {renderTailscaleRow()}
+                {desktopBridge.guestHosts &&
+                  canWriteAccess &&
+                  desktopWslState?.wslOnly !== true && (
+                    <GuestHostsSettings
+                      hosts={desktopBridge.guestHosts}
+                      managed={remoteClientsDenial}
+                    />
+                  )}
                 {renderWslRow()}
               </>
             ) : canManageLocalBackend ? (

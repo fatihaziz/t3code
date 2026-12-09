@@ -8,6 +8,7 @@ import {
   type LimitPool,
   type LimitPoolMember,
   type LimitPoolWindow,
+  paceOf,
   paceRemainingPercent,
   remainingPercent,
   type ResetCreditChoice,
@@ -351,13 +352,48 @@ function RedeemableSegment({
   );
 }
 
-function QuotaFill({ remaining, color }: { readonly remaining: number; readonly color: string }) {
+function QuotaTrack({
+  remaining,
+  refill,
+  timeLeft,
+  color,
+}: {
+  readonly remaining: number;
+  readonly refill: number;
+  readonly timeLeft: number | null;
+  readonly color: string;
+}) {
+  const [trackRef, paceMark] = usePaceMark(timeLeft);
   return (
     <div
+      ref={trackRef}
       aria-hidden
-      className="absolute inset-y-0 left-0 rounded-md opacity-35"
-      style={{ width: `${remaining}%`, backgroundColor: color }}
-    />
+      className="pointer-events-none absolute inset-0 overflow-hidden rounded-md bg-muted"
+      style={paceMark?.gappedTrack}
+    >
+      <div className="absolute inset-0" style={paceMark?.gap}>
+        <div
+          className="absolute inset-y-0 left-0 rounded-md opacity-35"
+          style={{ width: `${remaining}%`, backgroundColor: color }}
+        />
+        {remaining < 100 && refill > 0 ? (
+          <div
+            className="absolute inset-y-0 right-0 opacity-20"
+            style={{
+              width: `${Math.min(100 - remaining, refill)}%`,
+              backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
+              backgroundSize: "7px 7px",
+            }}
+          />
+        ) : null}
+      </div>
+      {paceMark ? (
+        <span
+          className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+          style={paceMark.tick}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -410,7 +446,6 @@ function SegmentTriggers({
   const payload: SegmentPayload = { account, window, reset, redeem };
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(timeLeft);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -440,39 +475,19 @@ function SegmentTriggers({
         openOnHover
         render={
           <button
-            ref={segmentRef}
             type="button"
-            style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
+            style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            className="relative h-5 min-w-0 cursor-pointer rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
       >
-        <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
-          {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
-          <div className="absolute inset-0" style={paceMark?.gap}>
-            <QuotaFill remaining={remaining} color={color} />
-            {remaining < 100 && reset && refillPercent > 0 ? (
-              <div
-                aria-hidden
-                className="absolute inset-y-0 right-0 opacity-20"
-                style={{
-                  width: `${Math.min(100 - remaining, refillPercent)}%`,
-                  // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
-                  backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
-                  backgroundSize: "7px 7px",
-                }}
-              />
-            ) : null}
-          </div>
-        </div>
-        {paceMark ? (
-          <span
-            aria-hidden
-            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
-            style={paceMark.tick}
-          />
-        ) : null}
+        <QuotaTrack
+          remaining={remaining}
+          refill={reset ? refillPercent : 0}
+          timeLeft={timeLeft}
+          color={color}
+        />
         <span
           aria-hidden
           className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
@@ -627,8 +642,11 @@ function LimitWindowCard({
   readonly label?: string | null | undefined;
   readonly description?: string | undefined;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const pool = "columns" in window ? window : null;
+  const pace = "columns" in window ? window.pace : paceOf(window, now);
+  const timeLeft = "columns" in window ? null : paceRemainingPercent(window, now);
   const remaining = "columns" in window ? window.remainingPercent : remainingPercent(window);
   const nextRefill = pool?.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
@@ -643,7 +661,7 @@ function LimitWindowCard({
             <span>
               <T context="remaining usage percentage">left</T>
             </span>
-            {pool?.pace ? <PaceIcon pace={pool.pace} /> : null}
+            {pace ? <PaceIcon pace={pace} /> : null}
           </span>
         </span>
         {pool && nextRefill && pool.columns.length > 1 ? (
@@ -661,18 +679,32 @@ function LimitWindowCard({
         <PoolBar pool={window} color={color} now={now} />
       ) : (
         <div className="@container/pool min-w-0">
-          <div className="relative flex h-5 items-center rounded-md bg-muted px-2 @2xl/pool:h-8">
+          <div className="relative flex h-5 items-center rounded-md px-2 @2xl/pool:h-8">
             <div
               role="meter"
               aria-label={window.label}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={remaining}
+              aria-valuetext={
+                timeLeft === null
+                  ? undefined
+                  : gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
+              }
               className="absolute inset-0"
             >
-              <QuotaFill remaining={remaining} color={color} />
+              <QuotaTrack
+                remaining={remaining}
+                refill={
+                  window.resetsAt && Date.parse(window.resetsAt) > now ? window.usedPercent : 0
+                }
+                timeLeft={timeLeft}
+                color={color}
+              />
             </div>
-            <div className="relative ms-auto">
+            <div
+              className={cn("relative", timeLeft !== null && timeLeft > 50 ? "me-auto" : "ms-auto")}
+            >
               <ResetBadge reset={formatResetsIn(window, now, m, "refill")} />
             </div>
           </div>

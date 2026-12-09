@@ -44,12 +44,35 @@ Choose your default follow-up behavior in **Settings → Chat → Follow-up beha
 
 Shortcuts while a turn is running:
 
-- **Opposite action**: `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) uses the non-default action. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`. On mobile, long-press the send button or use `Cmd/Ctrl+Return` on a hardware keyboard.
-- **Send oldest queued message now**: `Ctrl+Enter` sends the first queued message immediately outside the terminal and other text inputs (including while typing in the composer on macOS, or when the composer is empty on Windows/Linux). `Cmd+Shift+Enter` (macOS) or `Ctrl+Shift+Enter` (Windows/Linux) works from anywhere outside the terminal, including while typing in the composer. Remap `thread.steerQueuedMessage` in **Settings → Keybindings**.
+- **Opposite action**: `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) uses the non-default action. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Alt+Shift`. On mobile, long-press the send button or use `Cmd/Ctrl+Return` on a hardware keyboard.
+- **Send at fastest speed**: With a draft in the focused composer, press `Cmd/Ctrl+Shift+Enter` for the fastest speed the model advertises. The next submission uses the existing model settings.
+- **Send oldest queued message now**: `Ctrl+Enter` sends the first queued message immediately outside the terminal and other text inputs (including while typing in the composer on macOS, or when the composer is empty on Windows/Linux). `Cmd/Ctrl+Shift+Enter` also sends the queue head when the composer is empty or unfocused outside the terminal. Remap `thread.steerQueuedMessage` in **Settings → Keybindings**.
 
 - **Edit most recently queued message**: `Option+Up` (macOS) or `Alt+Up` (Windows/Linux) at the start of the composer (`thread.editQueuedMessage`).
 
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
+
+## Respond to a plan
+
+On web and desktop, **Accept** below the latest Plan reply runs that plan in
+the same thread with its current permissions. By default, the agent coordinates
+workers using the provider's advertised `/swarm` command or T3 delegates.
+Hive opens after the request is accepted and shows workers as they appear.
+
+Open the arrow beside **Accept** to choose **Accept as Orchestrator** or
+**Accept as Worker**. Each choice starts the plan immediately. Worker asks the
+agent to implement it directly in this thread without delegation. The choice
+applies only to that plan.
+
+**Rethink** asks for another plan. To request a specific change, type it in
+the composer and send it. To leave planning without sending a message, open
+the model picker and turn off **Plan**.
+
+Opening a saved thread also shows these controls when its latest completed
+reply has a recorded Plan mode or a structured proposal. The plan actions keep
+any text or attachments already in the composer for your next message. If you
+switch to another provider first, **Accept** and **Rethink** run on that
+provider as a [portable handoff](./portable-handoffs.md).
 
 ## Queue messages offline on mobile
 

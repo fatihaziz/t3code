@@ -41,6 +41,7 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
+export const USAGE_LIMITS_REFRESH_INTERVAL_MS = 5 * 60_000;
 const limitsRefreshes = new Map<
   EnvironmentId,
   { readonly done: Promise<unknown>; readonly automatic: boolean }
@@ -69,7 +70,7 @@ export async function refreshUsageLimits<A>(
   } finally {
     if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
     // @effect-diagnostics-next-line globalDate:off
-    limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
+    limitsRefreshAfter.set(environmentId, Date.now() + USAGE_LIMITS_REFRESH_INTERVAL_MS);
   }
 }
 

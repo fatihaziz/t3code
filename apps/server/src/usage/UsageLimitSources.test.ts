@@ -40,7 +40,14 @@ const configuredSources = UsageLimitSources.make(Effect.die("Unexpected Codex CL
 it.effect("reads the environment CLI once per Limits refresh and replaces the previous login", () =>
   Effect.gen(function* () {
     const checkedAt = "2026-10-25T16:00:00.000Z";
-    const weekly = { id: "secondary", label: "Weekly", kind: "weekly", usedPercent: 17 } as const;
+    const weekly = {
+      id: "primary",
+      label: "Weekly",
+      kind: "weekly",
+      usedPercent: 17,
+      windowDurationMins: 10080,
+      resetsAt: "2026-11-01T04:00:00.000Z",
+    } as const;
     const settings = yield* ServerSettings.ServerSettingsService;
     const managed = { driver: ProviderDriverKind.make("codex"), config: { setupMode: "managed" } };
     const first = ProviderInstanceId.make("codex");
@@ -70,13 +77,13 @@ it.effect("reads the environment CLI once per Limits refresh and replaces the pr
         accounts: [],
         quotaAccounts: [{ id: email, label: email, windows: [weekly] }],
       });
-      expect(() =>
+      expect(
         encodeConfigEvent({
           version: 1,
           type: "usageLimitSourcesUpdated",
           payload: { sources: snapshots },
         }),
-      ).not.toThrow();
+      ).toMatchObject({ payload: { sources: [{ quotaAccounts: [{ windows: [weekly] }] }] } });
       yield* sources.refresh;
       expect(yield* sources.current).toEqual(snapshots);
       if (reads === 1) {

@@ -1,4 +1,52 @@
 {
+  "240f88bb3594aec3": "Accepter en tant que coordinateur",
+  "c7f629c7f4dcebc3": "Options d’acceptation du plan",
+  "affaa9baf4210546": "Par défaut",
+  "5b9ff2bfebfc4344": "Accepter en tant qu’exécutant",
+  "1ce32298d5826604": "Revoir le plan",
+  "8b8af3c34a43e219": [["guestName"], " souhaite rejoindre ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " attend votre autorisation"],
+  "efe7838e919d703a": "Une fois que vous aurez accepté l’invité, il pourra lire le fil, y compris la sortie des commandes et le raisonnement de l’agent, et écrire directement à l’agent.",
+  "5bb44a80ca813e83": "Traitez les messages en attente avant de remplacer le lien.",
+  "c57fc99eb9c18745": "En attente de l’accord du propriétaire",
+  "a3bc41bed97ac579": "Demander à rejoindre le fil",
+  "b96b129301e33698": "Le propriétaire verra votre nom. Une fois votre demande acceptée, vous pourrez lire le fil et écrire à l’agent.",
+  "71a4d5b465450bea": "Connectez-vous à T3 Connect pour partager un fil. Une fois que vous aurez accepté un invité, il pourra suivre le fil et écrire directement à l’agent.",
+  "b5b906abc9376a2b": [
+    "Une fois que vous aurez accepté un invité, il pourra suivre le fil et écrire directement à l’agent. Pour utiliser T3 Connect, connectez-vous et associez cette machine dans",
+    " ",
+    { "t": "Link", "i": 1, "c": "Partage et accès" },
+    ". La désactivation arrête tous les liens invités."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Autoriser et envoyer ", ["count"], " message en attente"],
+        "other": ["Autoriser et envoyer ", ["count"], " messages en attente"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Autoriser",
+  "b3b64259d6648e1d": "Refuser",
+  "ff96685beb22bae8": "Nom d’hôte invité",
+  "0cee0cefb270b3f9": "Confirmer le remplacement",
+  "a99d0703887d1c7b": "Remplacer le lien",
+  "3d00c88d6589d315": "Générer un lien",
+  "4658ab51282de2b9": "Utiliser cette route par défaut pour ce projet",
+  "f83c1b4c0d9c17c4": "Remplacer le lien met fin à la session de l’invité actuel.",
+  "e3af35af3aed4bb5": "Copier le lien existant",
+  "7d351f2e006182b8": "Noms d’hôte Cloudflare pour les invités",
+  "8802cb5a47247ea1": "Utilisez ces noms d’hôte pour partager un seul fil avec un invité.",
+  "620a6f8c1f32b53c": "Impossible de configurer le nom d’hôte invité.",
+  "06093982f3e55398": "Configuration…",
+  "397b3838b2821b73": "Configurer un nom d’hôte",
+  "c03028b840782776": "Nom d’hôte invité",
+  "cecb53f85ea6cab0": "Saisissez un nom d’hôte sans protocole, port ni chemin.",
+  "b56db9d0ec138e07": "Projet des identifiants",
+  "c8a87ddc7d59a982": "Jeton API Cloudflare",
+  "16e52b0501c6f2a1": "Impossible de joindre le service local de gestion des hôtes invités.",
   "153dca26049e2574": "Terminés",
   "8a1f9bbe21d7c3c8": "Précédente",
   "5eb8c8980296dbfb": "Suivant",
@@ -9915,7 +9963,6 @@
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
   "1b8e5125412bfefb": "Partager avec un invité",
-  "356ec2ce33231586": "L’invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l’agent. Chaque message qu’il envoie attend votre validation.",
   "abd89e9eefedf11b": "Terminé",
   "18d166056c1ab6ff": "Arrêter le partage",
   "7a2d510eac9e4587": "Lien invité expiré",
@@ -12749,9 +12796,6 @@
   "9d6809340878123a": "Fichiers à joindre",
   "da213f610a6cea88": "Envoyer",
   "cca4308fd3271348": "Rejoindre un fil partagé",
-  "5ff008032f77bf33": "Rejoindre",
-  "bbdf85f06b8cc315": "Le propriétaire voit votre nom et approuve chaque message avant qu’il parvienne à l’agent.",
-  "dc1543f009a27f50": "Le propriétaire approuve chaque message",
   "adbd941b0bcc0657": ["Encore ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Encore ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Joignez jusqu’à ", ["count"], " fichiers à un message."],
@@ -17544,7 +17588,6 @@
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
-  "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
@@ -17562,16 +17605,6 @@
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
-  "ec7623deed751c05": [
-    "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Nécessite T3 Connect : connectez-vous et associez cette machine dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Partage et accès"
-    },
-    ". La désactivation arrête tous les liens invités."
-  ],
   "bff0033ea41eb38e": [
     "Permet aux agents d’ici de travailler sur vos autres machines, et aux leurs de travailler ici. Activez l’option sur chaque machine, puis associez-les dans",
     " ",
@@ -19174,17 +19207,18 @@
   "67684646fd3d0740": "Inclut aussi les skills dans le menu de commandes /. Les skills apparaissent toujours quand vous tapez $.",
   "5330d83faeb09d76": "Réinitialiser les skills dans le menu slash à la valeur par défaut",
   "35e215c75ee4d42c": "Relances",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Envoyer ce tour à la vitesse maximale",
+  "3333894194152db9": [
     "Mettez les relances en file d’attente pendant que l’agent travaille, ou réorientez l’exécution en cours. Appuyez sur ",
     ["modifier"],
     " + Enter pour les prompts sur une ligne ou sur ",
     ["modifier"],
-    " + Shift + Enter pour les prompts multilignes afin de faire l’inverse pour un message."
+    " + Alt + Shift + Enter pour les prompts multilignes afin de faire l’inverse pour un message."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Mettez les relances en file d’attente pendant que l’agent travaille, ou réorientez l’exécution en cours. Appuyez sur ",
     ["modifier"],
-    " + Shift + Enter pour faire l’inverse pour un message."
+    " + Alt + Shift + Enter pour faire l’inverse pour un message."
   ],
   "8c117d69555d4a8d": [
     "Mettez les relances en file d’attente pendant que l’agent travaille, ou réorientez l’exécution en cours. Appuyez sur ",

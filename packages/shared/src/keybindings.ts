@@ -98,7 +98,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
   { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
-  { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
+  {
+    key: "mod+shift+enter",
+    command: "thread.steerQueuedMessage",
+    when: "!terminalFocus && (!composerFocus || composerEmpty)",
+  },
+  {
+    key: "mod+shift+enter",
+    command: "composer.sendFastest",
+    when: "composerFocus && !composerEmpty",
+  },
   { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
   { key: "mod+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
   {
@@ -434,7 +443,7 @@ export function resolveShortcutForComposerModifier(
     !shortcut.altKey &&
     !shortcut.shiftKey
   ) {
-    return { ...shortcut, shiftKey: true };
+    return { ...shortcut, shiftKey: true, altKey: true };
   }
   return shortcut;
 }

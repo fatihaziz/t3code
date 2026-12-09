@@ -1,4 +1,54 @@
 {
+  "240f88bb3594aec3": "Zaakceptuj jako koordynator",
+  "c7f629c7f4dcebc3": "Opcje akceptacji planu",
+  "affaa9baf4210546": "Domyślnie",
+  "5b9ff2bfebfc4344": "Zaakceptuj jako wykonawca",
+  "1ce32298d5826604": "Przemyśl ponownie",
+  "8b8af3c34a43e219": [["guestName"], " chce dołączyć do wątku ", ["threadTitle"]],
+  "95705aaa5b056a42": [["guestName"], " czeka na zgodę na dołączenie"],
+  "efe7838e919d703a": "Gdy zezwolisz gościowi na dołączenie, będzie mógł czytać wątek, w tym wyniki poleceń i tok rozumowania agenta, oraz wysyłać wiadomości bezpośrednio do agenta.",
+  "5bb44a80ca813e83": "Przed zastąpieniem linku zdecyduj, co zrobić z oczekującymi wiadomościami.",
+  "c57fc99eb9c18745": "Oczekiwanie na zgodę właściciela",
+  "a3bc41bed97ac579": "Poproś o dołączenie",
+  "b96b129301e33698": "Właściciel zobaczy twoje imię. Po uzyskaniu zgody możesz czytać wątek i pisać do agenta.",
+  "71a4d5b465450bea": "Zaloguj się do T3 Connect, aby udostępnić wątek. Gdy zezwolisz gościowi na dołączenie, będzie mógł śledzić wątek i pisać bezpośrednio do agenta.",
+  "b5b906abc9376a2b": [
+    "Gdy zezwolisz gościowi na dołączenie, będzie mógł śledzić wątek i pisać bezpośrednio do agenta. Aby używać T3 Connect, zaloguj się i powiąż ten komputer w sekcji",
+    " ",
+    { "t": "Link", "i": 1, "c": "Udostępnianie i dostęp" },
+    ". Wyłączenie kończy wszystkie linki gości."
+  ],
+  "b183702a04f578c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zezwól i wyślij ", ["count"], " oczekującą wiadomość"],
+        "few": ["Zezwól i wyślij ", ["count"], " oczekujące wiadomości"],
+        "many": ["Zezwól i wyślij ", ["count"], " oczekujących wiadomości"],
+        "other": ["Zezwól i wyślij ", ["count"], " oczekującej wiadomości"]
+      }
+    ]
+  ],
+  "a4620bf76d66be52": "Zezwól",
+  "b3b64259d6648e1d": "Odrzuć",
+  "ff96685beb22bae8": "Nazwa hosta dla gości",
+  "0cee0cefb270b3f9": "Potwierdź zastąpienie",
+  "a99d0703887d1c7b": "Zastąp link",
+  "3d00c88d6589d315": "Wygeneruj link",
+  "4658ab51282de2b9": "Używaj tej trasy domyślnie w tym projekcie",
+  "f83c1b4c0d9c17c4": "Zastąpienie linku kończy bieżącą sesję gościa.",
+  "e3af35af3aed4bb5": "Kopiuj istniejący link",
+  "7d351f2e006182b8": "Nazwy hostów Cloudflare dla gości",
+  "8802cb5a47247ea1": "Używaj tych nazw hostów w linkach udostępniających gościom pojedynczy wątek.",
+  "620a6f8c1f32b53c": "Nie udało się skonfigurować nazwy hosta dla gości.",
+  "06093982f3e55398": "Konfigurowanie…",
+  "397b3838b2821b73": "Skonfiguruj nazwę hosta",
+  "c03028b840782776": "Nazwa hosta dla gości",
+  "cecb53f85ea6cab0": "Wpisz nazwę hosta bez protokołu, portu ani ścieżki.",
+  "b56db9d0ec138e07": "Projekt z danymi uwierzytelniającymi",
+  "c8a87ddc7d59a982": "Token API Cloudflare",
+  "16e52b0501c6f2a1": "Nie udało się połączyć z lokalnym programem obsługującym hosty dla gości.",
   "153dca26049e2574": "Zakończone",
   "8a1f9bbe21d7c3c8": "Poprzednie",
   "5eb8c8980296dbfb": "Dalej",
@@ -10826,7 +10876,6 @@
   "ff14af278ec777a8": ["Zamknij wiadomość od ", ["guestName"]],
   "8f08cbfce09b2162": ["Wyślij wiadomość od ", ["guestName"]],
   "1b8e5125412bfefb": "Udostępnij gościowi",
-  "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta. Każda wiadomość od niego czeka na Ciebie.",
   "abd89e9eefedf11b": "Gotowe",
   "18d166056c1ab6ff": "Przestań udostępniać",
   "7a2d510eac9e4587": "Link gościa wygasł",
@@ -13753,9 +13802,6 @@
   "9d6809340878123a": "Pliki do załączenia",
   "da213f610a6cea88": "Wyślij",
   "cca4308fd3271348": "Dołącz do udostępnionego wątku",
-  "5ff008032f77bf33": "Dołącz",
-  "bbdf85f06b8cc315": "Właściciel widzi Twoje imię i zatwierdza każdą wiadomość, zanim dotrze ona do agenta.",
-  "dc1543f009a27f50": "Właściciel zatwierdza każdą wiadomość",
   "adbd941b0bcc0657": ["Pozostało ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Pozostało ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Możesz załączyć do wiadomości maksymalnie ", ["count"], " plików."],
@@ -18879,7 +18925,6 @@
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
-  "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",
   "8d64869059ad6f90": "Linki dla gości",
   "1c1929d5704758d3": "Powiązane środowiska",
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
@@ -18897,16 +18942,6 @@
   "eaa192350a5a77de": "Szybki checkout worktree",
   "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
-  "ec7623deed751c05": [
-    "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Wymaga T3 Connect: zaloguj się i powiąż ten komputer w",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Udostępnianie i dostęp"
-    },
-    ". Wyłączenie kończy wszystkie linki gości."
-  ],
   "bff0033ea41eb38e": [
     "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Włącz to osobno na każdym komputerze, po czym powiąż je w",
     " ",
@@ -20521,17 +20556,18 @@
   "67684646fd3d0740": "Uwzględnij też umiejętności w menu poleceń /. Umiejętności pojawiają się zawsze, gdy wpisujesz $.",
   "5330d83faeb09d76": "Zresetuj umiejętności w menu slash do domyślnych",
   "35e215c75ee4d42c": "Kontynuacje",
-  "1f17a69cfdc736ab": [
+  "f569a4cd0dcf8ca1": "Wyślij tę turę z maksymalną szybkością",
+  "3333894194152db9": [
     "Kolejkuj kontynuacje, gdy agent pracuje, albo steruj bieżącym uruchomieniem. Naciśnij ",
     ["modifier"],
     " + Enter dla promptów jednolinijkowych lub ",
     ["modifier"],
-    " + Shift + Enter dla wielowierszowych, aby zrobić odwrotność dla jednej wiadomości."
+    " + Alt + Shift + Enter dla wielowierszowych, aby zrobić odwrotność dla jednej wiadomości."
   ],
-  "c799dfbe897ec20c": [
+  "6a3407415bf376ca": [
     "Kolejkuj kontynuacje, gdy agent pracuje, albo steruj bieżącym uruchomieniem. Naciśnij ",
     ["modifier"],
-    " + Shift + Enter, aby zrobić odwrotność dla jednej wiadomości."
+    " + Alt + Shift + Enter, aby zrobić odwrotność dla jednej wiadomości."
   ],
   "8c117d69555d4a8d": [
     "Kolejkuj kontynuacje, gdy agent pracuje, albo steruj bieżącym uruchomieniem. Naciśnij ",

@@ -7,12 +7,31 @@ import {
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type TurnSpeedOption,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
+
+export function withTurnSpeed(
+  selection: ModelSelection,
+  speed: TurnSpeedOption | undefined,
+): ModelSelection {
+  if (!speed) return selection;
+  const overrides =
+    "effort" in speed ? [speed.effort, ...(speed.speed ? [speed.speed] : [])] : [speed];
+  return {
+    ...selection,
+    options: [
+      ...(selection.options ?? []).filter(
+        (option) => !overrides.some((override) => override.id === option.id),
+      ),
+      ...overrides,
+    ],
+  };
+}
 
 export function modelSelectionCommandType(
   currentInstanceId: ProviderInstanceId,

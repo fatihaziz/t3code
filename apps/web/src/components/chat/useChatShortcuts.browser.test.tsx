@@ -3,7 +3,11 @@ import { useEffect, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
+import { composerSubmissionIntentForKey } from "../../composer-logic";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
@@ -138,14 +142,18 @@ const sideChatKeybindings: ResolvedKeybindingsConfig = [
   // The default find and queue rules, with ctrl for mod so they match on every platform.
   ...compileResolvedKeybindingsConfig([
     { key: "ctrl+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
-    { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
     { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
   ]),
+  ...DEFAULT_RESOLVED_KEYBINDINGS.filter(
+    (rule) =>
+      rule.command === "composer.sendFastest" || rule.command === "thread.steerQueuedMessage",
+  ),
 ];
 
 // A side chat in the main chat's right panel: only its pane's find and queue, and its composer's
 // own chords. Passing `findCloses` opens its find.
 function SideChat(props: {
+  submitted?: string[];
   toggles: string[];
   stops: string[];
   finds?: string[];
@@ -163,6 +171,9 @@ function SideChat(props: {
       ...shortcutContext,
       previewFocus: isPreviewFocused(),
       composerFocus: document.activeElement?.getAttribute("aria-label") === "Side chat composer",
+      composerEmpty: !(
+        document.activeElement instanceof HTMLTextAreaElement && document.activeElement.value
+      ),
     }),
     threadFindActive: props.findCloses !== undefined,
     composerRef: {
@@ -196,7 +207,24 @@ function SideChat(props: {
             </MenuPopup>
           </Menu>
           <div ref={setComposerElement}>
-            <textarea aria-label="Side chat composer" />
+            <textarea
+              aria-label="Side chat composer"
+              onKeyDown={(event) => {
+                const draft = event.currentTarget.value;
+                if (
+                  composerSubmissionIntentForKey({
+                    event: event.nativeEvent,
+                    keybindings: sideChatKeybindings,
+                    context: { composerEmpty: !draft },
+                    isSoftwareKeyboardOpen: false,
+                    isDraftThread: false,
+                  }) === "fastest"
+                ) {
+                  event.preventDefault();
+                  props.submitted?.push(draft);
+                }
+              }}
+            />
           </div>
         </div>
       </div>
@@ -221,19 +249,25 @@ it("runs a side chat's composer chords only from its composer, and never thread.
 
 it("steers and edits the side chat's own queue from its pane, not the main chat's", async () => {
   const queued: string[] = [];
+  const submitted: string[] = [];
+  const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  const chord = `{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`;
   await using screen = await render(
     <>
       <Chat composerKeys={[]} queued={queued} />
-      <SideChat toggles={[]} stops={[]} queued={queued} />
+      <SideChat toggles={[]} stops={[]} queued={queued} submitted={submitted} />
     </>,
     options,
   );
 
   await userEvent.click(screen.getByLabelText("Side chat composer"));
-  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await userEvent.keyboard(chord);
   await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+  await userEvent.keyboard("side draft");
+  await userEvent.keyboard(chord);
+  expect(submitted).toEqual(["side draft"]);
   await userEvent.click(screen.getByLabelText("Side chat timeline"));
-  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await userEvent.keyboard(chord);
 
   expect(queued).toEqual(["side steer", "side edit", "side steer"]);
 });
