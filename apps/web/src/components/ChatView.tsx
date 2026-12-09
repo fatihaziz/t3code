@@ -355,7 +355,12 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
-import { planImplementationPrompt, type PlanReply, type PlanReplyAction } from "../proposedPlan";
+import {
+  planImplementationPrompt,
+  resolveActionablePlanRun,
+  type PlanReply,
+  type PlanReplyAction,
+} from "../proposedPlan";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -3504,7 +3509,6 @@ export default function ChatView(props: ChatViewProps) {
                 ? gt`Preparing worktree`
                 : projectCloneSendBlockReason));
   const planRun =
-    (composerInteractionMode ?? serverThread?.interactionMode) === "plan" &&
     composerSendBlockReason === null &&
     composerMounted &&
     clientSettingsHydrated &&
@@ -3518,11 +3522,12 @@ export default function ChatView(props: ChatViewProps) {
     !pendingUserInputs.length &&
     !activeThreadShell?.hasPendingApprovals &&
     !activeThreadShell?.hasPendingUserInput &&
-    activeLatestRun?.status === "completed" &&
-    activeActivityRun?.status === "completed"
-      ? serverProjection?.runs.find(
-          (run) => run.id === activeLatestRun.runId && !run.delegatedCompletion,
-        )
+    serverProjection
+      ? resolveActionablePlanRun({
+          runs: serverProjection.runs,
+          plans: serverProjection.plans,
+          interactionMode: composerInteractionMode ?? serverThread?.interactionMode,
+        })
       : undefined;
   const onPlanAction = (action: PlanReplyAction, reply: PlanReply) => {
     if (!planRun) return;

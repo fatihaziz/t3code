@@ -1042,6 +1042,88 @@ it.effect("implements a proposed plan that the command projection leaves out", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "reactivates a proposed plan when its implementing run is interrupted before completion",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:reactivate-plan");
+      const planId = PlanId.make("plan:reactivate-plan");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-reactivate-plan"),
+        threadId,
+        projectId: ProjectId.make("project:reactivate-plan"),
+        title: "Reactivate plan",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* projections.apply({
+        id: EventId.make("plan:reactivate-plan:created"),
+        type: "plan.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: planId,
+          threadId,
+          runId: null,
+          nodeId: NodeId.make("node:reactivate-plan"),
+          kind: "proposed_plan",
+          status: "active",
+          markdown: "# Plan\n\n1. Do the thing.",
+        },
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("reactivate-plan:first-attempt"),
+        threadId,
+        messageId: MessageId.make("reactivate-plan:first-input"),
+        text: "Implement the plan.",
+        attachments: [],
+        sourcePlanRef: { threadId, planId },
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
+      const firstRun = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.at(-1);
+      assert.isDefined(firstRun);
+
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("reactivate-plan:interrupt-first"),
+        threadId,
+        runId: firstRun.id,
+      });
+
+      assert.equal((yield* projections.getPlan(threadId, planId))?.status, "active");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("reactivate-plan:second-attempt"),
+        threadId,
+        messageId: MessageId.make("reactivate-plan:second-input"),
+        text: "Implement the plan again.",
+        attachments: [],
+        sourcePlanRef: { threadId, planId },
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("settles only the stopped run's background work, once", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

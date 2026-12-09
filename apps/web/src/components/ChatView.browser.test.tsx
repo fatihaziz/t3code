@@ -1126,6 +1126,48 @@ it.each([
   },
 );
 
+it("keeps plan actions available after an interrupted follow-up across a provider handoff", async () => {
+  const settled = settledPlan("interrupted-handoff-plan", true);
+  const baseThread = withCodexProviderThread(settled);
+  const interruptedRunId = RunId.make("interrupted-handoff-plan-run-3");
+  const interruptedRun = {
+    ...settled.latest,
+    id: interruptedRunId,
+    ordinal: settled.latest.ordinal + 1,
+    status: "interrupted" as const,
+    activeAttemptId: null,
+  };
+  const thread: FakeThread = {
+    ...baseThread,
+    interactionMode: "default",
+    runs: [...baseThread.runs, interruptedRun],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityProvider()],
+  });
+  await using _app = await mountDesktopPlanThread(thread);
+
+  const accept = page.getByRole("button", { name: "Accept", exact: true });
+  const rethink = page.getByRole("button", { name: "Rethink", exact: true });
+  await expect.element(accept).toBeVisible();
+  await expect.element(rethink).toBeVisible();
+
+  await accept.click();
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toHaveLength(1),
+  );
+  const message = dispatchedCommands().find((command) => command.type === "message.dispatch")!;
+  expect(message.sourcePlanRef).toEqual({ threadId: thread.id, planId: settled.planId });
+});
+
 it("exposes Accept and Rethink on a completed Antigravity plan reply", async () => {
   const settled = settledPlan("antigravity-plan-reply", false, {
     instanceId: ANTIGRAVITY_INSTANCE_ID,
