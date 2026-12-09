@@ -25,9 +25,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { usePrimarySettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  usePrimarySettings,
+} from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentPresentations } from "../../state/presentation";
@@ -36,6 +40,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import {
+  classifyContextRotation,
+  parseEfficientContextLimitInput,
+} from "../../lib/contextRotation";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
@@ -336,8 +344,194 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
             </>
           }
         />
+        <ThreadDetailsEfficientContextRow usedTokens={usage.usedTokens} />
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+/** Efficient context cutoff row directly below Context, with an inline editable token limit. */
+function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens: number }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
+  const efficientLimit = useClientSettings((settings) => settings.efficientContextLimitTokens);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const limitButtonRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const skipBlurCommitRef = useRef(false);
+
+  const usedFormatted = formatContextWindowTokens(usedTokens, formattingLocale);
+  const limitFormatted =
+    efficientLimit !== null ? formatContextWindowTokens(efficientLimit, formattingLocale) : null;
+  const fill =
+    efficientLimit !== null && efficientLimit > 0
+      ? Math.round(Math.max(0, Math.min(100, (usedTokens / efficientLimit) * 100)))
+      : null;
+  const level = classifyContextRotation(usedTokens, efficientLimit);
+  const tone: UsageTone = level === "none" ? null : level;
+
+  const beginEdit = () => {
+    skipBlurCommitRef.current = false;
+    setDraft(limitFormatted ?? "");
+    setInvalid(false);
+    setEditing(true);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+  };
+
+  const cancelEdit = (restoreFocus: boolean) => {
+    skipBlurCommitRef.current = true;
+    setEditing(false);
+    setInvalid(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => limitButtonRef.current?.focus());
+    }
+  };
+
+  const commitEdit = (fromBlur: boolean) => {
+    if (fromBlur && skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false;
+      return;
+    }
+    const parsed = parseEfficientContextLimitInput(draft);
+    if (!parsed.ok) {
+      if (fromBlur) {
+        setEditing(false);
+        setInvalid(false);
+      } else {
+        setInvalid(true);
+      }
+      return;
+    }
+    setEditing(false);
+    setInvalid(false);
+    if (parsed.value !== efficientLimit) {
+      updateClientSettings({ efficientContextLimitTokens: parsed.value });
+    }
+    if (!fromBlur) {
+      requestAnimationFrame(() => limitButtonRef.current?.focus());
+    }
+  };
+
+  const tooltip = (
+    <>
+      <span className="text-foreground">
+        {fill !== null && limitFormatted !== null
+          ? gt`Efficient context: ${{ used: fill }}% of ${{ limit: limitFormatted }}`
+          : gt`Efficient context: Off`}
+      </span>
+      {efficientLimit !== null ? (
+        <span className="text-muted-foreground">
+          {gt`${{ used: usedTokens.toLocaleString(locale) }} of ${{ max: efficientLimit.toLocaleString(locale) }} efficient context tokens`}
+        </span>
+      ) : null}
+      <span className="text-muted-foreground">
+        {gt`Rotate to a fresh thread before compaction drains context or causes Ghost Reverts. Click the limit to edit.`}
+      </span>
+    </>
+  );
+
+  return (
+    <Tooltip open={editing ? false : undefined}>
+      <TooltipTrigger
+        render={
+          <div className="col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] dark:hover:bg-white/[0.08]" />
+        }
+      >
+        <span className="max-w-28 truncate text-muted-foreground">
+          {gt({ context: "efficient context cutoff row label" })`Efficient`}
+        </span>
+        {fill !== null ? (
+          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
+            {fill > 0 ? (
+              <span
+                className={cn(
+                  "absolute inset-y-0 left-0 rounded-full",
+                  tone === "error"
+                    ? "bg-error"
+                    : tone === "warning"
+                      ? "bg-warning"
+                      : "bg-muted-foreground",
+                )}
+                style={{ width: `max(${fill}%, 6px)` }}
+              />
+            ) : null}
+          </span>
+        ) : null}
+        <span
+          className={cn(
+            "inline-flex items-center justify-end gap-0.5 text-end font-medium tabular-nums",
+            fill === null && "col-span-2",
+            tone === "error"
+              ? "text-error-foreground"
+              : tone === "warning"
+                ? "text-warning-foreground"
+                : fill === null
+                  ? "text-muted-foreground"
+                  : "text-foreground/80",
+          )}
+        >
+          {editing ? (
+            <input
+              ref={inputRef}
+              type="text"
+              inputMode="text"
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                if (invalid) setInvalid(false);
+              }}
+              onBlur={() => commitEdit(true)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitEdit(false);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelEdit(true);
+                }
+              }}
+              placeholder={gt`180k`}
+              aria-label={gt`Efficient context limit`}
+              aria-invalid={invalid || undefined}
+              className={cn(
+                "h-5 w-16 rounded border bg-background px-1 text-end text-xs font-medium text-foreground tabular-nums outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                invalid ? "border-error" : "border-border",
+              )}
+            />
+          ) : (
+            <>
+              {limitFormatted !== null ? <span>{`${usedFormatted} / `}</span> : null}
+              <button
+                ref={limitButtonRef}
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  beginEdit();
+                }}
+                aria-label={
+                  limitFormatted !== null
+                    ? gt`Edit efficient context limit (${{ limit: limitFormatted }})`
+                    : gt`Set efficient context limit`
+                }
+                className="cursor-pointer rounded px-0.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-2 outline-none hover:bg-black/[0.06] hover:decoration-foreground/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.12]"
+              >
+                {limitFormatted ?? gt`Off`}
+              </button>
+            </>
+          )}
+        </span>
+      </TooltipTrigger>
+      <TooltipPopup side="left" sideOffset={16}>
+        <div className="flex flex-col gap-0.5">{tooltip}</div>
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 

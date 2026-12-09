@@ -9,9 +9,13 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
+  DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   DEFAULT_SERVER_SETTINGS,
+  MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+  MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -341,3 +345,37 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("efficientContextLimitTokens", () => {
+  const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
+
+  it("defaults to 180,000, accepts null and bounded integers, and rejects out-of-range values", () => {
+    expect(decodeClientSettings({}).efficientContextLimitTokens).toBe(
+      DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+    );
+    expect(
+      decodeClientSettings({ efficientContextLimitTokens: null }).efficientContextLimitTokens,
+    ).toBeNull();
+    expect(
+      decodeClientSettings({ efficientContextLimitTokens: MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS })
+        .efficientContextLimitTokens,
+    ).toBe(MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS);
+    expect(
+      decodeClientSettings({ efficientContextLimitTokens: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS })
+        .efficientContextLimitTokens,
+    ).toBe(MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS);
+    expect(decodeClientSettingsPatch({ efficientContextLimitTokens: 200_000 })).toEqual({
+      efficientContextLimitTokens: 200_000,
+    });
+    expect(decodeClientSettingsPatch({ efficientContextLimitTokens: null })).toEqual({
+      efficientContextLimitTokens: null,
+    });
+    expect(() =>
+      decodeClientSettings({ efficientContextLimitTokens: MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS - 1 }),
+    ).toThrow();
+    expect(() =>
+      decodeClientSettings({ efficientContextLimitTokens: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS + 1 }),
+    ).toThrow();
+    expect(() => decodeClientSettings({ efficientContextLimitTokens: 180_000.5 })).toThrow();
+  });
+});

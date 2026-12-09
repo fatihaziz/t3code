@@ -63,7 +63,16 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
+import { contextRotationBannerItem } from "./chat/ComposerContextRotation";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
+import { useFormattingLocale } from "../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../lib/contextWindow";
+import {
+  classifyContextRotation,
+  mergeSummaryPromptIntoDraft,
+  shouldShowContextRotationBanner,
+  type ContextRotationLevel,
+} from "../lib/contextRotation";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
@@ -2899,6 +2908,31 @@ export default function ChatView(props: ChatViewProps) {
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
+  const formattingLocale = useFormattingLocale();
+  const efficientContextLimitTokens = useClientSettings(
+    (clientSettings) => clientSettings.efficientContextLimitTokens,
+  );
+  const [dismissedContextRotationByThread, setDismissedContextRotationByThread] = useState<
+    Readonly<Record<string, ContextRotationLevel>>
+  >(() => ({}));
+  const contextRotationLevel: ContextRotationLevel =
+    !freshSessionPending && pendingHandoff === null
+      ? classifyContextRotation(activeContextWindow?.usedTokens, efficientContextLimitTokens)
+      : "none";
+  const handleSummarizeContextDecisions = useStableCallback(() => {
+    const nextPrompt = mergeSummaryPromptIntoDraft(promptRef.current);
+    promptRef.current = nextPrompt;
+    setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+    scheduleComposerFocusStable();
+  });
+  const handleDismissContextRotation = useStableCallback(() => {
+    if (contextRotationLevel === "none") return;
+    setDismissedContextRotationByThread((current) =>
+      current[routeThreadKey] === contextRotationLevel
+        ? current
+        : { ...current, [routeThreadKey]: contextRotationLevel },
+    );
+  });
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
     if (gitStatusQuery.data?.hasWorkingTreeChanges) {
@@ -3009,6 +3043,38 @@ export default function ChatView(props: ChatViewProps) {
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
         : [];
+    const contextRotationItems =
+      contextRotationLevel !== "none" &&
+      activePendingApproval === null &&
+      pendingUserInputs.length === 0 &&
+      shouldShowContextRotationBanner({
+        level: contextRotationLevel,
+        dismissedLevel: dismissedContextRotationByThread[routeThreadKey] ?? null,
+      })
+        ? [
+            contextRotationBannerItem(
+              {
+                level: contextRotationLevel,
+                tokensLabel: formatContextWindowTokens(
+                  activeContextWindow?.usedTokens ?? null,
+                  formattingLocale,
+                ),
+                limitLabel: formatContextWindowTokens(
+                  efficientContextLimitTokens,
+                  formattingLocale,
+                ),
+                onSummarizeDecisions: handleSummarizeContextDecisions,
+                ...(freshSessionCommandAvailable
+                  ? { onFreshSession: armFreshSessionStable }
+                  : activeProjectRef
+                    ? { onNewThread: handleNewThreadInActiveProjectStable }
+                    : {}),
+                onDismiss: handleDismissContextRotation,
+              },
+              messages,
+            ),
+          ]
+        : [];
     const heldSendItems = composerSendHeld
       ? [
           heldComposerSendBannerItem(
@@ -3026,6 +3092,7 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...freshSessionItems,
+        ...contextRotationItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
         ...handoffItems,
@@ -3039,6 +3106,7 @@ export default function ChatView(props: ChatViewProps) {
       ...usageLimitsItems,
       ...projectCloneItems,
       ...freshSessionItems,
+      ...contextRotationItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
       ...handoffItems,

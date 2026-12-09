@@ -214,6 +214,19 @@ export const TerminalFontSize = Schema.Int.check(
 export type TerminalFontSize = typeof TerminalFontSize.Type;
 const DEFAULT_TERMINAL_FONT_SIZE: TerminalFontSize = 12;
 
+export const MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS = 20_000;
+export const MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS = 1_000_000;
+export const EfficientContextLimitTokens = Schema.NullOr(
+  Schema.Int.check(
+    Schema.isBetween({
+      minimum: MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+      maximum: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+    }),
+  ),
+);
+export type EfficientContextLimitTokens = typeof EfficientContextLimitTokens.Type;
+export const DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS: EfficientContextLimitTokens = 180_000;
+
 // "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
 // modes let any channel opt into a specific channel's art.
 export const EnvironmentIdentificationMode = Schema.Literals([
@@ -647,6 +660,10 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // Target context token ceiling for efficient session rotation before compaction drain; null disables.
+  efficientContextLimitTokens: EfficientContextLimitTokens.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS)),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -2527,5 +2544,6 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
+  efficientContextLimitTokens: Schema.optionalKey(EfficientContextLimitTokens),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

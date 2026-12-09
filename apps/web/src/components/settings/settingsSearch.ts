@@ -987,6 +987,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("ghq clone destination host owner repository root layout")],
   },
   {
+    id: "efficient-context-limit",
+    title: msg("Efficient context limit"),
+    to: "/settings/threads",
+    searchTerms: [msg("context window tokens 180k 200k rotation handoff compaction ghost revert")],
+  },
+  {
     id: "unpin-confirmation",
     title: msg("Unpin confirmation"),
     to: "/settings/general",

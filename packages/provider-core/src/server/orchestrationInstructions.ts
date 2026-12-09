@@ -28,6 +28,11 @@ Ordinary coding tasks need no T3 tools.
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+  `### Session hygiene and handoff
+
+- Keep one feature or bug fix per thread; cut and rotate to a fresh session before context reaches 180K–200K tokens rather than riding repeated compactions.
+- When a feature or bug fix finishes, include a brief **Technical decisions** block in the closing reply (files changed, key invariants or constraints, rejected approaches, and verified state) so a fresh thread can continue cleanly.
+- After any compaction, never rely on the compressed summary alone to rewrite code: inspect \`git diff\`, recent commits, or current file contents before editing any area touched earlier in the thread to prevent Ghost Reverts.`,
 ];
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
