@@ -14,6 +14,7 @@ import {
   type ServerSettings as ServerSettingsContract,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -728,5 +729,188 @@ describe("Migration 135_UsageQuotaSnapshots & UsageQuotaHistoryService", () => {
           assert.strictEqual(afterLimitRemove.scopes.length, 0);
         }).pipe(Effect.provide(fullLayer), Effect.scoped);
       }),
+  );
+
+  it.effect(
+    "monotonic resetAt drift at 0% never creates a phantom cycle across randomized schedules and hides legacy 0% phantoms non-destructively",
+    () =>
+      Effect.gen(function* () {
+        const formatIso = (ms: number) => {
+          const made = DateTime.make(ms);
+          if (made._tag !== "Some") {
+            throw new Error(`Invalid timestamp ms: ${ms}`);
+          }
+          return DateTime.formatIso(made.value);
+        };
+        let rngState = 0x129a0001;
+        const nextInt = (min: number, max: number) => {
+          rngState = (rngState + 0x6d2b79f5) >>> 0;
+          let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          const unit = ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+          return min + Math.floor(unit * (max - min + 1));
+        };
+
+        const service = yield* UsageQuotaHistoryService.UsageQuotaHistoryService;
+        const sql = yield* SqlClient.SqlClient;
+        const baseMs = Date.parse("2026-09-01T00:00:00.000Z");
+
+        // Property: 25 randomized monotonic forward resetAt drift trajectories at usedPercent === 0
+        // (including >5m per-step shifts and cumulative elapsed time past initial resetsAt)
+        // collapse into a single open cycle and still split cleanly on a real post-spend reset.
+        for (let trial = 0; trial < 25; trial += 1) {
+          const scopeKey = providerScopeTargetKey(`agy-drift-${trial}`);
+          const durationMins = trial % 2 === 0 ? 300 : 10_080;
+          const windowMs = durationMins * 60_000;
+          let observedMs = baseMs + trial * 86_400_000;
+          let resetMs = observedMs + windowMs;
+          const stepCount = nextInt(10, 22);
+
+          for (let step = 0; step < stepCount; step += 1) {
+            if (step > 0) {
+              const pollDeltaMs = nextInt(6, 35) * 60_000;
+              const driftDeltaMs = pollDeltaMs + nextInt(0, 10) * 60_000;
+              observedMs += pollDeltaMs;
+              resetMs += driftDeltaMs;
+            }
+            yield* service.recordWindowSample({
+              sourceKind: "provider",
+              scopeTargetKey: scopeKey,
+              driver: ProviderDriverKind.make("antigravity"),
+              window: {
+                id: "gemini-5h",
+                kind: durationMins === 300 ? "session" : "weekly",
+                label: "Gemini",
+                usedPercent: 0,
+                resetsAt: formatIso(resetMs),
+                windowDurationMins: durationMins,
+              },
+              observedAt: formatIso(observedMs),
+            });
+          }
+
+          let history = yield* service.getHistory({ scopeTargetKey: scopeKey });
+          assert.strictEqual(history.cycles.length, 1);
+          assert.strictEqual(history.cycles[0]?.closedAt, null);
+          assert.strictEqual(history.cycles[0]?.peakUsedPercent, 0);
+          assert.strictEqual(history.cycles[0]?.lastUsedPercent, 0);
+          assert.strictEqual(history.cycles[0]?.sampleCount, stepCount);
+          assert.strictEqual(history.cycles[0]?.resetsAt, formatIso(resetMs));
+
+          // Once real usage begins before reset, the same cycle stays open and locks resetsAt;
+          // after that resetsAt passes and usage drops to 0%, a real cycle boundary DOES open cycle 2.
+          const spendObservedMs = observedMs + 5 * 60_000;
+          const spendPct = nextInt(12, 55);
+          yield* service.recordWindowSample({
+            sourceKind: "provider",
+            scopeTargetKey: scopeKey,
+            driver: ProviderDriverKind.make("antigravity"),
+            window: {
+              id: "gemini-5h",
+              kind: durationMins === 300 ? "session" : "weekly",
+              label: "Gemini",
+              usedPercent: spendPct,
+              resetsAt: formatIso(resetMs),
+              windowDurationMins: durationMins,
+            },
+            observedAt: formatIso(spendObservedMs),
+          });
+
+          const afterResetObservedMs = resetMs + 2 * 60_000;
+          const nextCycleResetMs = afterResetObservedMs + windowMs;
+          yield* service.recordWindowSample({
+            sourceKind: "provider",
+            scopeTargetKey: scopeKey,
+            driver: ProviderDriverKind.make("antigravity"),
+            window: {
+              id: "gemini-5h",
+              kind: durationMins === 300 ? "session" : "weekly",
+              label: "Gemini",
+              usedPercent: 0,
+              resetsAt: formatIso(nextCycleResetMs),
+              windowDurationMins: durationMins,
+            },
+            observedAt: formatIso(afterResetObservedMs),
+          });
+
+          history = yield* service.getHistory({ scopeTargetKey: scopeKey });
+          assert.strictEqual(history.cycles.length, 2);
+          const closedCycle = history.cycles.find((c) => c.closedAt !== null);
+          const activeCycle = history.cycles.find((c) => c.closedAt === null);
+          assert.isDefined(closedCycle);
+          assert.isDefined(activeCycle);
+          assert.strictEqual(closedCycle?.peakUsedPercent, spendPct);
+          assert.strictEqual(activeCycle?.lastUsedPercent, 0);
+        }
+
+        // Non-destructive read filtering: legacy pre-fix closed 0% phantom rows are hidden on read
+        // without deleting existing SQLite rows.
+        const legacyScopeKey = providerScopeTargetKey("legacy-phantom-agy");
+        yield* service.recordWindowSample({
+          sourceKind: "provider",
+          scopeTargetKey: legacyScopeKey,
+          driver: ProviderDriverKind.make("antigravity"),
+          window: {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini",
+            usedPercent: 30,
+            resetsAt: "2026-09-30T15:00:00.000Z",
+            windowDurationMins: 300,
+          },
+          observedAt: "2026-09-30T12:00:00.000Z",
+        });
+
+        const insertedEpoch = yield* sql<{ readonly account_scope_key: string }>`
+          SELECT account_scope_key FROM usage_quota_cycles WHERE scope_target_key = ${legacyScopeKey} LIMIT 1
+        `;
+        const epochKey = insertedEpoch[0]!.account_scope_key;
+        yield* sql`
+          INSERT INTO usage_quota_cycles (
+            source_kind,
+            scope_target_key,
+            account_scope_key,
+            driver,
+            window_id,
+            window_kind,
+            window_label,
+            resets_at,
+            window_duration_mins,
+            started_at,
+            closed_at,
+            peak_used_percent,
+            last_used_percent,
+            last_observed_at,
+            sample_count,
+            completeness
+          )
+          VALUES (
+            'provider',
+            ${legacyScopeKey},
+            ${epochKey},
+            'antigravity',
+            'gemini-5h',
+            'session',
+            'Gemini',
+            '2026-09-30T14:55:00.000Z',
+            300,
+            '2026-09-30T09:50:00.000Z',
+            '2026-09-30T09:55:00.000Z',
+            0,
+            0,
+            '2026-09-30T09:55:00.000Z',
+            1,
+            'partial'
+          )
+        `;
+
+        const filtered = yield* service.getHistory({ scopeTargetKey: legacyScopeKey });
+        assert.strictEqual(filtered.cycles.length, 1);
+        assert.strictEqual(filtered.cycles[0]?.peakUsedPercent, 30);
+        const rawRows = yield* sql<{ readonly cnt: number }>`
+          SELECT COUNT(*) AS cnt FROM usage_quota_cycles WHERE scope_target_key = ${legacyScopeKey}
+        `;
+        assert.strictEqual(rawRows[0]?.cnt, 2);
+      }).pipe(Effect.provide(makeMemoryLayer())),
   );
 });

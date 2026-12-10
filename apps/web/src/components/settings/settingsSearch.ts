@@ -847,6 +847,28 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("timestamp clock locale system browser os 12 hour 24 hour")],
   },
   {
+    id: "usage-quota-efficiency-scale",
+    title: msg("Quota estimate scale"),
+    to: "/settings/general",
+    searchTerms: [msg("usage quota estimate tokens 1% 100% per percent scale efficiency window")],
+  },
+  {
+    id: "usage-usd-to-idr-rate",
+    title: msg("USD to IDR rate"),
+    to: "/settings/general",
+    searchTerms: [msg("usd idr rupiah exchange rate currency convert cost dollars usage quota")],
+  },
+  {
+    id: "usage-subscription-prices",
+    title: msg("Monthly subscription prices"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "subscription monthly price plan usd idr antigravity codex claude cursor opencode usage quota",
+      ),
+    ],
+  },
+  {
     id: "response-streaming",
     title: msg("Response streaming"),
     to: "/settings/threads",

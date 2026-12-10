@@ -112,6 +112,53 @@ export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
 }
 
+const IDR_FORMATTERS = new Map<string, Intl.NumberFormat>();
+
+function idrFormatter(locale: string, fractionDigits: number): Intl.NumberFormat {
+  const key = `${locale}:${fractionDigits}`;
+  let formatter = IDR_FORMATTERS.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: fractionDigits,
+      useGrouping: false,
+    });
+    IDR_FORMATTERS.set(key, formatter);
+  }
+  return formatter;
+}
+
+const IDR_COMPACT_DIVISORS = [1_000_000_000, 1_000_000, 1_000] as const;
+const IDR_COMPACT_UNITS = ["B", "M", "K"] as const;
+
+/** Formats an IDR amount compactly: `Rp 500`, `Rp 26.8K`, `Rp 2.68M`, `Rp 1.25B`. */
+export function formatIdrCompact(amountIdr: number, locale?: string): string {
+  const resolvedLocale = formatLocale(locale);
+  const magnitude = Math.abs(amountIdr);
+  if (!Number.isFinite(magnitude)) return "Rp 0";
+  if (magnitude < 1_000) {
+    return `Rp ${idrFormatter(resolvedLocale, 0).format(Math.round(amountIdr))}`;
+  }
+  let unitIndex = IDR_COMPACT_DIVISORS.findIndex((divisor) => magnitude >= divisor);
+  if (unitIndex === -1) unitIndex = IDR_COMPACT_DIVISORS.length - 1;
+  let divisor = IDR_COMPACT_DIVISORS[unitIndex]!;
+  let digits = magnitude / divisor >= 100 ? 0 : magnitude / divisor >= 10 ? 1 : 2;
+  // Round before choosing the unit, so 999,999 reads 1M rather than 1000K.
+  if (digits === 0 && Math.round(magnitude / divisor) >= 1_000 && unitIndex > 0) {
+    unitIndex -= 1;
+    divisor = IDR_COMPACT_DIVISORS[unitIndex]!;
+    digits = 2;
+  }
+  return `Rp ${idrFormatter(resolvedLocale, digits).format(amountIdr / divisor)}${IDR_COMPACT_UNITS[unitIndex]}`;
+}
+
+/** Formats an exchange rate with grouping: `Rp 18,900`. */
+export function formatIdrRate(rate: number, locale?: string): string {
+  return `Rp ${new Intl.NumberFormat(formatLocale(locale), {
+    maximumFractionDigits: 0,
+  }).format(rate)}`;
+}
+
 export function formatCount(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), false).format(Math.round(value));
 }

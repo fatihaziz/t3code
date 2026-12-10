@@ -17,13 +17,18 @@ import {
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
   EnvironmentId,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  MAX_USAGE_USD_TO_IDR_RATE,
+  MIN_USAGE_USD_TO_IDR_RATE,
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
+  UsageQuotaEfficiencyScale,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -172,6 +177,10 @@ export interface Preferences {
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
+  /** The Usage tab's quota efficiency scale. */
+  readonly usageQuotaEfficiencyScale?: UsageQuotaEfficiencyScale;
+  /** Rupiah per USD used for usage cost estimates. */
+  readonly usageUsdToIdrRate?: number;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
@@ -239,6 +248,30 @@ const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
+const isUsageQuotaEfficiencyScale = Schema.is(UsageQuotaEfficiencyScale);
+
+/** Keeps a stored or patched efficiency scale valid, falling back to the default when unknown. */
+export function normalizeUsageQuotaEfficiencyScale(
+  value: unknown,
+  fallback: UsageQuotaEfficiencyScale = DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+): UsageQuotaEfficiencyScale {
+  return isUsageQuotaEfficiencyScale(value) ? value : fallback;
+}
+
+/** Keeps the Rupiah-per-USD rate finite and inside the supported range. */
+export function normalizeUsageUsdToIdrRate(
+  value: unknown,
+  fallback: number = DEFAULT_USAGE_USD_TO_IDR_RATE,
+): number {
+  const rate =
+    typeof value === "number" && Number.isFinite(value)
+      ? value
+      : Number.isFinite(fallback)
+        ? fallback
+        : DEFAULT_USAGE_USD_TO_IDR_RATE;
+  return Math.min(MAX_USAGE_USD_TO_IDR_RATE, Math.max(MIN_USAGE_USD_TO_IDR_RATE, rate));
+}
+
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
@@ -278,6 +311,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
+    usageQuotaEfficiencyScale?: UsageQuotaEfficiencyScale;
+    usageUsdToIdrRate?: number;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
@@ -446,6 +481,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
+  preferences.usageQuotaEfficiencyScale = normalizeUsageQuotaEfficiencyScale(
+    parsed.usageQuotaEfficiencyScale,
+  );
+  preferences.usageUsdToIdrRate = normalizeUsageUsdToIdrRate(parsed.usageUsdToIdrRate);
   if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
     preferences.threadRowLayout = Object.fromEntries(
       Object.entries(parsed.threadRowLayout).flatMap(([line, ids]) =>
@@ -681,7 +720,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    return sanitizePreferences(parsed ?? {});
   });
 
   const load = lock
@@ -698,7 +737,18 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-            const next: Preferences = { ...current, ...patch };
+            const next: Preferences = {
+              ...current,
+              ...patch,
+              usageQuotaEfficiencyScale: normalizeUsageQuotaEfficiencyScale(
+                patch.usageQuotaEfficiencyScale,
+                normalizeUsageQuotaEfficiencyScale(current.usageQuotaEfficiencyScale),
+              ),
+              usageUsdToIdrRate: normalizeUsageUsdToIdrRate(
+                patch.usageUsdToIdrRate,
+                normalizeUsageUsdToIdrRate(current.usageUsdToIdrRate),
+              ),
+            };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
             return next;

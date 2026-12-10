@@ -11,6 +11,8 @@ import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
+  normalizeUsageQuotaEfficiencyScale,
+  normalizeUsageUsdToIdrRate,
   resolveAndroidNavigationStyle,
   type Preferences,
 } from "./preferences.logic.ts";
@@ -85,7 +87,19 @@ export function readPreferences(): Preferences {
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   changedBeforeLoad = true;
-  const next = { ...readPreferences(), ...patch };
+  const current = readPreferences();
+  const next: Preferences = {
+    ...current,
+    ...patch,
+    usageQuotaEfficiencyScale: normalizeUsageQuotaEfficiencyScale(
+      patch.usageQuotaEfficiencyScale,
+      current.usageQuotaEfficiencyScale,
+    ),
+    usageUsdToIdrRate: normalizeUsageUsdToIdrRate(
+      patch.usageUsdToIdrRate,
+      current.usageUsdToIdrRate,
+    ),
+  };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());

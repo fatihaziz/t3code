@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { MAX_USAGE_USD_TO_IDR_RATE } from "@t3tools/contracts";
 
 import {
   decodePreferences,
@@ -28,6 +29,8 @@ describe("decodePreferences", () => {
           followUpBehavior: "later",
           projectGroupingMode: "separate",
           toolCallVisibility: "zen",
+          usageQuotaEfficiencyScale: "per_half_percent",
+          usageUsdToIdrRate: 5_000_000,
           baseFontSize: 99,
           codeWordBreak: true,
         }),
@@ -38,6 +41,7 @@ describe("decodePreferences", () => {
       followUpBehavior: "steer",
       projectGroupingMode: "separate",
       toolCallVisibility: "zen",
+      usageUsdToIdrRate: MAX_USAGE_USD_TO_IDR_RATE,
       baseFontSize: 22,
       codeWordBreak: true,
     });
@@ -120,6 +124,8 @@ describe("decodePreferences", () => {
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       liveActivitiesEnabled: false,
       streamingHapticsEnabled: true,
+      usageQuotaEfficiencyScale: "per_100_percent",
+      usageUsdToIdrRate: 17_500,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

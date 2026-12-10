@@ -1,7 +1,12 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  type UsageProviderKind,
+  type UsageQuotaEfficiencyScale,
+} from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
@@ -52,11 +57,18 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { compareHeroSubtitle, UsageCompareControls } from "./UsageCompareControls";
-import { buildCompareTotalsCells, type MobileComparePreset } from "./usageCompareState";
+import { useQuotaEfficiencyDisplayOptions } from "./UsageQuotaEfficiencyBlock";
+import {
+  buildCompareTotalsCells,
+  resolveUsageSummaryTimeBounds,
+  type MobileComparePreset,
+} from "./usageCompareState";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { UsageDeltaBadge } from "./UsageDeltaBadge";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -64,7 +76,19 @@ import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
+import {
+  ModelTokenEfficiencyLine,
+  ProviderWindowEfficiencyLines,
+  useTokensViewQuotaHistory,
+  type TokensViewQuotaHistory,
+} from "./UsageTokensQuotaEfficiency";
 import { useMobileCompareControls, useUsageComparison } from "./useUsageComparison";
+
+interface TokensViewEfficiency {
+  readonly current: TokensViewQuotaHistory;
+  readonly baseline: TokensViewQuotaHistory | undefined;
+  readonly environmentLabels: ReadonlyMap<EnvironmentId, string>;
+}
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
@@ -95,6 +119,23 @@ const WINDOW_OPTIONS = [
     accessibilityLabel: msg("Past 90 days"),
   },
 ] as const;
+
+const EFFICIENCY_SCALE_OPTIONS = [
+  {
+    value: "per_1_percent",
+    label: msg({ context: "quota efficiency scale, per one percent" })`/ 1%`,
+    accessibilityLabel: msg("Quota estimate scale, per 1 percent"),
+  },
+  {
+    value: "per_100_percent",
+    label: msg({ context: "quota efficiency scale, per hundred percent" })`/ 100%`,
+    accessibilityLabel: msg("Quota estimate scale, per 100 percent"),
+  },
+] as const satisfies readonly {
+  readonly value: UsageQuotaEfficiencyScale;
+  readonly label: string | Msg;
+  readonly accessibilityLabel: string | Msg;
+}[];
 
 const CHART_HEIGHT = 180;
 const WIDE_CHART_HEIGHT = 260;
@@ -158,6 +199,11 @@ function UsageScreen(props: {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const compareControls = useMobileCompareControls();
+  const quotaEfficiencyDisplayOptions = useQuotaEfficiencyDisplayOptions();
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const selectQuotaEfficiencyScale = (scale: UsageQuotaEfficiencyScale) => {
+    void savePreferences({ usageQuotaEfficiencyScale: scale });
+  };
   const isComparing = compareControls.state.preset !== "off";
   const singleUsage = useUsage(window, selectedEnvironmentIds, !headerOnly && !isComparing);
   const comparison = useUsageComparison({
@@ -238,6 +284,33 @@ function UsageScreen(props: {
       ? toChartTotals(comparableBaselineMerged, Boolean(baselineIsHourly))
       : undefined;
 
+  const tokensQuotaActive = view === "tokens" && isFocused && !headerOnly;
+  const quotaEnvironmentIds = selectedEnvironments
+    .filter((environment) => environment.canReadDiagnostics)
+    .map((environment) => environment.environmentId);
+  const currentQuotaHistory = useTokensViewQuotaHistory({
+    environmentIds: quotaEnvironmentIds,
+    bounds: resolveUsageSummaryTimeBounds(activeWindowInput),
+    active: tokensQuotaActive,
+  });
+  const baselineQuotaHistory = useTokensViewQuotaHistory({
+    environmentIds: quotaEnvironmentIds,
+    bounds: baselineWindowInput ? resolveUsageSummaryTimeBounds(baselineWindowInput) : null,
+    active: tokensQuotaActive && baselineWindowInput !== null,
+  });
+  const tokensEfficiency: TokensViewEfficiency | null =
+    view === "tokens"
+      ? {
+          current: currentQuotaHistory,
+          baseline: baselineWindowInput ? baselineQuotaHistory : undefined,
+          environmentLabels: new Map(
+            selectedEnvironments.map(
+              (environment) => [environment.environmentId, environment.label] as const,
+            ),
+          ),
+        }
+      : null;
+
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
@@ -301,6 +374,7 @@ function UsageScreen(props: {
       comparison={activeComparison}
       metric={metric}
       compact={wide}
+      tokensEfficiency={tokensEfficiency}
     />
   );
 
@@ -385,6 +459,12 @@ function UsageScreen(props: {
                 selected={view}
                 onSelect={setView}
                 role="tab"
+              />
+            )}
+            {view === "cost" ? null : (
+              <QuotaEfficiencyScaleControl
+                scale={quotaEfficiencyDisplayOptions.scale}
+                onSelect={selectQuotaEfficiencyScale}
               />
             )}
             <Animated.View
@@ -523,6 +603,7 @@ function UsageScreen(props: {
                           comparison={activeComparison}
                           metric={metric}
                           columns={wide ? 2 : 1}
+                          tokensEfficiency={tokensEfficiency}
                         />
                       </UsageUpdating>
                     </>
@@ -534,6 +615,26 @@ function UsageScreen(props: {
         </ScrollView>
       )}
     </SettingsScreen>
+  );
+}
+
+function QuotaEfficiencyScaleControl(props: {
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly onSelect: (scale: UsageQuotaEfficiencyScale) => void;
+}) {
+  const m = useMessages();
+  return (
+    <SegmentedControl
+      options={EFFICIENCY_SCALE_OPTIONS.map((option) => ({
+        ...option,
+        label: m(option.label),
+        accessibilityLabel: m(option.accessibilityLabel),
+      }))}
+      selected={props.scale}
+      onSelect={props.onSelect}
+      size="compact"
+      className="w-40 self-end"
+    />
   );
 }
 
@@ -812,8 +913,9 @@ function ProviderSection(props: {
   readonly metric: UsageChartMetric;
   /** Drops the share bar so the list fits beside the chart. */
   readonly compact: boolean;
+  readonly tokensEfficiency: TokensViewEfficiency | null;
 }) {
-  const { merged, comparison, metric } = props;
+  const { merged, comparison, metric, tokensEfficiency } = props;
   const colors = useProviderColors();
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -907,6 +1009,13 @@ function ProviderSection(props: {
               <Text className="text-sm tabular-nums text-foreground-muted">
                 {gt`vs ${{ baseline: baseFormatted }} baseline`}
               </Text>
+              {tokensEfficiency !== null ? (
+                <ProviderWindowEfficiencyLines
+                  provider={entry.provider}
+                  quotaHistory={tokensEfficiency.current}
+                  environmentLabels={tokensEfficiency.environmentLabels}
+                />
+              ) : null}
             </View>
           );
         })}
@@ -978,6 +1087,13 @@ function ProviderSection(props: {
                   )}`
                 : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`}
             </Text>
+            {tokensEfficiency !== null ? (
+              <ProviderWindowEfficiencyLines
+                provider={provider.provider}
+                quotaHistory={tokensEfficiency.current}
+                environmentLabels={tokensEfficiency.environmentLabels}
+              />
+            ) : null}
           </View>
         );
       })}
@@ -1196,8 +1312,9 @@ function ModelsSection(props: {
   readonly comparison?: UsageComparisonSummary | null | undefined;
   readonly metric: UsageChartMetric;
   readonly columns: 1 | 2;
+  readonly tokensEfficiency: TokensViewEfficiency | null;
 }) {
-  const { merged, comparison, metric } = props;
+  const { merged, comparison, metric, tokensEfficiency } = props;
   const colors = useProviderColors();
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -1244,6 +1361,14 @@ function ModelsSection(props: {
                   <Text className="text-xs tabular-nums text-foreground-muted">
                     {gt`vs ${{ baseline: baseText }} baseline`}
                   </Text>
+                  {tokensEfficiency !== null ? (
+                    <ModelTokenEfficiencyLine
+                      provider={entry.provider}
+                      model={entry.model}
+                      current={tokensEfficiency.current}
+                      baseline={tokensEfficiency.baseline}
+                    />
+                  ) : null}
                 </View>
                 <View className="items-end gap-1">
                   <Text className="text-base tabular-nums text-foreground">
@@ -1313,6 +1438,13 @@ function ModelsSection(props: {
                         },
                       )}`}
               </Text>
+              {tokensEfficiency !== null ? (
+                <ModelTokenEfficiencyLine
+                  provider={model.provider}
+                  model={model.model}
+                  current={tokensEfficiency.current}
+                />
+              ) : null}
             </View>
             <Text className="text-base tabular-nums text-foreground">
               {metric === "tokens"

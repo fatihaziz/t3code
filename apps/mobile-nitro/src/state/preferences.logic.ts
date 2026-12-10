@@ -6,12 +6,17 @@ import {
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
   EnvironmentId,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  MAX_USAGE_USD_TO_IDR_RATE,
+  MIN_USAGE_USD_TO_IDR_RATE,
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
+  UsageQuotaEfficiencyScale,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -243,6 +248,10 @@ const Preferences = Schema.Struct({
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
   toolCallVisibility: ToolCallVisibility,
+  /** Quota efficiency scale shown on the Usage tab. */
+  usageQuotaEfficiencyScale: UsageQuotaEfficiencyScale,
+  /** Rupiah per USD used for usage cost estimates. */
+  usageUsdToIdrRate: Schema.Number,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
   monoFontId: MobileMonoFontId,
@@ -300,6 +309,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
   toolCallVisibility: "showAll",
+  usageQuotaEfficiencyScale: DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  usageUsdToIdrRate: DEFAULT_USAGE_USD_TO_IDR_RATE,
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
@@ -343,6 +354,30 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Preferences));
 const fieldOr = <A>(schema: Schema.Schema<A>, value: unknown, fallback: A): A =>
   Schema.is(schema)(value) ? value : fallback;
 
+const isUsageQuotaEfficiencyScale = Schema.is(UsageQuotaEfficiencyScale);
+
+/** Keeps a stored or patched efficiency scale valid, falling back to the default when unknown. */
+export function normalizeUsageQuotaEfficiencyScale(
+  value: unknown,
+  fallback: UsageQuotaEfficiencyScale = DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+): UsageQuotaEfficiencyScale {
+  return isUsageQuotaEfficiencyScale(value) ? value : fallback;
+}
+
+/** Keeps the Rupiah-per-USD rate finite and inside the supported range. */
+export function normalizeUsageUsdToIdrRate(
+  value: unknown,
+  fallback: number = DEFAULT_USAGE_USD_TO_IDR_RATE,
+): number {
+  const rate =
+    typeof value === "number" && Number.isFinite(value)
+      ? value
+      : Number.isFinite(fallback)
+        ? fallback
+        : DEFAULT_USAGE_USD_TO_IDR_RATE;
+  return Math.min(MAX_USAGE_USD_TO_IDR_RATE, Math.max(MIN_USAGE_USD_TO_IDR_RATE, rate));
+}
+
 function decodeNavigationTabs(value: unknown): ReadonlyArray<NavigationTab> {
   if (!Array.isArray(value)) return [];
   return value.filter(Schema.is(NavigationTabSchema));
@@ -384,6 +419,12 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.toolCallVisibility,
       DEFAULT_PREFERENCES.toolCallVisibility,
     ),
+    usageQuotaEfficiencyScale: fieldOr(
+      UsageQuotaEfficiencyScale,
+      record.usageQuotaEfficiencyScale,
+      DEFAULT_PREFERENCES.usageQuotaEfficiencyScale,
+    ),
+    usageUsdToIdrRate: normalizeUsageUsdToIdrRate(record.usageUsdToIdrRate),
     fontId: fieldOr(Schema.NullOr(MobileFontId), record.fontId, DEFAULT_PREFERENCES.fontId),
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),
     baseFontSize: normalizeBaseFontSize(

@@ -4,11 +4,17 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   type QuotaTokenEfficiency,
+  type QuotaTokenEfficiencyComparison,
   type UsageQuotaHistory,
 } from "@t3tools/contracts";
 import {
+  QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL,
   QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
+  formatQuotaTokenEfficiencyComparisonDisplay,
   formatQuotaTokenEfficiencyDisplay,
+  type QuotaEfficiencyDisplayOptions,
+  type QuotaModelTokenEfficiencyDisplay,
+  type QuotaTokenEfficiencyDisplay,
 } from "@t3tools/shared/usageLimitsCopy";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -16,6 +22,7 @@ import { useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -43,6 +50,35 @@ export interface DriverQuotaHistoryState {
 const NO_DRIVER_HISTORY_ATOM: Atom.Atom<readonly DriverHistoryAtomEntry[]> = Atom.make<
   readonly DriverHistoryAtomEntry[]
 >([]);
+
+/** The user's quota efficiency display preferences, read once per usage component. */
+export function useQuotaEfficiencyOptions(): QuotaEfficiencyDisplayOptions {
+  const scale = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageQuotaEfficiencyScale,
+  );
+  const usdToIdrRate = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageUsdToIdrRate,
+  );
+  return { scale, usdToIdrRate };
+}
+
+/** Muted detail under an estimate: cost recorded so far and the USD to IDR rate used. */
+function EstimateDetailText(props: {
+  readonly display: QuotaTokenEfficiencyDisplay | QuotaModelTokenEfficiencyDisplay;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  if (props.display.kind !== "estimate") return null;
+  return (
+    <Text fontSize={11} color={theme.muted} numberOfLines={0}>
+      {props.display.spentText === null
+        ? props.display.rateText
+        : `${m(msg({ context: "cost recorded in the quota window" })`Spent: ${{ amount: props.display.spentText }}`)} · ${props.display.rateText}`}
+    </Text>
+  );
+}
 
 /**
  * Fetches quota history (with window token efficiencies enabled) once per `(environmentId, driver)`
@@ -136,17 +172,27 @@ export function useDriverQuotaHistories(
   }, [entries]);
 }
 
-function EfficiencyValueText(props: { readonly efficiency: QuotaTokenEfficiency }) {
+function EfficiencyValueText(props: {
+  readonly efficiency: QuotaTokenEfficiency;
+  readonly soFar?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m);
+  const options = useQuotaEfficiencyOptions();
+  const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m, options);
 
   if (display.kind === "estimate") {
+    const valueText = props.soFar
+      ? `${display.label} · ${m(QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL)}: ${display.valueText}`
+      : display.text;
     return (
-      <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
-        {display.text}
-      </Text>
+      <View layout={{ gap: 1 }}>
+        <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+          {display.costText === null ? valueText : `${valueText} · ${display.costText}`}
+        </Text>
+        <EstimateDetailText display={display} />
+      </View>
     );
   }
 
@@ -157,8 +203,11 @@ function EfficiencyValueText(props: { readonly efficiency: QuotaTokenEfficiency 
   );
 }
 
-/** Compact single-line token efficiency row used inside completed Cycle history rows. */
-export function UsageQuotaEfficiencyRow(props: { readonly efficiency: QuotaTokenEfficiency }) {
+/** Compact single-line token efficiency row used inside Cycle history rows. */
+export function UsageQuotaEfficiencyRow(props: {
+  readonly efficiency: QuotaTokenEfficiency;
+  readonly soFar?: boolean;
+}) {
   const theme = useTheme();
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -168,8 +217,135 @@ export function UsageQuotaEfficiencyRow(props: { readonly efficiency: QuotaToken
         color={props.efficiency.kind === "estimate" ? theme.icon : theme.iconMuted}
       />
       <View layout={{ flex: 1 }}>
-        <EfficiencyValueText efficiency={props.efficiency} />
+        <EfficiencyValueText efficiency={props.efficiency} soFar={props.soFar} />
       </View>
+    </View>
+  );
+}
+
+/**
+ * Estimate change against the previous completed cycle: both values, the absolute and % change
+ * with an arrow icon and sign, or the reason the two are not comparable. The inline info toggle
+ * explains what the change can and cannot mean.
+ */
+export function UsageQuotaComparisonRow(props: {
+  readonly comparison: QuotaTokenEfficiencyComparison;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const [showExplanation, setShowExplanation] = useState(false);
+  const options = useQuotaEfficiencyOptions();
+  const display = formatQuotaTokenEfficiencyComparisonDisplay(props.comparison, locale, m, options);
+
+  const infoButton = (
+    <Pressable
+      onPress={() => setShowExplanation((value) => !value)}
+      layout={{ minWidth: 28, minHeight: 28, alignItems: "center", justifyContent: "center" }}
+      style={showExplanation ? { background: theme.subtle, cornerRadius: 14 } : undefined}
+    >
+      <Icon name="info.circle" size={14} color={showExplanation ? theme.icon : theme.iconMuted} />
+    </Pressable>
+  );
+
+  const explanationBox = showExplanation ? (
+    <View
+      layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 8 }}
+      style={{ background: theme.subtle, cornerRadius: 12 }}
+    >
+      <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+        {display.tooltip}
+      </Text>
+    </View>
+  ) : null;
+
+  const rowLayout = {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  } as const;
+
+  if (display.kind === "not_comparable") {
+    const reasonText =
+      props.comparison.kind === "not_comparable" && props.comparison.reason === "no_previous_cycle"
+        ? display.reasonText
+        : m(msg`Not comparable: ${{ reason: display.reasonText }}`);
+    return (
+      <View layout={{ gap: 6 }}>
+        <View layout={rowLayout}>
+          <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="slash.circle" size={12} color={theme.iconMuted} />
+            <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
+              {reasonText}
+            </Text>
+          </View>
+          {infoButton}
+        </View>
+        {explanationBox}
+      </View>
+    );
+  }
+
+  const changeText =
+    display.percentText !== null
+      ? `${display.deltaText} (${display.percentText})`
+      : display.deltaText;
+  const sidesText = m(
+    msg`${{ current: display.currentText }} vs ${{ previous: display.previousText }}`,
+  );
+
+  return (
+    <View layout={{ gap: 6 }}>
+      <View layout={rowLayout}>
+        <View
+          layout={{
+            flex: 1,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingLeft: 8,
+              paddingRight: 8,
+              paddingTop: 2,
+              paddingBottom: 2,
+            }}
+            style={{ background: theme.subtle, cornerRadius: 999 }}
+          >
+            <Icon
+              name={
+                display.direction === "up"
+                  ? "arrow.up"
+                  : display.direction === "down"
+                    ? "arrow.down"
+                    : "minus"
+              }
+              size={10}
+              color={theme.icon}
+            />
+            <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+              {changeText}
+            </Text>
+          </View>
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {sidesText}
+          </Text>
+          {display.scopeLabel !== null ? (
+            <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+              {display.scopeLabel}
+            </Text>
+          ) : null}
+        </View>
+        {infoButton}
+      </View>
+      {explanationBox}
     </View>
   );
 }
@@ -312,6 +488,9 @@ export function UsageWindowEfficiencySection(props: {
           {infoButton}
         </View>
         {explanationBox}
+        {single.comparison !== undefined ? (
+          <UsageQuotaComparisonRow comparison={single.comparison} />
+        ) : null}
       </View>
     );
   }
@@ -337,19 +516,23 @@ export function UsageWindowEfficiencySection(props: {
       </View>
       <View layout={{ gap: 4 }}>
         {props.entries.map((entry) => (
-          <View
-            key={entry.key}
-            layout={{
-              flexDirection: "row",
-              alignItems: "baseline",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
-              {entry.accountLabel}
-            </Text>
-            <EfficiencyValueText efficiency={entry.efficiency} />
+          <View key={entry.key} layout={{ gap: 4 }}>
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+                {entry.accountLabel}
+              </Text>
+              <EfficiencyValueText efficiency={entry.efficiency} />
+            </View>
+            {entry.comparison !== undefined ? (
+              <UsageQuotaComparisonRow comparison={entry.comparison} />
+            ) : null}
           </View>
         ))}
       </View>

@@ -387,6 +387,7 @@
     ]
   ],
   "042b498c58dc4402": "Vault",
+  "042bd08661b97b0a": "Änderung der von T3 pro Kontingentprozent erfassten Token im Vergleich zum vorherigen Zyklus. Dies kann Änderungen im Nutzungsmix oder Nutzung außerhalb von T3 widerspiegeln und ist kein Beleg für eine geänderte Anbieterkapazität.",
   "042daad18931b56a": "Offene Fragen auflisten",
   "0433d09e488ada99": ["Verbinde dich zuerst mit ", ["environment"], "."],
   "0437621fc311ddec": "Checks",
@@ -521,6 +522,7 @@
   "0611af5c77d01f62": "In diesem Repository",
   "06159fe223ae0433": "Codeblöcke überspringen",
   "061db4286660c980": "Dieses Gerät ist offline",
+  "061e2963811f5120": "Vorheriger Zyklus unvollständig",
   "062584d739230c90": [
     "Der Agent dieses Rechners kann „",
     ["title"],
@@ -754,6 +756,17 @@
   "095a31bac63ac346": "Der Pull Request des Threads kann nicht aktualisiert werden",
   "095abb3f0fdaa0a3": "Den Ton wählen, der beim Start der Aufnahme abgespielt wird.",
   "095fd3460c161958": "Es ist nicht mehr in deinem T3-Connect-Konto.",
+  "0966626cf07b8762": [
+    "Reine Intervalle: ",
+    ["pure"],
+    " / ",
+    ["total"],
+    " (",
+    ["tokens"],
+    " bei ",
+    ["percent"],
+    " %)"
+  ],
   "09699211838572a5": "Anmeldung erforderlich",
   "096b3d102dab8453": [["path"], " in Code öffnen"],
   "096c369a6b22480b": "Sortieren",
@@ -2896,6 +2909,7 @@
   ],
   "235efc13ab0959f1": [["kind"], " ", ["label"], " öffnen: ", ["title"]],
   "23604cafef636979": ["Am genauesten auf ", ["language"]],
+  "23649fbc8f157d5b": "Cursor",
   "2369e92930d2d529": "Ab hier bearbeiten?",
   "236a3358c0e50ed0": "Allgemein",
   "236c1bc899ab6267": [
@@ -3247,7 +3261,9 @@
   "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
   "273bbf3c4e0ccbe3": "Relativer Pfad",
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
+  "27472e6e7dcc16cd": ["~", ["value"], "K Token / 100%"],
   "27476552e042a3c1": ["wacht in ", ["duration"], " auf"],
+  "274b314798045b09": "Lege in den Einstellungen einen monatlichen Abopreis fest, um die Abokosten zu sehen.",
   "274e087f814611a7": "Anweisungen anzeigen",
   "275a97b4af3c6482": "Befehl für ein Terminal kopieren",
   "27642c7640321f3b": "Der verlinkte Prompt konnte nicht geöffnet werden",
@@ -3335,6 +3351,7 @@
   "2851d4a61427a90d": "Du hast keine Tunnel mehr (sie kosten uns Geld).",
   "2852779774344558": "Gewählte Umgebung (nicht verfügbar)",
   "2853fd05d87932f7": "Für Thread-Titel und andere generierte Texte. Die Versionskontrolle hat eine eigene Einstellung. Textgeneratoren aus „Anbieter“ erscheinen ebenfalls hier.",
+  "285f6f1d83134561": ["Trend der Token-Rate abgeschlossener Zyklen über ", ["count"], " Zyklen"],
   "2860d54cde04d33f": "Cookies werden importiert",
   "28632790712fbbcc": "Es wird geprüft, ob der Browser geschlossen wurde.",
   "286aeaf4c29719a2": ["Das lokale Desktop-Backend ", ["id"], " ist noch nicht bereit."],
@@ -3576,6 +3593,7 @@
   "2b382086196fdd96": "Standard-Distribution",
   "2b3e2ac45686413a": "Eingabefeld: Host wechseln",
   "2b42c1091a72572f": "Entwurfsanhang wird möglicherweise nicht gespeichert",
+  "2b43db88f05beddf": "Über diesen Effizienzvergleich",
   "2b54c039e43778f1": "Idee",
   "2b55951478b71805": "Zurück zu den Pull Requests",
   "2b5c4e27ca21aaec": [
@@ -3687,6 +3705,7 @@
     ["host"],
     " in einem neuen Tab. Melde dich mit deinem Konto an und komm dann hierher zurück."
   ],
+  "2cfbe25dd7a04d08": "OpenCode Go",
   "2d026c2e19cc1dfc": "Der Geräte-Hub konnte nicht gestartet werden.",
   "2d06ff26e89863c0": "Standard-Zoom des Browsers auf Standard zurücksetzen",
   "2d16a9e7dc76fa4f": "Standard-Merge-Methode für Pull Requests",
@@ -3845,6 +3864,7 @@
   "2eb5dc55455e0d27": "(leere Antwort)",
   "2eb756ce7da7d95d": "Bereit",
   "2ec0d5108fd6cebe": "Noch keine Workflows. Erstelle hier die erste Datei oder bitte einen Agenten, eine in diesem Ordner zu schreiben.",
+  "2ec2b5b5ea41c01e": "$",
   "2ec3448d40aa5a90": "Projekt kann nicht hinzugefügt werden",
   "2ecc2a03a970aa21": "Datei konnte nicht geöffnet werden",
   "2ecca76dafee06b1": "Verbundene Ausführungsumgebungen werden gelesen.",
@@ -5688,6 +5708,7 @@
   "3f66bd24d7665636": "Die Erweiterung ist noch nicht bereit. Versuch es gleich noch einmal.",
   "3f671ca6449aa067": "Uhrzeitformat auf Standard zurücksetzen",
   "3f6cbae9912730a2": "Versuch ein Tastenkürzel wie Ctrl+Shift+2.",
+  "3f70e928a9923fbd": "abo monatlich preis plan usd idr antigravity codex claude cursor opencode nutzung kontingent",
   "3f7a4f552eb9ee75": "Verbunden",
   "3f7cc599f76d9a2b": "Dateizugriff wird geprüft…",
   "3f81eb238e67cde3": "Keine Barrierefreiheitsdaten",
@@ -5707,6 +5728,14 @@
   "3f8d665962f5a2a4": "Nicht hinzugefügt",
   "3f9563182b529c14": "Der DPoP-Nachweis konnte nicht signiert werden.",
   "3f9d4ab9bd078285": "Text und Bedienelemente einbeziehen, wenn die App sie bereitstellt.",
+  "3fa4e282c2151860": [
+    "Delta der Token-Effizienz: ",
+    ["delta"],
+    ", ",
+    ["current"],
+    " vs. ",
+    ["previous"]
+  ],
   "3fa51936e068fcb4": "Auf allen Rechnern gleich",
   "3fa8f2db539948b2": "Wird geladen",
   "3faf4beb96e42f0d": [
@@ -5720,6 +5749,7 @@
   "3fbd7249c987df12": "Aufwand",
   "3fc130f1e8170073": "Bei „Gedrückt halten“ beendet auch zweimaliges schnelles Drücken die App.",
   "3fc4fa1f4a620f24": "Bild kopieren",
+  "3fc95ccbd0575f0c": [["current"], " vs. ", ["previous"]],
   "3fd00c81db91d7e3": ["Filter ", ["number"], " entfernen"],
   "3fe27700a1fd0ab1": "Basis (USD)",
   "3fe420ed9b5bdb75": "Jetzt ausführen",
@@ -7097,6 +7127,7 @@
     }
   ],
   "4e75e24839ff0af8": [["name"], " aus dem Projekt entfernen"],
+  "4e79589bcc6ca741": "Trend abgeschlossener Zyklen",
   "4e7ae2fa84e3341d": "Sidecar",
   "4e7cdd98c9610cee": "Entfernen",
   "4e847c438e6e8535": "Dieses Tabellenblatt ist leer.",
@@ -7126,6 +7157,7 @@
   "4ed27bf946e504db": "Einrichten",
   "4ed36b1c42bbf339": "Server konnte nicht aktualisiert werden",
   "4ed38c1a6fa4aa3a": "Host für das neue Repository",
+  "4ed56a619e6039bf": "Ein Teil der Nutzung in diesem Fenster ist unbepreist, daher ist der angezeigte Betrag eine Untergrenze.",
   "4edb4b5da168c9b7": "Aus dem Projekt des Threads",
   "4ee4305040332225": "spracheingabe testen sprache modell transkription erkennung",
   "4ee5dc198fa1142b": "Darstellung des Vorschaubrowsers festlegen",
@@ -7221,6 +7253,7 @@
   "4f9d7ec0c5b02f83": "Dieses Modell verwendet eine feste Sprache.",
   "4fa0e35cea153c02": "Projektquelle",
   "4fa923fdbe2e528a": "Konto prüfen",
+  "4fab783981f49c06": "Quota-Token-Effizienz pro 1 % oder pro 100 % des Fensters anzeigen.",
   "4fb23f60717d69d3": "Nur HTTP",
   "4fb6d432e2ccd043": "Gerätesymbolleiste schließen",
   "4fb8f22ba6bb3b31": "Suche fehlgeschlagen",
@@ -7710,6 +7743,7 @@
       }
     ]
   ],
+  "546db65ea9ee2749": "0 Token / 1 %",
   "54749e4dbf685fcb": "Verbinde neu…",
   "547d15c444d601ac": "Das Skript wurde gespeichert, aber diese Verbindung kann keine Tastenkürzel mehr ändern.",
   "547f96861c267f10": "Datei gelesen",
@@ -7882,6 +7916,7 @@
   "56b08973f1be2a25": "Feedback an OpenAI gesendet",
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
   "56bf3393b6277ba5": ["Die SSH-Umgebung konnte nicht getrennt werden: ", ["cause"]],
+  "56d0c55fdbe2ce36": [["sign"], ["value"], "B Token / 100%"],
   "56d3f4a265db57b9": "Wird aktualisiert…",
   "56e37d3423dd9ed7": [
     "Neue Ref „",
@@ -7892,6 +7927,7 @@
     "“ erstellen"
   ],
   "56e440e355fc998b": "Merge-Anfrage für den Stack abgeschlossen",
+  "56ebeca9ec64d0c0": "Teilt einen monatlichen Planpreis auf wöchentliche und monatliche Kontingentfenster auf. Leere einen Anbieter, um seinen Planpreis automatisch zu erkennen.",
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "56f37ff8ca568059": "Stack",
   "56f4a07d3a111330": "Wiederholen",
@@ -8174,6 +8210,7 @@
   ],
   "59fc7da969abeb76": "Lange Zeilen in Codeblöcken, Diffs und Dateivorschauen standardmäßig umbrechen.",
   "5a0125dd9241cdec": "Wird geladen…",
+  "5a075b8597cb198f": "Rp",
   "5a0a2b331e23188f": "Flach",
   "5a0b65cefe9ba43f": "Anordnung · Elemente zum Verschieben ziehen",
   "5a12444804ce2cf4": "Authentifizierungsmethode",
@@ -8212,6 +8249,7 @@
   "5a33c5e987d76f57": "Verknüpfung mit diesem Thread lösen",
   "5a37f11098c290c8": "System",
   "5a396eeba2174be7": "Kann nicht zum Chat hinzugefügt werden",
+  "5a3c9fd1a6ff0e62": "Quota-Schätzskala",
   "5a3d31f639231275": "Vollständiger Pfad",
   "5a3f881a6bc1c4ff": "Neuen Worktree erstellen",
   "5a4923b4bc6f78a1": "Standard-Viewport des Browsers auf Standard zurücksetzen",
@@ -8246,6 +8284,7 @@
   "5a8eb023f363e0d8": "Verbinde eine Umgebung, um geplante Aufgaben zu verwalten.",
   "5a9071da109c45cb": "Diese Design-Datei ist kein gültiges JSON.",
   "5a91caa9e89d9378": "Definitionen",
+  "5a9f8c8f20cd603d": "Gemischte Nutzung",
   "5aa542d96a0586e4": "Warte eine Minute. T3 Code versucht es von selbst erneut.",
   "5aaf480417b0d0a1": "Prozesse",
   "5ab46cb99970414f": "Erfasste Terminal-Ausgabe",
@@ -8514,6 +8553,7 @@
   "5e351fc3c9f2c301": "Design-Editor umschalten",
   "5e38f7b8074332c7": ["Option ", ["number"], " entfernen"],
   "5e392fe6184a9cfd": [["percent"], "% belegt"],
+  "5e3a7a4e09cf900a": "Nicht genügend Verlauf",
   "5e3be85aabbe71d4": "Design-Editor: Umschalten",
   "5e3c7c602e902d63": "Eingereihte Nachricht lesen",
   "5e4f65d543e41b85": "Gruppe und ihre Bedingungen entfernen",
@@ -9431,6 +9471,7 @@
   "690ededdfdb226e2": "Sortieren",
   "6914a3bab90407f8": "Wort-Timing-Modell löschen",
   "69154433587763c0": "Keine passenden Aktionen.",
+  "691f36a4eb86b005": "Kein vorheriger Zyklus zum Vergleichen",
   "692428608f5bf02f": [
     [
       "count",
@@ -9441,6 +9482,7 @@
       }
     ]
   ],
+  "6937c71f2e39b74f": ["~", ["value"], "M Token / 100%"],
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
   "693b52d94887fcc3": "Für die Spracheingabe ist Mikrofonzugriff erforderlich. Erlaube den Zugriff in den Browser- oder Systemeinstellungen und versuche es erneut.",
   "693e114c9f789723": "Das Design konnte nicht erstellt werden.",
@@ -10289,6 +10331,7 @@
   "705c9ba0d67d6903": "Trace",
   "705d2c620bd5c963": "Thread gelöscht, aber die Navigation ist fehlgeschlagen",
   "70637b2572ccdabd": "Eingeschränkte Berechtigungen",
+  "7068eef828e4b715": "Wie Anbieter-Fensterschätzungen berechnet werden",
   "706a381ab54273c1": "Keine In-App-Anmeldung angeboten. Folge der Dokumentation des Anbieters, um die Einrichtung abzuschließen.",
   "706cecbec562025a": "Genehmigt, vor den neuesten Commits",
   "707019ccc7785f68": "Refs werden geladen...",
@@ -11015,6 +11058,7 @@
   ],
   "77a5a402f217da4b": "Berechtigungen",
   "77aaf74150206a69": "Die Antwort des Office-Betrachters konnte nicht gelesen werden.",
+  "77accead6361f3be": [["sign"], ["value"], " Mio. Token / 1 %"],
   "77af5578e04f5d57": "Mausklicks aufnehmen",
   "77b5f98f1f9a4ca7": "Weiter",
   "77b6d6c4da179db9": "Git-Fetch-Intervall in Sekunden",
@@ -11543,6 +11587,8 @@
   ],
   "7c77c69eb7aa0d05": "Verbinde eine Umgebung, um die Nutzung zu sehen.",
   "7c785ec68fc205f5": "Wird gespeichert…",
+  "7c79494f13527a8c": "/Mon.",
+  "7c7af5c46f294aca": ["API-Wert im Fenster: ", ["apiSpent"], " · ", ["rate"]],
   "7c7b5c33688f7dbc": [
     [
       "term",
@@ -11731,6 +11777,7 @@
   "7e8476e7306acabe": "Darf dieses Projekt seine Worktree-Befehle ausführen?",
   "7e8a1d4610743a59": "Standard-Arbeitsbereich auf Standard zurücksetzen",
   "7e9bfc5116140d9e": "Ohne Projekt verwenden",
+  "7e9c394e1b93ff07": "Anderes Fenster oder anderer Kontobereich",
   "7ea2b2ddea55aa92": "Im Eingabefeld angezeigte Optionen",
   "7ea4418c69b344ce": "Optionen",
   "7eaa841d81fefcf1": "Aufnahme des Vorschaubrowsers stoppen",
@@ -12092,6 +12139,7 @@
   "830c623f2e58d249": "nur über eine Verknüpfung bekannt",
   "830cff6cd71685a3": "Nur manuell",
   "8315d9aff8b15b04": "Keine Sprache erkannt. Versuch es erneut.",
+  "831c718239b44fcc": "/ 100 %",
   "8321ff20c739dafb": "Diese Datei kann hier nicht angezeigt werden",
   "83297c79d5753217": "Diese Umgebung ist nicht verbunden.",
   "832b284d4c15ebee": "Review-Leitfäden (Beta)",
@@ -12646,6 +12694,7 @@
       }
     ]
   ],
+  "8919960e8c656c48": [["window"], ": ", ["tokens"], " bei ", ["percent"], " % genutzt"],
   "891e0ec4c7b45484": "VS-Code-Design",
   "891e6a0042a5823d": ["Speicher auf ", ["environment"], " konnte nicht zurückgewonnen werden"],
   "8921ee0652f70d38": "Design-Editor vergrößern",
@@ -12700,6 +12749,7 @@
   "89a13c7190850571": "Alle Repositorys",
   "89a3fea6475d9385": [["path"], " im Editor öffnen"],
   "89a68ae66d9266dc": "Diese App hat keine Adresse für einen Rechner, die ein anderer Rechner erreichen kann. Gib seine HTTPS- oder Tailscale-Adresse ein.",
+  "89a6cb00425aa550": "Antigravity",
   "89a9b0978998f956": "Leerer Inhalt.",
   "89afd6fd3f7e1da0": ["Der Tunnel von ", ["host"], " hat die Verbindung abgelehnt"],
   "89aff4aec6ed808a": "Bewegung reduzieren",
@@ -12777,6 +12827,7 @@
   "8ab8ef3dc5c9ccbe": "Nur diese Änderungen werden gespeichert. Wir behalten eine Sicherung.",
   "8abb35a2b7c99f0a": "Bisherige Schritte",
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
+  "8ac08efbd865dd41": "Details zur Modell-Token-Effizienz",
   "8ac3744ac74d19db": "Diese Umgebung akzeptiert einmalige Kopplungstokens. Kopplungslinks können diese Seite direkt öffnen, oder du fügst das Token hier ein.",
   "8ac7383058617d75": "Verfügbar",
   "8acdb96ca18744ad": "Ins Englische übersetzen",
@@ -12825,6 +12876,16 @@
   "8b479a8cc85ec5d8": "Threads durchsuchen",
   "8b47a54db7cec7b7": ["Nutzungszugriff für ", ["provider"]],
   "8b47fb7d2c864432": "Deine Verbindung prüfen",
+  "8b48d36a8b18e470": [
+    "Delta der Token-Effizienz: ",
+    ["delta"],
+    " (",
+    ["percent"],
+    "), ",
+    ["current"],
+    " vs. ",
+    ["previous"]
+  ],
   "8b4eec0d51aba17c": "Änderungen durch Maintainer erlauben",
   "8b56e0605e19e3dc": "Geplante Ausführung",
   "8b66f7a0e87bdd36": "Breite anpassen",
@@ -13159,6 +13220,7 @@
   "8f8ba5038bf094fa": [["count"], " s"],
   "8f8e68974908693e": "App",
   "8f9283941fb0dbdb": "Die ausgewählte Umgebung ist nicht verbunden.",
+  "8f9864a8ffb39d47": "Geben Sie einen Kurs zwischen 1 und 1.000.000 ein.",
   "8fa199f02cb1cd36": "Nicht committete Änderungen werden geladen...",
   "8fa405d27bb3180a": "Ausstehend. Wird gesendet, wenn du das Review abschickst",
   "8fa4062d32019264": "Dieses Modell unterstützt kein natives Streaming.",
@@ -13511,10 +13573,12 @@
   "93df0db4a795b0c2": "Das Zitat bezieht sich nicht auf eine Antwort des Assistenten",
   "93e0eb836924340b": "Datei für Projektsymbol auswählen",
   "93efe2d31392f93f": "Pausiert",
+  "93f3a76562df59cb": "USD IDR Rupiah Wechselkurs Währung umrechnen Kosten Dollar Nutzung Quota",
   "93f4e1f05e73b0f1": "Die TAR-Metadaten sind beschädigt.",
   "93fa9502d3486944": "Projektaktionen",
   "93fbb6b070dc4427": "Entferne einen Anhang und versuche die Aufnahme erneut.",
   "93fbea9e08d34925": "„Automatisch“ verwendet die Sprache deines Mac. Bei der ersten Verwendung einer Sprache wird sie geladen.",
+  "94002c8b7e18230d": [["sign"], ["value"], "K Token / 100%"],
   "94097f426322e936": "Annehmen",
   "940dd557d7975015": "Aktuell gesamt",
   "9415847bb6dca558": [["error"], " Das Projekt liegt in ", ["path"], "."],
@@ -13766,6 +13830,7 @@
   ],
   "961568ec31c542e9": [["first"], " und ", ["second"]],
   "961b28144c57c466": "Nie",
+  "961fac7a7c0fc31b": ["Aboverbrauch: ", ["spent"]],
   "9623c035979e93f8": [
     "T3 Code die Cookies von ",
     {
@@ -13848,6 +13913,7 @@
   "97585565390197f6": "Verwerfen",
   "975bae8637348e11": "Diese Dateien passen nicht zusammen. Was bisher lief, läuft weiter.",
   "9762cbaa0b29aea6": "Open-VSX-Suche fehlgeschlagen.",
+  "977162de96dabe4c": "Claude",
   "9775810a912ece0a": ["vor ", ["days"], " T."],
   "9779e0598b05a0ea": ["Projekt „", ["label"], "“ entfernen?"],
   "97881b6cf193fcf7": [
@@ -13859,6 +13925,7 @@
   ],
   "978d2fa74487f6d1": "Für den hellen Modus",
   "978ddc74c8ebe025": ["+", ["percent"], " % des Kontingents"],
+  "978edc0cb3b87e70": "Das 5-Stunden-Fenster ist eine Stoßgrenze innerhalb deines Abos.",
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "97997b64983b4f64": "Nächste Runde",
   "97a0918368637d1a": "Das Android SDK ist verfügbar.",
@@ -14643,6 +14710,7 @@
   "a0b4a113fd4995d4": "Weitergeleitet",
   "a0b6b4d806b5ec1a": "Starte T3 Code neu, um die Einrichtung des Tastenkürzels abzuschließen.",
   "a0badd802045c16c": "Dateien im Arbeitsbereich werden indiziert…",
+  "a0c11b6b6e45b7a1": "0 Token / 100%",
   "a0d101eb315155fe": "Tipp: Versuche es erneut. Wenn es weiter fehlschlägt, kann eine abweichende Uhrzeit die Ursache sein. Prüfe, ob auf beiden Geräten automatisches Datum und Uhrzeit aktiviert ist.",
   "a0d235e2e38f9a13": "Manuell",
   "a0da7e68aa8cfc79": [
@@ -14661,6 +14729,7 @@
   ],
   "a0dc27c18dc306af": "Alle im Web",
   "a0e2f0f6d62630a3": "Design-Mischung",
+  "a0e2f58fa63cde87": "Token / 100%",
   "a0e3354bdf2fe7d5": "Anheften",
   "a0eb7688cfcce321": "Modell für Versionskontrolltexte",
   "a0fb45217c2e3478": "Zyklusverlauf",
@@ -15163,6 +15232,7 @@
   "a615ef88ebb1a9d0": "Inaktivität erledigt keine Threads mit Pull Request. Mergen und Schließen schon.",
   "a6163bffd6001d73": "1Password-Anbieter hinzufügen",
   "a61dc7b731090016": "Läuft",
+  "a622d03aeba90805": "Quota-Schätzskala zurücksetzen",
   "a6256e93c82bea1a": "Alles",
   "a62a2e067932d7f9": "Laufende Prozesse werden geladen...",
   "a63790d180d14271": "Titel neu erzeugen",
@@ -15273,6 +15343,7 @@
   "a7476472bdebf44b": "Minuten",
   "a7480b33edca5a5a": "Anbietereinrichtung ist schreibgeschützt.",
   "a749074814609067": "Modell herunterladen",
+  "a74b3ca25d651857": "Claude / GPT",
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "a74ff7b09cc64019": [
     [
@@ -15712,6 +15783,7 @@
   "ab83e8515a739c23": "Ziehe ein Plus auf einen Rechner, um beide zu verknüpfen.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "ab9e1df2e5b6ad0b": "T3 Connect ist aktiv, aber andere Geräte erreichen diese Umgebung nicht.",
+  "aba009ae9f34facc": [["sign"], ["value"], "B Token / 1%"],
   "aba29d437ae25c42": "Präferenzen",
   "aba2a272447af3df": "Schriftgröße der Oberfläche",
   "aba2fe3ecdb4e1ed": [
@@ -15785,6 +15857,7 @@
     " und wähle dann „Aktualisieren“."
   ],
   "ac2b8c939e6cb51b": "Im Browser öffnen",
+  "ac2ea9ec81dde37a": "Bisher",
   "ac3fff08b014545c": "Übernimm die Steuerung, um zu antworten.",
   "ac497701853768ee": [["provider"], " ist ausgeschaltet."],
   "ac6056a72d92d747": "Befehl ist erforderlich.",
@@ -16436,6 +16509,7 @@
   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
   "b262e505f1757e67": [["name"], " installieren"],
   "b2675ee5ea01ae82": "Unbekannter IndexedDB-Lesefehler",
+  "b26cc5a1a1b2c07f": "Token / 1 %",
   "b288326dbc315f0e": ["Auf ", ["labels"]],
   "b29c533ced7a7884": "Verarbeitete Tokens pro Tag nach Anbieter",
   "b29e1856c4aab31f": "Dieser Rechner",
@@ -16599,6 +16673,7 @@
     ]
   ],
   "b3ef59c48894e675": ["Was darf ", ["app"], " tun?"],
+  "b3f11f03195b5d6b": "Wöchentlich",
   "b3f6e86612461e0c": [
     "Die Listen ",
     ["first"],
@@ -16871,6 +16946,7 @@
   "b6e27ab2537ef874": "Erstellen",
   "b6ed2aab885b4c44": "transparent transparenz deckend menüs dialoge eingabefeld",
   "b6edb2d330721604": "Wartet auf mich",
+  "b6eec830efaae495": "Kein Kontingentpool",
   "b6ef047cb7b6c0dd": "Monitor",
   "b6fe0eff47b6e3ff": "In der Auswahl ausgeblendet",
   "b700919b0b439148": "Online",
@@ -17579,6 +17655,7 @@
   "bebb7714dd6b1312": "Tipp: Prüfe, ob auf beiden Geräten automatisches Datum und Uhrzeit aktiviert ist, und versuche es dann erneut.",
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "bec2ae5558e973aa": "von einem anderen Rechner",
+  "bec765261d4e5bb9": "USD-IDR-Kurs",
   "becf3e34a74397c7": "Zugehörigkeit zum Stack konnte nicht geprüft werden",
   "bed514eecd80caa8": "Rechter Bereich: Neu",
   "bed78531c2555646": "Aktualisierung des Stacks wiederholen",
@@ -17642,6 +17719,7 @@
   "bfc39d8ddada60e9": "Puzzle",
   "bfd67f86669476ae": "Modell für Versionskontrolltexte nicht gespeichert",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
+  "bfe1788f90aa396c": "Rechnet API-äquivalente USD-Kosten zur Anzeige in Rupiah um. Es wird kein Wechselkurs-Feed abgerufen.",
   "bfe26ebd9eb97d4f": "Standard",
   "bfe31dadc9126bc6": "Die Zwischenablage-API ist beim Kopieren der Codex-Feedback-Thread-ID nicht verfügbar.",
   "bfe64d19a9ab2aa8": "Merge-Bereitschaft",
@@ -17787,6 +17865,7 @@
   "c186a804cc67f057": "Genehmigung öffnen",
   "c1870c996d00a8f9": ["Route zu ", ["environment"], " hinzufügen"],
   "c1899370994a56c8": "Anbieter",
+  "c18b3586e382d028": [["provider"], " monatlicher Abopreis in USD"],
   "c190142bc3ddfe92": "Ausweichmodell",
   "c194e14b8355cfd1": [
     "Ein anderes t3 unter ",
@@ -17797,6 +17876,7 @@
   "c19d0973a245b148": "Screenshot speichern",
   "c19f375703739cc3": "Prüfe, ob seine Umgebung verbunden und aktuell ist, und versuche es dann erneut.",
   "c1a07f59c7c5db2e": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Speichern.",
+  "c1a5d0c92e200bb2": "Gib einen Preis zwischen 0,01 und 100.000 ein oder leere das Feld, um die automatische Erkennung zu verwenden.",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
   "c1b811c0d252c23e": "Neueste",
   "c1ba0779be6482c2": "Tastenkürzel drücken",
@@ -17898,6 +17978,7 @@
   "c36548f319d7bfff": "neues Modell",
   "c3663b92cc1a3f5c": "Viewport-Abmessungen",
   "c36d8cc2ca5c87b3": "Anbieter-Update fehlgeschlagen",
+  "c37312c6e293306f": "Nutzung Quota Schätzung Token 1% 100% Prozent Skala Effizienz Fenster",
   "c378c8beacc25fb8": ["Relay-Zugriff der Umgebung konnte nicht konfiguriert werden: ", ["detail"]],
   "c38a2b82dbc18e94": "Modelle anzeigen",
   "c39d3d15fe08b066": "Diese Ausführung führt es nicht mehr auf.",
@@ -18111,6 +18192,7 @@
   ],
   "c5b11890aa7f406f": "Woran sollen wir arbeiten?",
   "c5b1b4324df9fc99": "Aufnahme testen und fortfahren",
+  "c5b5ccad855d93a0": "Bisher vs. letzter vollst. Zyklus",
   "c5c5c5ea46bb3f8d": "Füge diese Belegung zu deiner Hyprland-Konfiguration hinzu und speichere. Ändere die Tasten bei Bedarf.",
   "c5d0ed9208bcdd3f": [
     [
@@ -18320,6 +18402,7 @@
   "c8587e0c341ca0d0": "Zurücksetzen",
   "c85c92977dbafe5b": "Der aktuelle Titel passt bereits zu diesem Thread.",
   "c85fc464592e4a64": ["Nicht gespeichert · ", ["error"]],
+  "c869a6d3b93e3f5c": [["sign"], ["value"], "M Token / 100%"],
   "c869b4b20ebcd982": "Die Anmeldung konnte nicht fortgesetzt werden.",
   "c86bded629290a45": [
     [
@@ -19130,6 +19213,7 @@
   "cf2d0f7908e7e145": "Das Relay hat den DPoP-Nachweis abgelehnt.",
   "cf35ea137abe2ac4": "Browser-Viewport an der unteren linken Ecke skalieren",
   "cf362bc1264f9954": "Codex-Home-Pfad",
+  "cf3869b9be011b09": "/ 1 %",
   "cf4152a14cee336e": ["Kontext bei ", ["tokens"], " / ", ["limit"]],
   "cf44cf4e3479ea7a": "Alle Commits",
   "cf48122cc0de72b7": ["Nach ", ["branch"], " committen & pushen"],
@@ -19466,6 +19550,7 @@
   "d2979ed0d123c217": "Offene Fragen bearbeiten",
   "d29cec697cb73237": "Agenten-Tools werden gestartet…",
   "d2a1bf41151c3ed6": "Code einfügen",
+  "d2a35f03811fb42c": "USD-IDR-Kurs zurücksetzen",
   "d2a72df6448d8909": [
     [
       "count",
@@ -20092,6 +20177,7 @@
   "d8fe3e9ff7db436b": "Dein Design konnte nicht gespeichert werden",
   "d903af728ec7958b": "Eigenes CSS",
   "d9175a848697d7aa": "Arbeitsbereichspanel",
+  "d91b7a9c2a00e3a7": "Monatliche Abopreise auf Standard zurücksetzen",
   "d92270ccb20ba9fd": "Unterhaltungen des Agenten als T3-Threads fortsetzen.",
   "d931ea4a823c5243": "Rechner überlastet",
   "d932b7ebd3eaf0d5": "Verbindung mit T3 Connect",
@@ -20349,6 +20435,7 @@
   "dc1ba7aedde3017d": ["Vorlage ", ["name"]],
   "dc1c94f11ed9cf6a": "Basis",
   "dc360738243c759c": "Pull Request aktualisieren",
+  "dc37ceca8399500a": "Monatliche Abopreise",
   "dc494c6688b58d18": "Beste Bewertung",
   "dc4980666a27677e": "Alle Sprachen",
   "dc51df37e4ab575c": "Review abschließen",
@@ -20441,6 +20528,7 @@
     },
     " ein."
   ],
+  "dcd56cb8b2a3dd75": "5 Std.",
   "dcd6d2153897f9d9": "Benutzernachricht",
   "dce129cd3f56619c": [["provider"], " ist nicht authentifiziert"],
   "dce85eef4a49db6c": ["Xcode und iOS-Simulator sind auf ", ["host"], " verfügbar."],
@@ -21821,6 +21909,7 @@
   "ec8f64656b3d83a8": "An",
   "eca00c837b4b287f": [["host"], "-Token"],
   "eca8f0f5e82dca02": "Diagnose",
+  "eca9b757a2262a4a": "Rupiah pro US-Dollar",
   "ecb9684abcb07322": [
     "Aktives ",
     {
@@ -21873,6 +21962,7 @@
   "ecdd89d2fc0f7e4b": "Der Entwurf hat neuen Inhalt.",
   "ecde0389be05cb6c": ["Um ", ["change"], " niedriger als im Basiszeitraum"],
   "ece098da718ddc46": [["first"], " und ", ["last"]],
+  "ece4338ca92908f6": "OpenCode",
   "ece5fac73f96beae": "Hell",
   "ece7c08d198323df": "Zu diesem Halt fragen",
   "ece7c59acc26a52f": "Deltas werden aufgelöst",
@@ -22103,6 +22193,7 @@
       }
     ]
   ],
+  "ef7038eacbf0bbee": "Codex",
   "ef734a83cd2b189e": "Er kehrt ins Eingabefeld zurück, sobald die Frage beantwortet ist.",
   "ef7d949a7115d9aa": "aufnahme barrierefreiheit daten text ui struktur elemente datenschutz weglassen agent kontext",
   "ef7f1a8e77e6e07d": [
@@ -22792,6 +22883,7 @@
   "f7dd19c838cedc00": "Zeitfenster geöffnet",
   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
   "f7f02a74c7e47854": "Projektwörterbuch",
+  "f7f155f240e140e9": [["sign"], ["value"], " Tsd. Token / 1 %"],
   "f7f2709e6c390635": "Rechner konnte nicht gewechselt werden",
   "f7f865090f468286": "Die Zwischenablage-API ist beim Kopieren des Links nicht verfügbar.",
   "f7fa423b8e364a86": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Starte neu, um den heruntergeladenen Apple-Silicon-Build zu installieren.",
@@ -22822,6 +22914,7 @@
   "f812675493d85e09": "Personen werden geladen",
   "f81a46ae2bdf1781": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "f81f2c8c3965f135": "Symbolfarbe",
+  "f81ff09cfd61f32f": "Gemini",
   "f820aa6f07a35735": "Geheimnisanbieter",
   "f821e2d5a7b9f13b": "Die Sprachverbindung wurde getrennt. Bitte nimm erneut auf.",
   "f82a455291991916": "Datei kann nicht geöffnet werden",
@@ -22836,6 +22929,7 @@
   "f87190afbed03e8a": "Der Gerätestream empfängt kein Video mehr. Verbinde neu…",
   "f8725d62bc72896d": "Wechsle den Kanal unter Info → Update-Kanal",
   "f89100d54ae622a7": "abgebrochen",
+  "f892f8b0609de8ef": ["~", ["value"], "B Token / 100%"],
   "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
   "f8abce94738017ae": "Kontext konnte nicht komprimiert werden.",
   "f8aff030f772cdeb": "Rechner, auf dem fortgesetzt wird",
@@ -23071,6 +23165,7 @@
   "fb1d8135d08e1d84": "Keine Aktivität in beiden Zeiträumen.",
   "fb1f841ad601c319": "0 gespart",
   "fb297f2e39e7f83f": "In jeder ausgewählten Umgebung verbunden oder lokal bereits verfügbar.",
+  "fb326a87b6023a93": "Nicht vergleichbar: Basis nicht verfügbar",
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -23228,6 +23323,7 @@
   "fcec2af28d2309e2": [["count"], " laufen"],
   "fcf990eb937638a9": "Submodule initialisieren",
   "fd0a7c2b18ce228b": "Not started",
+  "fd0a96546748577b": ["Nicht vergleichbar: ", ["reason"]],
   "fd10d26cf062a1f3": "Link erstellen",
   "fd11d7e665ca9690": "Fehler",
   "fd16edb8e14be650": "Zeitüberschreitung bei der T3-Chat-Verknüpfungsanfrage über das Relay.",
@@ -23235,6 +23331,7 @@
   "fd18f75aef440ee9": "Vorschau auf 2.000 Seiten begrenzt. Speichere dieses PDF, um es vollständig zu lesen.",
   "fd1d2853467e6195": "Version kopieren",
   "fd3ad10da61be23e": "T3-Thread lesen",
+  "fd3c17ae85eea42a": ["~", ["value"], "B Token / 1%"],
   "fd4641ee78daf931": "Einen Rechner auf der Karte finden",
   "fd4eb211c6821a97": "Häufigste Span-Namen",
   "fd52e169100bb009": [
@@ -23385,6 +23482,7 @@
   "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
   "fef3136e5ce500e1": ["Diese Verbindung kann keine Projekte in ", ["environment"], " ändern."],
   "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
+  "ff044c90fec93a9d": "Nicht vergleichbar",
   "ff097ebd905d7fb3": [["bytes"], " kombinierte Prozessspitzen"],
   "ff0d4c73e81f7e0e": "Repository erstellt",
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],

@@ -1,4 +1,6 @@
 import {
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -6,6 +8,7 @@ import {
   UsageDay,
   type UsageQuotaCycle,
   type UsageQuotaHistory,
+  type UsageQuotaWindowEfficiency,
   type UsageSummary,
 } from "@t3tools/contracts";
 import type {
@@ -13,7 +16,11 @@ import type {
   LimitPoolWindow,
   LimitPresentations,
 } from "@t3tools/shared/usageLimits";
-import { formatQuotaTokenEfficiencyDisplay } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatQuotaModelTokenEfficiencyDisplay,
+  formatQuotaTokenEfficiencyComparisonDisplay,
+  formatQuotaTokenEfficiencyDisplay,
+} from "@t3tools/shared/usageLimitsCopy";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -28,14 +35,22 @@ import {
   createInitialCompareState,
   evaluateUsageComparison,
   filterAndSortQuotaCycles,
+  groupProviderWindowEfficiencies,
   resolveAccountWindowEfficiencies,
-  resolveCompletedCycleEfficiency,
+  resolveCycleEfficiencyPresentation,
   resolveMobileComparisonWindows,
+  resolveModelEfficiencyForTokensView,
   resolvePoolWindowEfficiencies,
+  resolveUsageSummaryTimeBounds,
   selectShownComparison,
   shiftDayRangeEdge,
   type ComparisonEnvironmentInput,
 } from "./usageCompareState";
+
+const DEFAULT_DISPLAY_OPTIONS = {
+  scale: DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  usdToIdrRate: DEFAULT_USAGE_USD_TO_IDR_RATE,
+} as const;
 
 function makeSummary(
   sinceDay: string,
@@ -692,7 +707,14 @@ describe("usageCompareState", () => {
     expect(poolEntries).toHaveLength(2);
     expect(poolEntries[0]?.accountLabel).toBe("Work Claude");
     expect(poolEntries[0]?.showAccountLabel).toBe(true);
-    expect(formatQuotaTokenEfficiencyDisplay(poolEntries[0]!.efficiency, "en")).toMatchObject({
+    expect(
+      formatQuotaTokenEfficiencyDisplay(
+        poolEntries[0]!.efficiency,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
       kind: "estimate",
       label: "Estimated",
       valueText: "~1.8M tokens / 1%",
@@ -700,7 +722,14 @@ describe("usageCompareState", () => {
     });
     expect(poolEntries[1]?.accountLabel).toBe("Personal Claude");
     expect(poolEntries[1]?.showAccountLabel).toBe(true);
-    expect(formatQuotaTokenEfficiencyDisplay(poolEntries[1]!.efficiency, "en")).toMatchObject({
+    expect(
+      formatQuotaTokenEfficiencyDisplay(
+        poolEntries[1]!.efficiency,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
       kind: "unavailable",
       reasonText: "Usage outside T3 likely",
     });
@@ -731,52 +760,409 @@ describe("usageCompareState", () => {
     expect(accountEntries[0]?.efficiency.kind).toBe("estimate");
   });
 
-  it("resolves completed cycle efficiency and keeps open cycles hidden", () => {
-    const baseCycle: UsageQuotaCycle = {
+  it("resolves open and closed cycle presentations with partial comparisons and badge agreement", () => {
+    const previousCompleted: UsageQuotaCycle = {
       id: 1,
       sourceKind: "provider",
-      driver: ProviderDriverKind.make("claudeAgent"),
+      driver: ProviderDriverKind.make("antigravity"),
       accountScopeKey: "epoch-1",
-      scopeTargetKey: "provider:claude-main",
-      windowId: "seven_day",
-      windowKind: "weekly",
-      windowLabel: "Weekly",
-      windowDurationMins: 10080,
-      startedAt: "2026-12-01T00:00:00Z",
-      resetsAt: "2026-12-08T00:00:00Z",
-      closedAt: null,
-      lastObservedAt: "2026-12-07T23:55:00Z",
+      scopeTargetKey: "provider:ag-main",
+      windowId: "gemini-5h",
+      windowKind: "session",
+      windowLabel: "Gemini 5-hour",
+      windowDurationMins: 300,
+      startedAt: "2026-12-09T00:00:00Z",
+      resetsAt: "2026-12-09T05:00:00Z",
+      closedAt: "2026-12-09T05:00:00Z",
+      lastObservedAt: "2026-12-09T04:55:00Z",
       lastUsedPercent: 40,
       peakUsedPercent: 40,
       sampleCount: 10,
       completeness: "complete",
       msBeforeReset: 300_000,
-      observationBadgeKind: "lastObserved",
-      observationLabel: "Last observed",
+      observationBadgeKind: "atReset",
+      observationLabel: "At reset",
       capacityStatus: "unavailable",
+      tokenEfficiency: {
+        kind: "estimate",
+        tokensPerPercent: 2_000_000,
+        tokens: 80_000_000,
+        percentUsed: 40,
+        windowStart: "2026-12-09T00:00:00Z",
+        windowEnd: "2026-12-09T05:00:00Z",
+      },
+    };
+    const openCycle: UsageQuotaCycle = {
+      ...previousCompleted,
+      id: 2,
+      startedAt: "2026-12-09T05:00:00Z",
+      resetsAt: "2026-12-09T10:00:00Z",
+      closedAt: null,
+      lastObservedAt: "2026-12-09T07:00:00Z",
+      lastUsedPercent: 20,
+      peakUsedPercent: 20,
+      tokenEfficiency: { kind: "unavailable", reason: "incomplete_history" },
+    };
+    const liveWindow: UsageQuotaWindowEfficiency = {
+      sourceKind: "provider",
+      scopeTargetKey: "provider:ag-main",
+      accountScopeKey: "epoch-1",
+      driver: ProviderDriverKind.make("antigravity"),
+      windowId: "gemini-5h",
+      windowKind: "session",
+      windowLabel: "Gemini 5-hour",
+      resetsAt: "2026-12-09T10:00:00Z",
+      windowDurationMins: 300,
+      usedPercent: 20,
+      tokenEfficiency: {
+        kind: "estimate",
+        tokensPerPercent: 2_400_000,
+        tokens: 48_000_000,
+        percentUsed: 20,
+        windowStart: "2026-12-09T05:00:00Z",
+        windowEnd: "2026-12-09T10:00:00Z",
+      },
     };
 
-    expect(resolveCompletedCycleEfficiency(baseCycle)).toBeNull();
+    const cycles = [openCycle, previousCompleted];
+    const openPresentation = resolveCycleEfficiencyPresentation({
+      cycle: openCycle,
+      allCycles: cycles,
+      index: 0,
+      liveWindowEfficiencies: [liveWindow],
+    });
+    expect(openPresentation.isOpenCycle).toBe(true);
+    expect(openPresentation.isSoFar).toBe(true);
+    expect(openPresentation.efficiency).toEqual(liveWindow.tokenEfficiency);
+    expect(openPresentation.comparison).toMatchObject({
+      kind: "comparison",
+      direction: "up",
+      absoluteChange: 400_000,
+      partial: true,
+    });
     expect(
-      resolveCompletedCycleEfficiency({
-        ...baseCycle,
-        closedAt: "2026-12-08T00:00:00Z",
-        completeness: "partial",
-      }),
-    ).toEqual({ kind: "unavailable", reason: "incomplete_history" });
-    expect(
-      resolveCompletedCycleEfficiency({
-        ...baseCycle,
-        closedAt: "2026-12-08T00:00:00Z",
-        tokenEfficiency: {
-          kind: "estimate",
-          tokensPerPercent: 42_500,
-          tokens: 1_700_000,
-          percentUsed: 40,
-          windowStart: "2026-12-01T00:00:00Z",
-          windowEnd: "2026-12-08T00:00:00Z",
+      formatQuotaTokenEfficiencyComparisonDisplay(
+        openPresentation.comparison,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
+      kind: "comparison",
+      deltaText: "+0.4M tokens / 1%",
+      scopeLabel: "So far vs previous full cycle",
+    });
+
+    const firstPresentation = resolveCycleEfficiencyPresentation({
+      cycle: previousCompleted,
+      allCycles: cycles,
+      index: 1,
+      liveWindowEfficiencies: [liveWindow],
+    });
+    expect(firstPresentation.isSoFar).toBe(false);
+    expect(firstPresentation.comparison).toEqual({
+      kind: "not_comparable",
+      reason: "no_previous_cycle",
+    });
+
+    const contradictoryClosed: UsageQuotaCycle = {
+      ...previousCompleted,
+      id: 3,
+      completeness: "complete",
+      tokenEfficiency: { kind: "unavailable", reason: "incomplete_history" },
+    };
+    const closedPresentation = resolveCycleEfficiencyPresentation({
+      cycle: contradictoryClosed,
+      allCycles: [contradictoryClosed],
+      index: 0,
+    });
+    expect(closedPresentation.completeness).toBe("partial");
+  });
+
+  it("groups provider window efficiencies by pool and resolves per-model tokens/1% with compare", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const makeWindow = (
+      windowId: string,
+      windowKind: "session" | "weekly",
+      windowLabel: string,
+      durationMins: number,
+      tpp: number,
+    ): UsageQuotaWindowEfficiency => ({
+      sourceKind: "provider",
+      scopeTargetKey: "provider:ag-1",
+      accountScopeKey: "epoch-1",
+      driver: ProviderDriverKind.make("antigravity"),
+      windowId,
+      windowKind,
+      windowLabel,
+      resetsAt: "2026-12-09T15:00:00Z",
+      windowDurationMins: durationMins,
+      usedPercent: 10,
+      tokenEfficiency: {
+        kind: "estimate",
+        tokensPerPercent: tpp,
+        tokens: tpp * 10,
+        percentUsed: 10,
+        windowStart: "2026-12-09T10:00:00Z",
+        windowEnd: "2026-12-09T15:00:00Z",
+      },
+    });
+
+    const currentHistory: UsageQuotaHistory = {
+      trackingSince: "2026-12-01T00:00:00Z",
+      capacityStatus: "unavailable",
+      generatedAt: "2026-12-09T12:00:00Z",
+      scopes: [],
+      cycles: [],
+      snapshots: [],
+      windowEfficiencies: [
+        makeWindow("gemini-weekly", "weekly", "Gemini Weekly", 10_080, 22_900_000),
+        makeWindow("gemini-5h", "session", "Gemini 5-hour", 300, 1_800_000),
+        makeWindow("3p-5h", "session", "Claude / GPT 5-hour", 300, 1_200_000),
+      ],
+      modelEfficiencies: [
+        {
+          provider: "antigravity",
+          model: "gemini-3-pro",
+          primary: {
+            scopeTargetKey: "provider:ag-1",
+            accountScopeKey: "epoch-1",
+            driver: ProviderDriverKind.make("antigravity"),
+            windowId: "gemini-5h",
+            windowKind: "session",
+            windowLabel: "Gemini 5-hour",
+            windowDurationMins: 300,
+            tokenEfficiency: {
+              kind: "estimate",
+              tokensPerPercent: 1_800_000,
+              tokens: 18_000_000,
+              percentUsed: 10,
+              pureIntervals: 4,
+              totalIntervals: 4,
+            },
+          },
+          otherWindows: [],
         },
+        {
+          provider: "antigravity",
+          model: "claude-sonnet-4",
+          primary: {
+            scopeTargetKey: "provider:ag-1",
+            accountScopeKey: "epoch-1",
+            driver: ProviderDriverKind.make("antigravity"),
+            windowId: "3p-5h",
+            windowKind: "session",
+            windowLabel: "Claude / GPT 5-hour",
+            windowDurationMins: 300,
+            tokenEfficiency: { kind: "unavailable", reason: "mixed_usage" },
+          },
+          otherWindows: [],
+        },
+      ],
+    };
+
+    const baselineHistory: UsageQuotaHistory = {
+      ...currentHistory,
+      modelEfficiencies: [
+        {
+          provider: "antigravity",
+          model: "gemini-3-pro",
+          primary: {
+            scopeTargetKey: "provider:ag-1",
+            accountScopeKey: "epoch-1",
+            driver: ProviderDriverKind.make("antigravity"),
+            windowId: "gemini-5h",
+            windowKind: "session",
+            windowLabel: "Gemini 5-hour",
+            windowDurationMins: 300,
+            tokenEfficiency: {
+              kind: "estimate",
+              tokensPerPercent: 1_500_000,
+              tokens: 15_000_000,
+              percentUsed: 10,
+              pureIntervals: 3,
+              totalIntervals: 3,
+            },
+          },
+          otherWindows: [],
+        },
+      ],
+    };
+
+    const currentMap = new Map([[env1, { history: currentHistory }]]);
+    const baselineMap = new Map([[env1, { history: baselineHistory }]]);
+
+    const groups = groupProviderWindowEfficiencies(
+      "antigravity",
+      currentMap,
+      new Map([
+        [env1, "Laptop"],
+        [env2, "Desktop"],
+      ]),
+    );
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.poolKind).toBe("gemini");
+    expect(groups[0]?.entries.map((entry) => entry.windowId)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+    ]);
+    expect(groups[1]?.poolKind).toBe("thirdParty");
+
+    const pureModel = resolveModelEfficiencyForTokensView({
+      provider: "antigravity",
+      model: "gemini-3-pro",
+      currentHistoryByEnvironment: currentMap,
+      baselineHistoryByEnvironment: baselineMap,
+    });
+    expect(
+      formatQuotaModelTokenEfficiencyDisplay(
+        pureModel.efficiency,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
+      kind: "estimate",
+      valueText: "~1.8M tokens / 1%",
+    });
+    expect(pureModel.comparison).toMatchObject({
+      kind: "comparison",
+      direction: "up",
+      absoluteChange: 300_000,
+      partial: false,
+    });
+
+    const mixedModel = resolveModelEfficiencyForTokensView({
+      provider: "antigravity",
+      model: "claude-sonnet-4",
+      currentHistoryByEnvironment: currentMap,
+    });
+    expect(mixedModel.efficiency).toEqual({ kind: "unavailable", reason: "mixed_usage" });
+
+    const noPoolModel = resolveModelEfficiencyForTokensView({
+      provider: "grok",
+      model: "grok-4",
+      currentHistoryByEnvironment: currentMap,
+    });
+    expect(noPoolModel.efficiency).toEqual({ kind: "unavailable", reason: "no_quota_pool" });
+
+    const bounds = resolveUsageSummaryTimeBounds({
+      sinceDay: UsageDay.make("2026-12-01"),
+      untilDay: UsageDay.make("2026-12-09"),
+      timeZone: "UTC",
+    });
+    expect(bounds.sinceTime).toBe("2026-12-01T00:00:00.000Z");
+    expect(bounds.untilTime).toBe("2026-12-10T00:00:00.000Z");
+  });
+
+  it("scales quota efficiency by 100x between per-1% and per-100%", () => {
+    const efficiency = {
+      kind: "estimate",
+      tokensPerPercent: 2_000_000,
+      tokens: 20_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-01T00:00:00.000Z",
+      windowEnd: "2026-12-02T00:00:00.000Z",
+      costUsd: 12.5,
+      costUsdPerPercent: 1.25,
+    } as const;
+    const perOne = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      scale: "per_1_percent",
+      usdToIdrRate: 18_900,
+    });
+    const perHundred = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      scale: "per_100_percent",
+      usdToIdrRate: 18_900,
+    });
+    expect(perOne.kind).toBe("estimate");
+    expect(perHundred.kind).toBe("estimate");
+    if (perOne.kind !== "estimate" || perHundred.kind !== "estimate") return;
+
+    const magnitude = (text: string): number => {
+      const match = /~([\d.]+)([KMB]) tokens/.exec(text);
+      if (match === null) throw new Error(`Unexpected efficiency text: ${text}`);
+      const unit = { K: 1_000, M: 1_000_000, B: 1_000_000_000 }[match[2]!] ?? 1;
+      return Number(match[1]) * unit;
+    };
+
+    expect(magnitude(perOne.valueText)).toBe(2_000_000);
+    expect(magnitude(perHundred.valueText)).toBe(200_000_000);
+    expect(magnitude(perHundred.valueText) / magnitude(perOne.valueText)).toBe(100);
+    expect(perOne.valueText).toContain("/ 1%");
+    expect(perHundred.valueText).toContain("/ 100%");
+
+    const comparison = {
+      kind: "comparison",
+      direction: "up",
+      absoluteChange: 1_000_000,
+      percentChange: 100,
+      currentTokensPerPercent: 2_000_000,
+      previousTokensPerPercent: 1_000_000,
+      partial: false,
+    } as const;
+    expect(
+      formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en-US", undefined, {
+        scale: "per_1_percent",
       }),
-    ).toMatchObject({ kind: "estimate", tokensPerPercent: 42_500 });
+    ).toMatchObject({ currentText: "~2M tokens / 1%" });
+    expect(
+      formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en-US", undefined, {
+        scale: "per_100_percent",
+      }),
+    ).toMatchObject({ currentText: "~200M tokens / 100%" });
+  });
+
+  it("formats USD and IDR with the default and configured rates", () => {
+    const efficiency = {
+      kind: "estimate",
+      tokensPerPercent: 2_000_000,
+      tokens: 20_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-01T00:00:00.000Z",
+      windowEnd: "2026-12-02T00:00:00.000Z",
+      costUsd: 12.5,
+      costUsdPerPercent: 1.25,
+    } as const;
+    expect(formatQuotaTokenEfficiencyDisplay(efficiency, "en-US")).toMatchObject({
+      kind: "estimate",
+      costText: "~$1.25 (Rp 23.6K)",
+      spentText: "$12.50 (Rp 236K)",
+      rateText: "$1 = Rp 18,900",
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        usdToIdrRate: 16_500,
+      }),
+    ).toMatchObject({
+      kind: "estimate",
+      costText: "~$1.25 (Rp 20.6K)",
+      spentText: "$12.50 (Rp 206K)",
+      rateText: "$1 = Rp 16,500",
+    });
+
+    expect(
+      formatQuotaModelTokenEfficiencyDisplay(
+        {
+          kind: "estimate",
+          tokensPerPercent: 2_000_000,
+          tokens: 20_000_000,
+          percentUsed: 10,
+          pureIntervals: 3,
+          totalIntervals: 3,
+          costUsd: 12.5,
+          costUsdPerPercent: 1.25,
+        },
+        "en-US",
+        undefined,
+        { scale: "per_100_percent", usdToIdrRate: 16_500 },
+      ),
+    ).toMatchObject({
+      kind: "estimate",
+      valueText: "~200M tokens / 100%",
+      costText: "~$125.00 (Rp 2.06M)",
+      spentText: "$12.50 (Rp 206K)",
+      rateText: "$1 = Rp 16,500",
+    });
   });
 });

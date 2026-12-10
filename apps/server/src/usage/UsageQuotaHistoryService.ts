@@ -183,6 +183,15 @@ function formatRelativeAge(ageMs: number): string {
   return `${days}d ago`;
 }
 
+function isPhantomRollingZeroCycle(row: CycleRow): boolean {
+  if (row.closed_at === null) return false;
+  if (row.peak_used_percent > 0 || row.last_used_percent > 0) return false;
+  const closedMs = parseIsoMs(row.closed_at);
+  const resetMs = parseIsoMs(row.resets_at);
+  if (closedMs === null || resetMs === null) return false;
+  return closedMs < resetMs - AT_RESET_THRESHOLD_MS;
+}
+
 function formatQuotaObservation(
   lastUsedPercent: number,
   lastObservedAtIso: string,
@@ -437,11 +446,26 @@ const make = Effect.gen(function* () {
       if (openResetMs !== null && newResetMs !== null) {
         const resetAdvanced = newResetMs - openResetMs > RESET_JITTER_MS;
         const nearOrAfterReset = observedMs >= openResetMs - AT_RESET_THRESHOLD_MS;
+        const resetPassed = observedMs >= openResetMs;
         const droppedAtReset =
           nearOrAfterReset && open.last_used_percent - usedPercent >= RESET_PERCENT_DROP_THRESHOLD;
-        shouldClose = resetAdvanced || droppedAtReset;
+        const droppedToZeroAfterUse =
+          open.peak_used_percent > 0 &&
+          usedPercent <= 1 &&
+          open.last_used_percent > usedPercent &&
+          (nearOrAfterReset || resetAdvanced);
+        if (open.peak_used_percent === 0 && usedPercent === 0) {
+          // Unused 0% windows with rolling resetAt drift must never close and spawn phantom cycles.
+          shouldClose = false;
+        } else if (open.peak_used_percent === 0 && !resetPassed) {
+          // First spend before the rolling placeholder reset passed locks this window cleanly.
+          shouldClose = false;
+        } else {
+          shouldClose =
+            droppedAtReset || droppedToZeroAfterUse || (nearOrAfterReset && resetAdvanced);
+        }
       } else if (openResetMs !== null && newResetMs === null) {
-        shouldClose = observedMs > openResetMs;
+        shouldClose = observedMs > openResetMs && open.peak_used_percent > 0;
       }
 
       if (!shouldClose) {
@@ -942,7 +966,8 @@ const make = Effect.gen(function* () {
         )
       : ([] as readonly SnapshotRow[]);
 
-    const cycles: UsageQuotaCycle[] = cycleRows.map((row) => {
+    const visibleCycleRows = cycleRows.filter((row) => !isPhantomRollingZeroCycle(row));
+    const cycles: UsageQuotaCycle[] = visibleCycleRows.map((row) => {
       const obs = formatQuotaObservation(
         row.last_used_percent,
         row.last_observed_at,

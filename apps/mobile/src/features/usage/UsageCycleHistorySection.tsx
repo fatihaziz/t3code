@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type UsageQuotaCycle,
   type UsageQuotaHistory,
+  type UsageQuotaWindowEfficiency,
 } from "@t3tools/contracts";
 import type {
   LimitAccount,
@@ -25,14 +26,14 @@ import { cn } from "../../lib/cn";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { UsageDeltaBadge } from "./UsageDeltaBadge";
-import { UsageQuotaEfficiencyRow } from "./UsageQuotaEfficiencyBlock";
+import { UsageQuotaComparisonRow, UsageQuotaEfficiencyRow } from "./UsageQuotaEfficiencyBlock";
 import {
   collectScopeTargetsForAccount,
   computeCycleUsedDelta,
   filterAndSortQuotaCycles,
   formatCompactUsedPercent,
   formatCycleRelativeAge,
-  resolveCompletedCycleEfficiency,
+  resolveCycleEfficiencyPresentation,
 } from "./usageCompareState";
 
 interface HistoryTargetEntry {
@@ -103,37 +104,45 @@ export function UsageCycleHistorySection(props: {
     return set;
   }, [targets]);
 
-  const { trackingSince, isLoading, hasError, allDenied, cycles } = useMemo(() => {
-    const collected: UsageQuotaCycle[] = [];
-    let earliestTrackingSince: string | null = null;
-    let loading = false;
-    let errored = false;
-    let denied = entries.length > 0 && entries.every((entry) => !entry.canRead);
+  const { trackingSince, isLoading, hasError, allDenied, cycles, liveWindowEfficiencies } =
+    useMemo(() => {
+      const collected: UsageQuotaCycle[] = [];
+      const live: UsageQuotaWindowEfficiency[] = [];
+      let earliestTrackingSince: string | null = null;
+      let loading = false;
+      let errored = false;
+      let denied = entries.length > 0 && entries.every((entry) => !entry.canRead);
 
-    for (const entry of entries) {
-      if (!entry.canRead || entry.result === null) continue;
-      denied = false;
-      if (entry.result.waiting) loading = true;
-      if (entry.result._tag === "Failure") errored = true;
-      const history = AsyncResult.getOrElse(entry.result, () => null);
-      if (!history) continue;
-      collected.push(...history.cycles);
-      if (
-        history.trackingSince !== null &&
-        (earliestTrackingSince === null || history.trackingSince < earliestTrackingSince)
-      ) {
-        earliestTrackingSince = history.trackingSince;
+      for (const entry of entries) {
+        if (!entry.canRead || entry.result === null) continue;
+        denied = false;
+        if (entry.result.waiting) loading = true;
+        if (entry.result._tag === "Failure") errored = true;
+        const history = AsyncResult.getOrElse(entry.result, () => null);
+        if (!history) continue;
+        collected.push(...history.cycles);
+        for (const window of history.windowEfficiencies ?? []) {
+          if (window.windowId === props.windowId && scopeKeys.has(window.scopeTargetKey)) {
+            live.push(window);
+          }
+        }
+        if (
+          history.trackingSince !== null &&
+          (earliestTrackingSince === null || history.trackingSince < earliestTrackingSince)
+        ) {
+          earliestTrackingSince = history.trackingSince;
+        }
       }
-    }
 
-    return {
-      trackingSince: earliestTrackingSince,
-      isLoading: loading,
-      hasError: errored,
-      allDenied: denied,
-      cycles: filterAndSortQuotaCycles(collected, props.windowId, props.windowKind, scopeKeys),
-    };
-  }, [entries, props.windowId, props.windowKind, scopeKeys]);
+      return {
+        trackingSince: earliestTrackingSince,
+        isLoading: loading,
+        hasError: errored,
+        allDenied: denied,
+        cycles: filterAndSortQuotaCycles(collected, props.windowId, props.windowKind, scopeKeys),
+        liveWindowEfficiencies: live,
+      };
+    }, [entries, props.windowId, props.windowKind, scopeKeys]);
 
   const formatObservation = (cycle: UsageQuotaCycle): string => {
     const usedText = formatCompactUsedPercent(cycle.lastUsedPercent, locale);
@@ -243,7 +252,13 @@ export function UsageCycleHistorySection(props: {
                 const prev = cycles[index + 1];
                 const epochChanged =
                   prev !== undefined && prev.accountScopeKey !== cycle.accountScopeKey;
-                const completedEfficiency = resolveCompletedCycleEfficiency(cycle);
+                const presentation = resolveCycleEfficiencyPresentation({
+                  cycle,
+                  allCycles: cycles,
+                  index,
+                  liveWindowEfficiencies,
+                });
+                const isComplete = presentation.completeness === "complete";
                 const endLabel =
                   cycle.closedAt !== null
                     ? formatShortDate(cycle.closedAt)
@@ -282,9 +297,11 @@ export function UsageCycleHistorySection(props: {
                       {formatObservation(cycle)}
                     </Text>
 
-                    {completedEfficiency !== null ? (
-                      <UsageQuotaEfficiencyRow efficiency={completedEfficiency} />
-                    ) : null}
+                    <UsageQuotaEfficiencyRow
+                      efficiency={presentation.efficiency}
+                      soFar={presentation.isSoFar}
+                    />
+                    <UsageQuotaComparisonRow comparison={presentation.comparison} />
 
                     <View className="flex-row flex-wrap items-center justify-between gap-2">
                       <Text className="text-xs tabular-nums text-foreground-tertiary">
@@ -304,14 +321,10 @@ export function UsageCycleHistorySection(props: {
                       </Text>
                       <View className="flex-row items-center gap-1">
                         <SymbolView
-                          name={
-                            cycle.completeness === "complete"
-                              ? "checkmark.circle"
-                              : "exclamationmark.triangle"
-                          }
+                          name={isComplete ? "checkmark.circle" : "exclamationmark.triangle"}
                           size={12}
                           tintColorClassName={
-                            cycle.completeness === "complete"
+                            isComplete
                               ? "accent-adaptive-emerald-600-400"
                               : "accent-warning-foreground"
                           }
@@ -319,12 +332,12 @@ export function UsageCycleHistorySection(props: {
                         <Text
                           className={cn(
                             "text-xs font-t3-medium",
-                            cycle.completeness === "complete"
+                            isComplete
                               ? "text-adaptive-emerald-700-300"
                               : "text-warning-foreground",
                           )}
                         >
-                          {cycle.completeness === "complete" ? <T>Complete</T> : <T>Partial</T>}
+                          {isComplete ? <T>Complete</T> : <T>Partial</T>}
                         </Text>
                       </View>
                     </View>

@@ -391,6 +391,7 @@
     ]
   ],
   "042b498c58dc4402": "Vault",
+  "042bd08661b97b0a": "Change in tokens recorded by T3 per quota percent compared to the previous cycle. It may reflect changes in usage mix or outside-T3 usage and is not proof the provider changed capacity.",
   "042daad18931b56a": "List pending questions",
   "0433d09e488ada99": ["Connect to ", ["environment"], " first."],
   "0437621fc311ddec": "Checks",
@@ -524,6 +525,7 @@
   "0611af5c77d01f62": "In this repository",
   "06159fe223ae0433": "Skip code blocks",
   "061db4286660c980": "This device is offline",
+  "061e2963811f5120": "Previous cycle incomplete",
   "062584d739230c90": [
     "This machine's agent can't read \"",
     ["title"],
@@ -758,6 +760,17 @@
   "095a31bac63ac346": "Unable to update the thread pull request",
   "095abb3f0fdaa0a3": "Choose the sound played when capture starts.",
   "095fd3460c161958": "It's no longer on your T3 Connect account.",
+  "0966626cf07b8762": [
+    "Pure intervals: ",
+    ["pure"],
+    " / ",
+    ["total"],
+    " (",
+    ["tokens"],
+    " across ",
+    ["percent"],
+    "%)"
+  ],
   "09699211838572a5": "Needs sign-in",
   "096b3d102dab8453": ["Open ", ["path"], " in Code"],
   "096c369a6b22480b": "Sort",
@@ -2873,6 +2886,7 @@
   ],
   "235efc13ab0959f1": ["Open ", ["kind"], " ", ["label"], ": ", ["title"]],
   "23604cafef636979": ["Most accurate in ", ["language"]],
+  "23649fbc8f157d5b": "Cursor",
   "2369e92930d2d529": "Edit from here?",
   "236a3358c0e50ed0": "General",
   "236c1bc899ab6267": [
@@ -3225,7 +3239,9 @@
   "2738331b829934c0": "Could not pin environment",
   "273bbf3c4e0ccbe3": "Relative path",
   "27462e1470f4846e": "Preparing voice input",
+  "27472e6e7dcc16cd": ["~", ["value"], "K tokens / 100%"],
   "27476552e042a3c1": ["wakes in ", ["duration"]],
+  "274b314798045b09": "Set a monthly subscription price in Settings to see subscription cost.",
   "274e087f814611a7": "View instructions",
   "275a97b4af3c6482": "Copy command, for a terminal",
   "27642c7640321f3b": "Could not open the linked prompt",
@@ -3309,6 +3325,7 @@
   "2851d4a61427a90d": "You're out of tunnels (they cost us money).",
   "2852779774344558": "Chosen environment (unavailable)",
   "2853fd05d87932f7": "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
+  "285f6f1d83134561": ["Completed cycle token rate trend across ", ["count"], " cycles"],
   "2860d54cde04d33f": "Importing cookies",
   "28632790712fbbcc": "Checking whether the browser has closed.",
   "286aeaf4c29719a2": ["Desktop-local backend ", ["id"], " is not ready yet."],
@@ -3553,6 +3570,7 @@
   "2b382086196fdd96": "Default distro",
   "2b3e2ac45686413a": "Composer: Cycle Host",
   "2b42c1091a72572f": "Draft attachment may not persist",
+  "2b43db88f05beddf": "About this efficiency comparison",
   "2b54c039e43778f1": "Idea",
   "2b55951478b71805": "Back to pull requests",
   "2b5c4e27ca21aaec": [
@@ -3660,6 +3678,7 @@
     ["host"],
     " in a new tab. Sign in with your account, then come back here."
   ],
+  "2cfbe25dd7a04d08": "OpenCode Go",
   "2d026c2e19cc1dfc": "The device hub failed to start.",
   "2d06ff26e89863c0": "Reset default browser zoom to default",
   "2d16a9e7dc76fa4f": "Default pull request merge method",
@@ -3820,6 +3839,7 @@
   "2eb5dc55455e0d27": "(empty response)",
   "2eb756ce7da7d95d": "Ready",
   "2ec0d5108fd6cebe": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
+  "2ec2b5b5ea41c01e": "$",
   "2ec3448d40aa5a90": "Cannot add project",
   "2ecc2a03a970aa21": "Could not open file",
   "2ecca76dafee06b1": "Reading connected execution environments.",
@@ -5623,6 +5643,7 @@
   "3f66bd24d7665636": "The extension isn't ready yet. Try again in a moment.",
   "3f671ca6449aa067": "Reset time format to default",
   "3f6cbae9912730a2": "Try a shortcut such as Ctrl+Shift+2.",
+  "3f70e928a9923fbd": "subscription monthly price plan usd idr antigravity codex claude cursor opencode usage quota",
   "3f7a4f552eb9ee75": "Connected",
   "3f7cc599f76d9a2b": "Checking file access…",
   "3f81eb238e67cde3": "No accessibility data",
@@ -5642,6 +5663,14 @@
   "3f8d665962f5a2a4": "Not added",
   "3f9563182b529c14": "Could not sign DPoP proof.",
   "3f9d4ab9bd078285": "Include text and controls when the app makes them available.",
+  "3fa4e282c2151860": [
+    "Token efficiency delta: ",
+    ["delta"],
+    ", ",
+    ["current"],
+    " vs ",
+    ["previous"]
+  ],
   "3fa51936e068fcb4": "Same on all machines",
   "3fa8f2db539948b2": "Loading",
   "3faf4beb96e42f0d": ["Click to steer, ", ["modifier"], "-click or ", ["shortcut"], " to queue"],
@@ -5649,6 +5678,7 @@
   "3fbd7249c987df12": "Effort",
   "3fc130f1e8170073": "Hold mode also quits on two quick presses.",
   "3fc4fa1f4a620f24": "Copy image",
+  "3fc95ccbd0575f0c": [["current"], " vs ", ["previous"]],
   "3fd00c81db91d7e3": ["Remove filter ", ["number"]],
   "3fe27700a1fd0ab1": "Baseline (USD)",
   "3fe420ed9b5bdb75": "Run now",
@@ -7016,6 +7046,7 @@
     }
   ],
   "4e75e24839ff0af8": ["Remove ", ["name"], " from the project"],
+  "4e79589bcc6ca741": "Completed cycle trend",
   "4e7ae2fa84e3341d": "Sidecar",
   "4e7cdd98c9610cee": "Remove",
   "4e847c438e6e8535": "This sheet is empty.",
@@ -7041,6 +7072,7 @@
   "4ed27bf946e504db": "Set up",
   "4ed36b1c42bbf339": "Could not update server",
   "4ed38c1a6fa4aa3a": "Host for the new repository",
+  "4ed56a619e6039bf": "Some usage in this window is unpriced, so the cost shown is a lower bound.",
   "4edb4b5da168c9b7": "From the thread's project",
   "4ee4305040332225": "test voice speech model transcription recognition",
   "4ee5dc198fa1142b": "Set preview browser appearance",
@@ -7132,6 +7164,7 @@
   "4f9d7ec0c5b02f83": "This model uses one fixed language.",
   "4fa0e35cea153c02": "Project source",
   "4fa923fdbe2e528a": "Check account",
+  "4fab783981f49c06": "Show quota token efficiency per 1% or per 100% of the window.",
   "4fb23f60717d69d3": "Plain HTTP",
   "4fb6d432e2ccd043": "Close device toolbar",
   "4fb8f22ba6bb3b31": "Search failed",
@@ -7623,6 +7656,7 @@
       }
     ]
   ],
+  "546db65ea9ee2749": "0 tokens / 1%",
   "54749e4dbf685fcb": "Reconnecting…",
   "547d15c444d601ac": "The script was saved, but this connection can no longer change keyboard shortcuts.",
   "547f96861c267f10": "Read file",
@@ -7792,6 +7826,7 @@
   "56b08973f1be2a25": "Feedback sent to OpenAI",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "56bf3393b6277ba5": ["Could not disconnect the SSH environment: ", ["cause"]],
+  "56d0c55fdbe2ce36": [["sign"], ["value"], "B tokens / 100%"],
   "56d3f4a265db57b9": "Refreshing…",
   "56e37d3423dd9ed7": [
     "Create new ref \"",
@@ -7802,6 +7837,7 @@
     "\""
   ],
   "56e440e355fc998b": "Stack merge request completed",
+  "56ebeca9ec64d0c0": "Prorates a monthly plan price across weekly and monthly quota windows. Clear a provider to auto-detect its plan price.",
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "56f37ff8ca568059": "stack",
   "56f4a07d3a111330": "Retry",
@@ -8069,6 +8105,7 @@
   ],
   "59fc7da969abeb76": "Wrap long lines in code blocks, diffs, and file previews by default.",
   "5a0125dd9241cdec": "Loading…",
+  "5a075b8597cb198f": "Rp",
   "5a0a2b331e23188f": "Flat",
   "5a0b65cefe9ba43f": "Layout · drag items to move them",
   "5a12444804ce2cf4": "Authentication method",
@@ -8106,6 +8143,7 @@
   "5a33c5e987d76f57": "Unlink from this thread",
   "5a37f11098c290c8": "System",
   "5a396eeba2174be7": "Unable to add to chat",
+  "5a3c9fd1a6ff0e62": "Quota estimate scale",
   "5a3d31f639231275": "Full path",
   "5a3f881a6bc1c4ff": "Create a new worktree",
   "5a4923b4bc6f78a1": "Reset default browser viewport to default",
@@ -8140,6 +8178,7 @@
   "5a8eb023f363e0d8": "Connect an environment to manage scheduled tasks.",
   "5a9071da109c45cb": "That theme file is not valid JSON.",
   "5a91caa9e89d9378": "Definitions",
+  "5a9f8c8f20cd603d": "Mixed usage",
   "5aa542d96a0586e4": "Wait a minute. T3 Code retries on its own.",
   "5aaf480417b0d0a1": "Processes",
   "5ab46cb99970414f": "Captured terminal output",
@@ -8404,6 +8443,7 @@
   "5e351fc3c9f2c301": "Toggle theme editor",
   "5e38f7b8074332c7": ["Remove option ", ["number"]],
   "5e392fe6184a9cfd": [["percent"], "% used"],
+  "5e3a7a4e09cf900a": "Not enough history",
   "5e3be85aabbe71d4": "Theme Editor: Toggle",
   "5e3c7c602e902d63": "Read a queued message",
   "5e4f65d543e41b85": "Remove group and its conditions",
@@ -9328,6 +9368,7 @@
   "690ededdfdb226e2": "Sort",
   "6914a3bab90407f8": "Delete the word timing model",
   "69154433587763c0": "No matching actions.",
+  "691f36a4eb86b005": "No previous cycle to compare",
   "692428608f5bf02f": [
     [
       "count",
@@ -9338,6 +9379,7 @@
       }
     ]
   ],
+  "6937c71f2e39b74f": ["~", ["value"], "M tokens / 100%"],
   "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
   "693b52d94887fcc3": "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
   "693e114c9f789723": "Could not create the theme.",
@@ -10146,6 +10188,7 @@
   "705c9ba0d67d6903": "Trace",
   "705d2c620bd5c963": "Thread deleted, but navigation failed",
   "70637b2572ccdabd": "Limited permissions",
+  "7068eef828e4b715": "How provider window estimates are calculated",
   "706a381ab54273c1": "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
   "706cecbec562025a": "Approved, before the latest commits",
   "707019ccc7785f68": "Loading refs...",
@@ -10862,6 +10905,7 @@
   ],
   "77a5a402f217da4b": "Permissions",
   "77aaf74150206a69": "Could not read the Office viewer response.",
+  "77accead6361f3be": [["sign"], ["value"], "M tokens / 1%"],
   "77af5578e04f5d57": "Recording mouse presses",
   "77b5f98f1f9a4ca7": "Next",
   "77b6d6c4da179db9": "Git fetch interval in seconds",
@@ -11387,6 +11431,8 @@
   ],
   "7c77c69eb7aa0d05": "Connect an environment to see usage.",
   "7c785ec68fc205f5": "Saving…",
+  "7c79494f13527a8c": "/mo",
+  "7c7af5c46f294aca": ["API value in window: ", ["apiSpent"], " · ", ["rate"]],
   "7c7b5c33688f7dbc": [
     "This ",
     [
@@ -11574,6 +11620,7 @@
   "7e8476e7306acabe": "Let this project run its worktree commands?",
   "7e8a1d4610743a59": "Reset default workspace to default",
   "7e9bfc5116140d9e": "Use without project",
+  "7e9c394e1b93ff07": "Different window or account scope",
   "7ea2b2ddea55aa92": "Options shown in the composer",
   "7ea4418c69b344ce": "Options",
   "7eaa841d81fefcf1": "Stop recording the preview browser",
@@ -11937,6 +11984,7 @@
   "830c623f2e58d249": "known only through a link",
   "830cff6cd71685a3": "Manual only",
   "8315d9aff8b15b04": "No speech recognized. Try again.",
+  "831c718239b44fcc": "/ 100%",
   "8321ff20c739dafb": "This file can’t be shown here",
   "83297c79d5753217": "This environment is not connected.",
   "832b284d4c15ebee": "Review guides (beta)",
@@ -12488,6 +12536,7 @@
       }
     ]
   ],
+  "8919960e8c656c48": [["window"], ": ", ["tokens"], " across ", ["percent"], "% used"],
   "891e0ec4c7b45484": "VS Code theme",
   "891e6a0042a5823d": ["Could not reclaim space on ", ["environment"]],
   "8921ee0652f70d38": "Expand the theme editor",
@@ -12537,6 +12586,7 @@
   "89a13c7190850571": "All repositories",
   "89a3fea6475d9385": ["Open ", ["path"], " in editor"],
   "89a68ae66d9266dc": "This app has no address for a machine that another machine can reach. Enter its https or Tailscale address.",
+  "89a6cb00425aa550": "Antigravity",
   "89a9b0978998f956": "Empty content.",
   "89afd6fd3f7e1da0": [["host"], "'s tunnel refused the connection"],
   "89aff4aec6ed808a": "Reduce Motion",
@@ -12611,6 +12661,7 @@
   "8ab8ef3dc5c9ccbe": "Only these changes will be saved. We'll keep a backup.",
   "8abb35a2b7c99f0a": "Steps so far",
   "8abbb805af80b2a5": "The pairing details are invalid.",
+  "8ac08efbd865dd41": "Model token efficiency details",
   "8ac3744ac74d19db": "This environment accepts one-time pairing tokens. Pairing links can open this page directly, or you can paste the token here.",
   "8ac7383058617d75": "Available",
   "8acdb96ca18744ad": "Translate to English",
@@ -12659,6 +12710,16 @@
   "8b479a8cc85ec5d8": "Search threads",
   "8b47a54db7cec7b7": ["Usage access for ", ["provider"]],
   "8b47fb7d2c864432": "Checking your connection",
+  "8b48d36a8b18e470": [
+    "Token efficiency delta: ",
+    ["delta"],
+    " (",
+    ["percent"],
+    "), ",
+    ["current"],
+    " vs ",
+    ["previous"]
+  ],
   "8b4eec0d51aba17c": "Allow edits from maintainers",
   "8b56e0605e19e3dc": "Scheduled run",
   "8b66f7a0e87bdd36": "Fit width",
@@ -12987,6 +13048,7 @@
   "8f8ba5038bf094fa": [["count"], "s"],
   "8f8e68974908693e": "App",
   "8f9283941fb0dbdb": "The selected environment is not connected.",
+  "8f9864a8ffb39d47": "Enter a rate between 1 and 1,000,000.",
   "8fa199f02cb1cd36": "Loading uncommitted changes...",
   "8fa405d27bb3180a": "Pending. Sent when you submit the review",
   "8fa4062d32019264": "This model doesn’t support native streaming.",
@@ -13329,10 +13391,12 @@
   "93df0db4a795b0c2": "The citation does not refer to an assistant response",
   "93e0eb836924340b": "Choose a project icon file",
   "93efe2d31392f93f": "Paused",
+  "93f3a76562df59cb": "usd idr rupiah exchange rate currency convert cost dollars usage quota",
   "93f4e1f05e73b0f1": "The TAR metadata is damaged.",
   "93fa9502d3486944": "Project actions",
   "93fbb6b070dc4427": "Remove an attachment, then try this capture again.",
   "93fbea9e08d34925": "Automatic uses your Mac’s language. The first use of a language downloads it.",
+  "94002c8b7e18230d": [["sign"], ["value"], "K tokens / 100%"],
   "94097f426322e936": "Accept",
   "940dd557d7975015": "Current Total",
   "9415847bb6dca558": [["error"], " The project is in ", ["path"], "."],
@@ -13582,6 +13646,7 @@
   ],
   "961568ec31c542e9": [["first"], " and ", ["second"]],
   "961b28144c57c466": "Never",
+  "961fac7a7c0fc31b": ["Subscription spent: ", ["spent"]],
   "9623c035979e93f8": [
     "Let T3 Code read ",
     {
@@ -13664,6 +13729,7 @@
   "97585565390197f6": "Discard",
   "975bae8637348e11": "These files do not fit together. What ran before keeps running.",
   "9762cbaa0b29aea6": "Open VSX search failed.",
+  "977162de96dabe4c": "Claude",
   "9775810a912ece0a": [["days"], "d ago"],
   "9779e0598b05a0ea": ["Remove project \"", ["label"], "\"?"],
   "97881b6cf193fcf7": [
@@ -13675,6 +13741,7 @@
   ],
   "978d2fa74487f6d1": "For light mode",
   "978ddc74c8ebe025": ["+", ["percent"], "% of pool"],
+  "978edc0cb3b87e70": "5h window is a burst cap within your subscription.",
   "97979066245a093e": ["Show ", ["count"], " more"],
   "97997b64983b4f64": "Next turn",
   "97a0918368637d1a": "The Android SDK is available.",
@@ -14451,6 +14518,7 @@
   "a0b4a113fd4995d4": "Forwarded",
   "a0b6b4d806b5ec1a": "Restart T3 Code to finish connecting your shortcut.",
   "a0badd802045c16c": "Indexing workspace files…",
+  "a0c11b6b6e45b7a1": "0 tokens / 100%",
   "a0d101eb315155fe": "Hint: Try again. If it still fails, clock skew may be the cause; check that automatic date and time is enabled on both devices.",
   "a0d235e2e38f9a13": "Manual",
   "a0da7e68aa8cfc79": [
@@ -14469,6 +14537,7 @@
   ],
   "a0dc27c18dc306af": "Anyone on the web",
   "a0e2f0f6d62630a3": "Theme mix",
+  "a0e2f58fa63cde87": "Tokens / 100%",
   "a0e3354bdf2fe7d5": "Pin",
   "a0eb7688cfcce321": "Source control writer model",
   "a0fb45217c2e3478": "Cycle history",
@@ -14971,6 +15040,7 @@
   "a615ef88ebb1a9d0": "Inactivity does not settle threads with a pull request. Merge and close still do.",
   "a6163bffd6001d73": "Add a 1Password provider",
   "a61dc7b731090016": "Running",
+  "a622d03aeba90805": "Reset quota estimate scale to default",
   "a6256e93c82bea1a": "Everything",
   "a62a2e067932d7f9": "Loading live processes...",
   "a63790d180d14271": "Regenerate title",
@@ -15082,6 +15152,7 @@
   "a7476472bdebf44b": "Minutes",
   "a7480b33edca5a5a": "Provider setup is read-only.",
   "a749074814609067": "Download model",
+  "a74b3ca25d651857": "Claude / GPT",
   "a74cb03733de05dd": "T3 Connect returned an error",
   "a74ff7b09cc64019": [
     [
@@ -15508,6 +15579,7 @@
   "ab83e8515a739c23": "Drag a plus onto a machine to link them.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "ab9e1df2e5b6ad0b": "T3 Connect is on, but other devices cannot reach this environment.",
+  "aba009ae9f34facc": [["sign"], ["value"], "B tokens / 1%"],
   "aba29d437ae25c42": "Preferences",
   "aba2a272447af3df": "Interface font size",
   "aba2fe3ecdb4e1ed": [
@@ -15581,6 +15653,7 @@
     ", then select Refresh."
   ],
   "ac2b8c939e6cb51b": "Open in browser",
+  "ac2ea9ec81dde37a": "So far",
   "ac3fff08b014545c": "Take control to respond.",
   "ac497701853768ee": [["provider"], " is turned off."],
   "ac6056a72d92d747": "Command is required.",
@@ -16192,6 +16265,7 @@
   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
   "b262e505f1757e67": ["Install ", ["name"]],
   "b2675ee5ea01ae82": "Unknown IndexedDB read error",
+  "b26cc5a1a1b2c07f": "Tokens / 1%",
   "b288326dbc315f0e": ["On ", ["labels"]],
   "b29c533ced7a7884": "Daily processed tokens by provider",
   "b29e1856c4aab31f": "This machine",
@@ -16355,6 +16429,7 @@
     ]
   ],
   "b3ef59c48894e675": ["What can ", ["app"], " do?"],
+  "b3f11f03195b5d6b": "Weekly",
   "b3f6e86612461e0c": [
     ["first"],
     " and ",
@@ -16621,6 +16696,7 @@
   "b6e27ab2537ef874": "Create one",
   "b6ed2aab885b4c44": "transparent transparency solid menus dialogs composer",
   "b6edb2d330721604": "Blocked on me",
+  "b6eec830efaae495": "No quota pool",
   "b6ef047cb7b6c0dd": "monitor",
   "b6fe0eff47b6e3ff": "Hidden from picker",
   "b700919b0b439148": "Online",
@@ -17313,6 +17389,7 @@
   "bebb7714dd6b1312": "Hint: Check that automatic date and time is enabled on both devices, then try again.",
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "bec2ae5558e973aa": "from another machine",
+  "bec765261d4e5bb9": "USD to IDR rate",
   "becf3e34a74397c7": "Couldn't check stack membership",
   "bed514eecd80caa8": "Right Panel: New",
   "bed78531c2555646": "Retry stack refresh",
@@ -17372,6 +17449,7 @@
   "bfc39d8ddada60e9": "Puzzle",
   "bfd67f86669476ae": "Source control writer model not saved",
   "bfe15d7f26aa7012": "List workspace branches",
+  "bfe1788f90aa396c": "Converts API-equivalent USD costs to rupiah for display. No exchange-rate feed is fetched.",
   "bfe26ebd9eb97d4f": "Default",
   "bfe31dadc9126bc6": "Clipboard API is unavailable while copying Codex feedback thread ID.",
   "bfe64d19a9ab2aa8": "Merge readiness",
@@ -17508,6 +17586,7 @@
   "c186a804cc67f057": "Open approval",
   "c1870c996d00a8f9": ["Add a route to ", ["environment"]],
   "c1899370994a56c8": "Provider",
+  "c18b3586e382d028": [["provider"], " monthly subscription price in USD"],
   "c190142bc3ddfe92": "Fallback model",
   "c194e14b8355cfd1": [
     "Another t3 at ",
@@ -17518,6 +17597,7 @@
   "c19d0973a245b148": "Save screenshot",
   "c19f375703739cc3": "Check that its environment is connected and up to date, then try again.",
   "c1a07f59c7c5db2e": "Retry or remove failed uploads before saving.",
+  "c1a5d0c92e200bb2": "Enter a price between 0.01 and 100,000, or clear the field to use auto-detect.",
   "c1ad7ceaf68ebad5": "Project order",
   "c1b811c0d252c23e": "Newest",
   "c1ba0779be6482c2": "Press shortcut",
@@ -17619,6 +17699,7 @@
   "c36548f319d7bfff": "new model",
   "c3663b92cc1a3f5c": "Viewport dimensions",
   "c36d8cc2ca5c87b3": "Provider update failed",
+  "c37312c6e293306f": "usage quota estimate tokens 1% 100% per percent scale efficiency window",
   "c378c8beacc25fb8": ["Could not configure environment relay access: ", ["detail"]],
   "c38a2b82dbc18e94": "Show models",
   "c39d3d15fe08b066": "This run no longer lists it.",
@@ -17835,6 +17916,7 @@
   ],
   "c5b11890aa7f406f": "What should we work on?",
   "c5b1b4324df9fc99": "Test capture and continue",
+  "c5b5ccad855d93a0": "So far vs previous full cycle",
   "c5c5c5ea46bb3f8d": "Add this binding to your Hyprland config, then save. Change the keys if needed.",
   "c5d0ed9208bcdd3f": [
     [
@@ -18044,6 +18126,7 @@
   "c8587e0c341ca0d0": "Reset it",
   "c85c92977dbafe5b": "The current title already fits this thread.",
   "c85fc464592e4a64": ["Not saved · ", ["error"]],
+  "c869a6d3b93e3f5c": [["sign"], ["value"], "M tokens / 100%"],
   "c869b4b20ebcd982": "The sign-in could not continue.",
   "c86bded629290a45": [
     [
@@ -18822,6 +18905,7 @@
   "cf2d0f7908e7e145": "Relay rejected the DPoP proof.",
   "cf35ea137abe2ac4": "Resize browser viewport from bottom-left corner",
   "cf362bc1264f9954": "Codex home path",
+  "cf3869b9be011b09": "/ 1%",
   "cf4152a14cee336e": ["Context at ", ["tokens"], " / ", ["limit"]],
   "cf44cf4e3479ea7a": "All commits",
   "cf48122cc0de72b7": ["Commit & push to ", ["branch"]],
@@ -19158,6 +19242,7 @@
   "d2979ed0d123c217": "Handle pending questions",
   "d29cec697cb73237": "Starting agent tools…",
   "d2a1bf41151c3ed6": "Paste the code",
+  "d2a35f03811fb42c": "Reset USD to IDR rate to default",
   "d2a72df6448d8909": [
     [
       "count",
@@ -19779,6 +19864,7 @@
   "d8fe3e9ff7db436b": "Could not save your theme",
   "d903af728ec7958b": "Custom CSS",
   "d9175a848697d7aa": "Workspace panel",
+  "d91b7a9c2a00e3a7": "Reset monthly subscription prices to default",
   "d92270ccb20ba9fd": "Resume agent-owned conversations as T3 threads.",
   "d931ea4a823c5243": "Machine overloaded",
   "d932b7ebd3eaf0d5": "Connecting to T3 Connect",
@@ -20028,6 +20114,7 @@
   "dc1ba7aedde3017d": [["name"], " template"],
   "dc1c94f11ed9cf6a": "Baseline",
   "dc360738243c759c": "Update a pull request",
+  "dc37ceca8399500a": "Monthly subscription prices",
   "dc494c6688b58d18": "Best rated",
   "dc4980666a27677e": "All languages",
   "dc51df37e4ab575c": "Finish review",
@@ -20120,6 +20207,7 @@
     },
     "."
   ],
+  "dcd56cb8b2a3dd75": "5h",
   "dcd6d2153897f9d9": "User message",
   "dce129cd3f56619c": [["provider"], " is unauthenticated"],
   "dce85eef4a49db6c": ["Xcode and iOS Simulator are available on ", ["host"], "."],
@@ -21473,6 +21561,7 @@
   "ec8f64656b3d83a8": "On",
   "eca00c837b4b287f": [["host"], " token"],
   "eca8f0f5e82dca02": "Diagnostics",
+  "eca9b757a2262a4a": "Rupiah per US dollar",
   "ecb9684abcb07322": [
     "Active ",
     {
@@ -21543,6 +21632,7 @@
   "ecdd89d2fc0f7e4b": "The draft has new content.",
   "ecde0389be05cb6c": ["Decreased by ", ["change"], " compared to baseline"],
   "ece098da718ddc46": [["first"], ", and ", ["last"]],
+  "ece4338ca92908f6": "OpenCode",
   "ece5fac73f96beae": "Light",
   "ece7c08d198323df": "Ask about this stop",
   "ece7c59acc26a52f": "Resolving deltas",
@@ -21774,6 +21864,7 @@
       }
     ]
   ],
+  "ef7038eacbf0bbee": "Codex",
   "ef734a83cd2b189e": "It will be back in the composer once the question is answered.",
   "ef7d949a7115d9aa": "capture accessibility data text UI structure elements privacy omit agent context",
   "ef7f1a8e77e6e07d": [
@@ -22433,6 +22524,7 @@
   "f7dd19c838cedc00": "Opened window",
   "f7e17fa98210e03d": "Drop files to attach",
   "f7f02a74c7e47854": "project dictionary",
+  "f7f155f240e140e9": [["sign"], ["value"], "K tokens / 1%"],
   "f7f2709e6c390635": "Could not switch machine",
   "f7f865090f468286": "Clipboard API is unavailable while copying link.",
   "f7fa423b8e364a86": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
@@ -22463,6 +22555,7 @@
   "f812675493d85e09": "Loading people",
   "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f81f2c8c3965f135": "Icon color",
+  "f81ff09cfd61f32f": "Gemini",
   "f820aa6f07a35735": "Secret providers",
   "f821e2d5a7b9f13b": "The voice connection closed. Please record again.",
   "f82a455291991916": "Unable to open file",
@@ -22477,6 +22570,7 @@
   "f87190afbed03e8a": "Device stream stopped receiving video. Reconnecting…",
   "f8725d62bc72896d": "Switch tracks in About → Update track",
   "f89100d54ae622a7": "cancelled",
+  "f892f8b0609de8ef": ["~", ["value"], "B tokens / 100%"],
   "f8991a490732b907": "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
   "f8abce94738017ae": "Failed to compact context.",
   "f8aff030f772cdeb": "Machine to continue on",
@@ -22711,6 +22805,7 @@
   "fb1d8135d08e1d84": "No activity in either window.",
   "fb1f841ad601c319": "0 saved",
   "fb297f2e39e7f83f": "Connected or already available locally on each selected environment.",
+  "fb326a87b6023a93": "Not comparable: Baseline unavailable",
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -22868,6 +22963,7 @@
   "fcec2af28d2309e2": [["count"], " running"],
   "fcf990eb937638a9": "Init submodules",
   "fd0a7c2b18ce228b": "Not started",
+  "fd0a96546748577b": ["Not comparable: ", ["reason"]],
   "fd10d26cf062a1f3": "Create link",
   "fd11d7e665ca9690": "Failures",
   "fd16edb8e14be650": "Relay T3 Chat link request timed out.",
@@ -22875,6 +22971,7 @@
   "fd18f75aef440ee9": "Preview limited to 2,000 pages. Save this PDF to read it in full.",
   "fd1d2853467e6195": "Copy version",
   "fd3ad10da61be23e": "Read a T3 thread",
+  "fd3c17ae85eea42a": ["~", ["value"], "B tokens / 1%"],
   "fd4641ee78daf931": "Find a machine on the map",
   "fd4eb211c6821a97": "Top Span Names",
   "fd52e169100bb009": [
@@ -23023,6 +23120,7 @@
   "fef2638aa5e797f4": "Show full error",
   "fef3136e5ce500e1": ["This connection cannot change projects in ", ["environment"], "."],
   "ff043b6f11a3c75e": "This file is too large to preview.",
+  "ff044c90fec93a9d": "Not comparable",
   "ff097ebd905d7fb3": [["bytes"], " combined process peaks"],
   "ff0d4c73e81f7e0e": "Repository created",
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],

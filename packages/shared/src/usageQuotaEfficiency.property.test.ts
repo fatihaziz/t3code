@@ -1,27 +1,43 @@
 // @effect-diagnostics globalDate:off -- Property tests verify deterministic UTC timestamps across quota window boundaries.
 import type {
   EnvironmentId,
+  QuotaTokenEfficiency,
+  QuotaTokenEfficiencyNotComparableReason,
   QuotaTokenEfficiencyUnavailableReason,
   UsageProviderKind,
   UsageQuotaHistory,
+  UsageQuotaModelEfficiency,
   UsageQuotaWindowEfficiency,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  formatQuotaModelTokenEfficiencyDisplay,
+  formatQuotaTokenEfficiencyComparisonDisplay,
   formatQuotaTokenEfficiencyDisplay,
+  QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP,
   QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL,
+  QUOTA_TOKEN_EFFICIENCY_PARTIAL_COMPARE_LABEL,
   QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
   QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL,
 } from "./usageLimitsCopy.ts";
 import {
+  compareQuotaTokenEfficiency,
+  computeModelQuotaTokenEfficiency,
   computeQuotaTokenEfficiency,
+  computeSubscriptionWindowCost,
   doesQuotaWindowMatchModel,
   formatQuotaTokensPerPercent,
   QUOTA_MIN_PERCENT_USED,
+  QUOTA_MODEL_PURITY_THRESHOLD,
   resolveQuotaWindowBounds,
+  resolveSubscriptionMonthlyPriceUsd,
+  selectModelTokenEfficiency,
+  selectProviderWindowEfficiencies,
   selectWindowTokenEfficiencies,
+  type QuotaEfficiencyComparisonContext,
+  type QuotaSnapshotIntervalSample,
   type QuotaTokenRecordInput,
   type QuotaWindowScope,
   type ResolveQuotaWindowBoundsInput,
@@ -33,6 +49,26 @@ const LOW_PERCENT_TRIALS = 400;
 const ISOLATION_TRIALS = 400;
 const BOUNDARY_TRIALS = 300;
 const SCALE_TRIALS = 400;
+const COMPARE_TRIALS = 500;
+const COMPARE_ISOLATION_TRIALS = 350;
+const MODEL_ATTRIBUTION_TRIALS = 500;
+const MODEL_SAFETY_TRIALS = 400;
+const SUBSCRIPTION_TRIALS = 400;
+
+const NOT_COMPARABLE_REASONS: ReadonlySet<QuotaTokenEfficiencyNotComparableReason> = new Set([
+  "no_previous_cycle",
+  "incomplete_previous_cycle",
+  "account_mismatch",
+  "scope_mismatch",
+  "below_min_percent",
+  "window_unknown",
+  "incomplete_history",
+  "tokens_missing",
+  "usage_outside_t3",
+  "mixed_usage",
+  "not_enough_history",
+  "no_quota_pool",
+]);
 
 const PROVIDERS: readonly UsageProviderKind[] = [
   "claude",
@@ -865,5 +901,667 @@ describe(`usageQuotaEfficiency generative properties (seed=0x${PROPERTY_SEED.toS
     expect(formatQuotaTokensPerPercent(0, "en-US")).toBeNull();
     expect(formatQuotaTokensPerPercent(NaN, "en-US")).toBeNull();
     expect(formatQuotaTokensPerPercent(Infinity, "en-US")).toBeNull();
+  });
+
+  it(`keeps cost tied to priced records and labels per-100 text across ${SCALE_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 9);
+    const scope = { driver: "codex", provider: "codex" as const, windowId: "primary" };
+    const bounds = {
+      mode: "current" as const,
+      resetsAt: "2026-12-10T10:00:00Z",
+      windowDurationMins: 300,
+      nowMs: Date.parse("2026-12-10T09:00:00Z"),
+    };
+
+    for (let trial = 0; trial < SCALE_TRIALS; trial += 1) {
+      const recordCount = rng.int(1, 6);
+      const records: QuotaTokenRecordInput[] = [];
+      let expectedCostUsd = 0;
+      let pricedRecordCount = 0;
+      let unpricedRecordCount = 0;
+      for (let i = 0; i < recordCount; i += 1) {
+        const priced = rng.bool(0.5);
+        const costUsd = priced ? rng.float() * 10 : undefined;
+        records.push({
+          provider: "codex",
+          timestampMs: Date.parse("2026-12-10T06:00:00Z") + i,
+          model: "gpt-5.3-codex",
+          tokens: rng.int(1, 5_000_000),
+          ...(costUsd === undefined ? {} : { costUsd }),
+          ...(priced ? {} : { costUnknown: true }),
+        });
+        if (costUsd === undefined) {
+          unpricedRecordCount += 1;
+        } else {
+          pricedRecordCount += 1;
+          expectedCostUsd += costUsd;
+        }
+      }
+
+      const res = computeQuotaTokenEfficiency({
+        scope,
+        bounds,
+        usedPercent: 10,
+        records,
+      });
+      expect(res.kind).toBe("estimate");
+      if (res.kind !== "estimate") continue;
+      if (pricedRecordCount === 0) {
+        expect(res.costUsd).toBeUndefined();
+        expect(res.costUsdPerPercent).toBeUndefined();
+        expect(res.costPartial).toBeUndefined();
+      } else {
+        expect(res.costUsd).toBeCloseTo(expectedCostUsd, 9);
+        expect(res.costUsdPerPercent).toBeCloseTo(expectedCostUsd / 10, 9);
+        expect(res.costPartial).toBe(unpricedRecordCount > 0 ? true : undefined);
+        expect(res.costUsd).toBeGreaterThanOrEqual(0);
+      }
+
+      const perHundred = formatQuotaTokensPerPercent(
+        res.tokensPerPercent,
+        "en-US",
+        "per_100_percent",
+      );
+      expect(perHundred?.text.endsWith("tokens / 100%")).toBe(true);
+      expect(perHundred?.text).not.toContain("\u2014");
+    }
+  });
+
+  it(`proves compareQuotaTokenEfficiency antisymmetry, never NaN/Infinity, zero/unavailable -> not_comparable, and partial flag across ${COMPARE_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 5);
+    const startIso = isoFromMs(Date.UTC(2026, 10, 1, 0, 0, 0));
+    const endIso = isoFromMs(Date.UTC(2026, 10, 1, 5, 0, 0));
+
+    const makeEstimate = (
+      tokensPerPercent: number,
+      percentUsed: number,
+    ): Extract<QuotaTokenEfficiency, { readonly kind: "estimate" }> => ({
+      kind: "estimate",
+      tokensPerPercent,
+      tokens: tokensPerPercent * percentUsed,
+      percentUsed,
+      windowStart: startIso,
+      windowEnd: endIso,
+    });
+
+    for (let trial = 0; trial < COMPARE_TRIALS; trial += 1) {
+      const aPct = rng.int(1, 100);
+      const bPct = rng.int(1, 100);
+      const aRate = rng.pick([
+        50,
+        99_900,
+        100_000,
+        1_800_000,
+        22_900_000,
+        rng.float() * 50_000_000 + 1,
+      ]);
+      const bRate = rng.bool(0.15)
+        ? aRate
+        : rng.pick([80, 120_000, 1_400_000, 19_000_000, rng.float() * 50_000_000 + 1]);
+      const estA = makeEstimate(aRate, aPct);
+      const estB = makeEstimate(bRate, bPct);
+      const partial = rng.bool(0.5);
+
+      const ab = compareQuotaTokenEfficiency(estA, estB, {
+        partial,
+        previousClosed: true,
+        previousCompleteness: "complete",
+      });
+      const ba = compareQuotaTokenEfficiency(estB, estA, {
+        partial,
+        previousClosed: true,
+        previousCompleteness: "complete",
+      });
+
+      expect(ab.kind).toBe("comparison");
+      expect(ba.kind).toBe("comparison");
+      if (ab.kind === "comparison" && ba.kind === "comparison") {
+        expect(Number.isFinite(ab.absoluteChange)).toBe(true);
+        expect(Number.isFinite(ba.absoluteChange)).toBe(true);
+        // Exact IEEE antisymmetry (+0 / -0 safe equality check).
+        expect(ab.absoluteChange + ba.absoluteChange).toBe(0);
+        if (ab.absoluteChange === 0) {
+          expect(ba.absoluteChange).toBe(0);
+          expect(ab.direction).toBe("flat");
+          expect(ba.direction).toBe("flat");
+          expect(ab.percentChange).toBe(0);
+          expect(ba.percentChange).toBe(0);
+        } else {
+          expect(ab.absoluteChange).toBe(-ba.absoluteChange);
+          expect(ab.direction).toBe(ab.absoluteChange > 0 ? "up" : "down");
+          expect(ba.direction).toBe(ab.direction === "up" ? "down" : "up");
+        }
+        expect(ab.partial).toBe(partial);
+        expect(ba.partial).toBe(partial);
+
+        if (ab.percentChange !== null) {
+          expect(Number.isFinite(ab.percentChange)).toBe(true);
+        }
+        if (ba.percentChange !== null) {
+          expect(Number.isFinite(ba.percentChange)).toBe(true);
+        }
+
+        const formatted = formatQuotaTokenEfficiencyComparisonDisplay(ab, "en-US");
+        expect(formatted.kind).toBe("comparison");
+        expect(formatted.tooltip).toBe(QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP);
+        expect(formatted.tooltip).not.toContain("\u2014");
+        if (formatted.kind === "comparison") {
+          expect(formatted.partial).toBe(partial);
+          expect(formatted.scopeLabel).toBe(
+            partial ? QUOTA_TOKEN_EFFICIENCY_PARTIAL_COMPARE_LABEL : null,
+          );
+          expect(formatted.deltaText).not.toContain("NaN");
+          expect(formatted.deltaText).not.toContain("Infinity");
+          expect(formatted.deltaText).not.toContain("\u2014");
+          if (formatted.percentText !== null) {
+            expect(formatted.percentText).not.toContain("NaN");
+            expect(formatted.percentText).not.toContain("Infinity");
+          }
+        }
+      }
+
+      // Zero/phantom 0% (<1 pp) or unavailable/missing/incomplete baselines MUST yield not_comparable.
+      const unavailableSide: QuotaTokenEfficiency = {
+        kind: "unavailable",
+        reason: rng.pick([
+          "below_min_percent",
+          "window_unknown",
+          "incomplete_history",
+          "tokens_missing",
+          "account_mismatch",
+          "usage_outside_t3",
+        ]),
+      };
+      const zeroBaselineCompare = compareQuotaTokenEfficiency(
+        estA,
+        { kind: "unavailable", reason: "below_min_percent" },
+        { partial },
+      );
+      expect(zeroBaselineCompare).toEqual({
+        kind: "not_comparable",
+        reason: "below_min_percent",
+      });
+
+      const unavailBaseCompare = compareQuotaTokenEfficiency(estA, unavailableSide, { partial });
+      expect(unavailBaseCompare.kind).toBe("not_comparable");
+      if (unavailBaseCompare.kind === "not_comparable") {
+        expect(NOT_COMPARABLE_REASONS.has(unavailBaseCompare.reason)).toBe(true);
+      }
+
+      const unavailCurrCompare = compareQuotaTokenEfficiency(unavailableSide, estB, { partial });
+      expect(unavailCurrCompare).toEqual({
+        kind: "not_comparable",
+        reason: unavailableSide.reason,
+      });
+
+      expect(compareQuotaTokenEfficiency(estA, null, { partial })).toEqual({
+        kind: "not_comparable",
+        reason: "no_previous_cycle",
+      });
+      expect(compareQuotaTokenEfficiency(estA, estB, { previousClosed: false, partial })).toEqual({
+        kind: "not_comparable",
+        reason: "incomplete_previous_cycle",
+      });
+      expect(
+        compareQuotaTokenEfficiency(estA, estB, { previousCompleteness: "partial", partial }),
+      ).toEqual({
+        kind: "not_comparable",
+        reason: "incomplete_previous_cycle",
+      });
+
+      // Invalid/non-finite/non-positive raw numbers NEVER emit NaN/Infinity.
+      const badNumCompare = compareQuotaTokenEfficiency(
+        { ...makeEstimate(1_000_000, 10), tokensPerPercent: rng.pick([0, -5, NaN, Infinity]) },
+        estB,
+        { partial },
+      );
+      expect(badNumCompare).toEqual({ kind: "not_comparable", reason: "tokens_missing" });
+    }
+  });
+
+  it(`enforces cross-account and cross-scope isolation on comparison and view selectors across ${COMPARE_ISOLATION_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 6);
+    const startIso = isoFromMs(Date.UTC(2026, 10, 2, 0, 0, 0));
+    const endIso = isoFromMs(Date.UTC(2026, 10, 2, 5, 0, 0));
+    const estA: QuotaTokenEfficiency = {
+      kind: "estimate",
+      tokensPerPercent: 1_500_000,
+      tokens: 30_000_000,
+      percentUsed: 20,
+      windowStart: startIso,
+      windowEnd: endIso,
+    };
+    const estB: QuotaTokenEfficiency = {
+      kind: "estimate",
+      tokensPerPercent: 1_000_000,
+      tokens: 15_000_000,
+      percentUsed: 15,
+      windowStart: startIso,
+      windowEnd: endIso,
+    };
+
+    for (let trial = 0; trial < COMPARE_ISOLATION_TRIALS; trial += 1) {
+      const baseCtx: QuotaEfficiencyComparisonContext = {
+        scopeTargetKey: rng.pick(["provider:agy-a", "provider:claude-a"]),
+        accountScopeKey: "epoch-1",
+        driver: rng.pick(["antigravity", "claudeAgent"]),
+        windowId: rng.pick(["gemini-5h", "five_hour"]),
+      };
+
+      const mismatchScope = rng.int(0, 2);
+      const otherScopeCtx: QuotaEfficiencyComparisonContext =
+        mismatchScope === 0
+          ? { ...baseCtx, scopeTargetKey: `${baseCtx.scopeTargetKey}-other` }
+          : mismatchScope === 1
+            ? { ...baseCtx, windowId: "weekly" }
+            : { ...baseCtx, driver: baseCtx.driver === "codex" ? "claudeAgent" : "codex" };
+
+      expect(
+        compareQuotaTokenEfficiency(estA, estB, {
+          currentContext: baseCtx,
+          previousContext: otherScopeCtx,
+        }),
+      ).toEqual({ kind: "not_comparable", reason: "scope_mismatch" });
+
+      expect(
+        compareQuotaTokenEfficiency(estA, estB, {
+          currentContext: baseCtx,
+          previousContext: { ...baseCtx, accountScopeKey: "epoch-2" },
+        }),
+      ).toEqual({ kind: "not_comparable", reason: "account_mismatch" });
+
+      expect(
+        compareQuotaTokenEfficiency(estA, estB, {
+          currentContext: baseCtx,
+          previousContext: baseCtx,
+          partial: true,
+        }).kind,
+      ).toBe("comparison");
+    }
+
+    // selectProviderWindowEfficiencies & selectModelTokenEfficiency isolate providers, pools, and models.
+    const env1 = "env-1" as EnvironmentId;
+    const env2 = "env-2" as EnvironmentId;
+    const agyGemini: UsageQuotaWindowEfficiency = {
+      sourceKind: "provider",
+      scopeTargetKey: "provider:agy-main" as UsageQuotaWindowEfficiency["scopeTargetKey"],
+      accountScopeKey: "epoch-1" as UsageQuotaWindowEfficiency["accountScopeKey"],
+      driver: "antigravity" as UsageQuotaWindowEfficiency["driver"],
+      windowId: "gemini-pro" as UsageQuotaWindowEfficiency["windowId"],
+      windowKind: "session",
+      windowLabel: "Gemini 5h" as UsageQuotaWindowEfficiency["windowLabel"],
+      resetsAt: endIso,
+      windowDurationMins: 300,
+      usedPercent: 18,
+      tokenEfficiency: estA,
+    };
+    const agyClaude: UsageQuotaWindowEfficiency = {
+      ...agyGemini,
+      windowId: "3p-claude" as UsageQuotaWindowEfficiency["windowId"],
+      windowLabel: "Claude/GPT" as UsageQuotaWindowEfficiency["windowLabel"],
+      tokenEfficiency: estB,
+    };
+    const codexWin: UsageQuotaWindowEfficiency = {
+      ...agyGemini,
+      scopeTargetKey: "provider:codex-main" as UsageQuotaWindowEfficiency["scopeTargetKey"],
+      driver: "codex" as UsageQuotaWindowEfficiency["driver"],
+      windowId: "session" as UsageQuotaWindowEfficiency["windowId"],
+    };
+    const modelEntry: UsageQuotaModelEfficiency = {
+      provider: "antigravity",
+      model: "google/gemini-2.5-pro" as UsageQuotaModelEfficiency["model"],
+      primary: {
+        scopeTargetKey: agyGemini.scopeTargetKey,
+        accountScopeKey: agyGemini.accountScopeKey,
+        driver: agyGemini.driver,
+        windowId: agyGemini.windowId,
+        windowKind: "session",
+        windowLabel: agyGemini.windowLabel,
+        windowDurationMins: 300,
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 2_000_000,
+          tokens: 10_000_000,
+          percentUsed: 5,
+          pureIntervals: 2,
+          totalIntervals: 2,
+        },
+        poolEfficiency: estA,
+      },
+      otherWindows: [],
+    };
+    const map = new Map<EnvironmentId, { readonly history: UsageQuotaHistory | null }>([
+      [
+        env1,
+        {
+          history: {
+            trackingSince: startIso,
+            capacityStatus: "unavailable",
+            generatedAt: endIso,
+            scopes: [],
+            cycles: [],
+            snapshots: [],
+            windowEfficiencies: [agyGemini, agyClaude, codexWin],
+            modelEfficiencies: [modelEntry],
+          },
+        },
+      ],
+      [env2, { history: null }],
+    ]);
+
+    const agyWindows = selectProviderWindowEfficiencies("antigravity", map);
+    expect(agyWindows).toHaveLength(2);
+    expect(agyWindows.map((w) => w.entry.windowId)).toEqual(["gemini-pro", "3p-claude"]);
+
+    const modelRes = selectModelTokenEfficiency("antigravity", "google/gemini-2.5-pro", map);
+    expect(modelRes).toHaveLength(1);
+    expect(modelRes[0]?.entry.primary.windowId).toBe("gemini-pro");
+    expect(selectModelTokenEfficiency("codex", "google/gemini-2.5-pro", map)).toEqual([]);
+  });
+
+  it(`strictly enforces the 90% single-model purity threshold and zero proportional splitting across ${MODEL_ATTRIBUTION_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 7);
+    const t0 = Date.UTC(2026, 10, 3, 10, 0, 0);
+
+    const POOL_PAIRS: ReadonlyArray<{
+      readonly scope: QuotaWindowScope;
+      readonly targetModel: string;
+      readonly competitorModel: string;
+      readonly rateModelTarget?: string;
+      readonly rateModelCompetitor?: string;
+    }> = [
+      {
+        scope: scopeForDriverAndWindow("claudeAgent", "claude", "five_hour"),
+        targetModel: "claude-sonnet-4-6",
+        competitorModel: "claude-opus-4-6",
+      },
+      {
+        scope: scopeForDriverAndWindow("codex", "codex", "session"),
+        targetModel: "gpt-5.4",
+        competitorModel: "gpt-5.3-codex",
+      },
+      {
+        scope: scopeForDriverAndWindow("antigravity", "antigravity", "gemini-5h"),
+        targetModel: "google/gemini-2.5-pro",
+        competitorModel: "google/gemini-2.5-flash",
+      },
+      {
+        scope: scopeForDriverAndWindow("antigravity", "antigravity", "3p-5h"),
+        targetModel: "claude-sonnet-4-5",
+        competitorModel: "gpt-5.4",
+      },
+      {
+        scope: scopeForDriverAndWindow("cursor", "cursor", "autoPercentUsed"),
+        targetModel: "auto",
+        competitorModel: "composer-1.5",
+      },
+      {
+        scope: scopeForDriverAndWindow("opencode", "opencode", "go_5h"),
+        targetModel: "opencode-go/kimi-k2.5",
+        competitorModel: "opencode-go/glm-5",
+      },
+    ];
+
+    expect(QUOTA_MODEL_PURITY_THRESHOLD).toBe(0.9);
+
+    for (let trial = 0; trial < MODEL_ATTRIBUTION_TRIALS; trial += 1) {
+      const pair = rng.pick(POOL_PAIRS);
+      expect(doesQuotaWindowMatchModel(pair.scope, pair.scope.provider, pair.targetModel)).toBe(
+        true,
+      );
+      expect(doesQuotaWindowMatchModel(pair.scope, pair.scope.provider, pair.competitorModel)).toBe(
+        true,
+      );
+
+      // Build mixed intervals strictly below 90% dominance (10%..89% share): MUST NEVER proportionally split!
+      const mixedIntervals = rng.int(1, 5);
+      const mixedSnapshots: QuotaSnapshotIntervalSample[] = [
+        { cycleId: 1, accountScopeKey: "epoch-1", observedAtMs: t0, usedPercent: 0 },
+      ];
+      const mixedRecords: QuotaTokenRecordInput[] = [];
+      let pct = 0;
+      for (let i = 0; i < mixedIntervals; i += 1) {
+        const delta = rng.int(2, 12);
+        pct += delta;
+        const start = t0 + i * 300_000;
+        const end = start + 300_000;
+        mixedSnapshots.push({
+          cycleId: 1,
+          accountScopeKey: "epoch-1",
+          observedAtMs: end,
+          usedPercent: pct,
+        });
+        const totalPool = rng.int(100_000, 2_000_000);
+        // Strictly < 90% target share (between 10% and 89.9% inclusive integer floor).
+        const maxBelow90 = Math.ceil(totalPool * 0.9) - 1;
+        const targetTok = Math.max(
+          1,
+          rng.int(Math.floor(totalPool * 0.1), Math.max(1, maxBelow90)),
+        );
+        const otherTok = totalPool - targetTok;
+        mixedRecords.push(
+          {
+            provider: pair.scope.provider,
+            model: pair.targetModel,
+            timestampMs: start + 1_000,
+            tokens: targetTok,
+          },
+          {
+            provider: pair.scope.provider,
+            model: pair.competitorModel,
+            timestampMs: start + 2_000,
+            tokens: otherTok,
+          },
+        );
+      }
+
+      const mixedOnlyRes = computeModelQuotaTokenEfficiency({
+        scope: pair.scope,
+        model: pair.targetModel,
+        snapshots: mixedSnapshots,
+        records: mixedRecords,
+      });
+      expect(mixedOnlyRes).toEqual({ kind: "unavailable", reason: "mixed_usage" });
+
+      // Exact boundary: adding one pure interval at >= 90% (including exact 90% = 9 * base vs 1 * base)
+      // MUST attribute ONLY that pure interval's target tokens and deltaPp, ignoring mixedIntervals!
+      const pureStart = t0 + mixedIntervals * 300_000;
+      const pureEnd = pureStart + 300_000;
+      const pureDelta = rng.int(2, 15);
+      const unitBase = rng.int(10_000, 100_000);
+      const exact90Target = unitBase * 9;
+      const exact10Other = unitBase;
+      const pureRes = computeModelQuotaTokenEfficiency({
+        scope: pair.scope,
+        model: pair.targetModel,
+        snapshots: [
+          ...mixedSnapshots,
+          {
+            cycleId: 1,
+            accountScopeKey: "epoch-1",
+            observedAtMs: pureEnd,
+            usedPercent: pct + pureDelta,
+          },
+        ],
+        records: [
+          ...mixedRecords,
+          {
+            provider: pair.scope.provider,
+            model: pair.targetModel,
+            timestampMs: pureStart + 1_000,
+            tokens: exact90Target,
+          },
+          {
+            provider: pair.scope.provider,
+            model: pair.competitorModel,
+            timestampMs: pureStart + 2_000,
+            tokens: exact10Other,
+          },
+        ],
+      });
+      expect(pureRes.kind).toBe("estimate");
+      if (pureRes.kind === "estimate") {
+        expect(pureRes.tokens).toBe(exact90Target);
+        expect(pureRes.percentUsed).toBe(pureDelta);
+        expect(pureRes.tokensPerPercent).toBe(exact90Target / pureDelta);
+        expect(pureRes.pureIntervals).toBe(1);
+        expect(pureRes.totalIntervals).toBe(mixedIntervals + 1);
+      }
+    }
+  });
+
+  it(`never emits NaN, Infinity, or negative numbers in computeModelQuotaTokenEfficiency across ${MODEL_SAFETY_TRIALS} randomized inputs`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 8);
+    const t0 = Date.UTC(2026, 10, 4, 8, 0, 0);
+
+    for (let trial = 0; trial < MODEL_SAFETY_TRIALS; trial += 1) {
+      const scope = rng.pick(SCOPES);
+      const targetSample = sampleModelForScope(rng, scope, true);
+      const snapshotCount = rng.int(0, 8);
+      const snapshots: QuotaSnapshotIntervalSample[] = [];
+      for (let i = 0; i < snapshotCount; i += 1) {
+        snapshots.push({
+          cycleId: rng.pick([1, 1, 1, 2]),
+          accountScopeKey: rng.pick(["epoch-1", "epoch-1", "epoch-2"]),
+          observedAtMs: t0 + rng.int(0, 12) * 300_000,
+          usedPercent: rng.pick([-5, 0, 0.4, rng.float() * 100, 100, 120, NaN]),
+          resetsAtMs: rng.pick([null, t0 + 18_000_000, t0 + 18_600_000]),
+        });
+      }
+
+      const recordCount = rng.int(0, 10);
+      const records: QuotaTokenRecordInput[] = [];
+      for (let i = 0; i < recordCount; i += 1) {
+        const sample = sampleModelForScope(rng, scope, rng.bool(0.7));
+        records.push({
+          provider: sample.provider,
+          model: rng.bool(0.7) ? targetSample.model : sample.model,
+          ...(sample.rateModel !== undefined ? { rateModel: sample.rateModel } : {}),
+          timestampMs: t0 + rng.int(-1, 13) * 300_000,
+          tokens: rng.pick([0, -50, NaN, Infinity, rng.int(1, 5_000_000)]),
+          tokensUnknown: rng.bool(0.1),
+        });
+      }
+
+      const res = computeModelQuotaTokenEfficiency({
+        scope,
+        model: targetSample.model,
+        snapshots,
+        records,
+        hasQuotaPool: rng.bool(0.9),
+        accountMismatch: rng.bool(0.08),
+        tokenRecordsMissing: rng.bool(0.08),
+      });
+
+      const formatted = formatQuotaModelTokenEfficiencyDisplay(res, "en-US");
+      expect(formatted.tooltip).toBe(QUOTA_TOKEN_EFFICIENCY_TOOLTIP);
+      expect(formatted.tooltip).not.toContain("\u2014");
+
+      if (res.kind === "estimate") {
+        expect(Number.isFinite(res.tokensPerPercent)).toBe(true);
+        expect(res.tokensPerPercent).toBeGreaterThan(0);
+        expect(Number.isFinite(res.tokens)).toBe(true);
+        expect(res.tokens).toBeGreaterThan(0);
+        expect(Number.isFinite(res.percentUsed)).toBe(true);
+        expect(res.percentUsed).toBeGreaterThanOrEqual(QUOTA_MIN_PERCENT_USED);
+        expect(res.tokensPerPercent).toBe(res.tokens / res.percentUsed);
+        expect(res.pureIntervals).toBeGreaterThanOrEqual(1);
+        expect(res.totalIntervals).toBeGreaterThanOrEqual(res.pureIntervals);
+        expect(formatted.kind).toBe("estimate");
+        if (formatted.kind === "estimate") {
+          expect(formatted.text).not.toContain("NaN");
+          expect(formatted.text).not.toContain("Infinity");
+          expect(formatted.text).not.toContain("\u2014");
+        }
+      } else {
+        expect(formatted.kind).toBe("unavailable");
+        if (formatted.kind === "unavailable") {
+          expect(formatted.reasonText.length).toBeGreaterThan(0);
+          expect(formatted.reasonText).not.toContain("\u2014");
+        }
+      }
+    }
+  });
+
+  it(`prorates subscription prices per window and never invents a price across ${SUBSCRIPTION_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 13);
+    const plansByProvider: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+      antigravity: { Ultra: 250, Pro: 20 },
+      codex: { Pro: 200, Plus: 20, Team: 30, Business: 30, Go: 8 },
+      claude: { "Max 20x": 200, Max: 100, Pro: 20 },
+      cursor: { Ultra: 200, "Pro+": 60, Pro: 20 },
+    };
+    const providerNames = Object.keys(plansByProvider);
+
+    for (let trial = 0; trial < SUBSCRIPTION_TRIALS; trial += 1) {
+      const provider = rng.pick(providerNames);
+      const plans = plansByProvider[provider]!;
+      const plan = rng.pick(Object.keys(plans));
+      const overridePrice = rng.bool(0.25) ? rng.pick([0.01, 1, 20, 250, 100_000]) : undefined;
+      const overrides = overridePrice === undefined ? {} : { [provider]: overridePrice };
+      const resolved = resolveSubscriptionMonthlyPriceUsd({ provider, plan, overrides });
+      expect(resolved).not.toBeNull();
+      if (resolved === null) continue;
+      if (overridePrice === undefined) {
+        expect(resolved.source).toBe("auto");
+        expect(resolved.monthlyUsd).toBe(plans[plan]);
+      } else {
+        expect(resolved.source).toBe("override");
+        expect(resolved.monthlyUsd).toBe(overridePrice);
+      }
+      expect(Number.isFinite(resolved.monthlyUsd)).toBe(true);
+      expect(resolved.monthlyUsd).toBeGreaterThan(0);
+
+      // Unknown or free plans never fabricate a price.
+      expect(resolveSubscriptionMonthlyPriceUsd({ provider, plan: "Free" })).toBeNull();
+      expect(resolveSubscriptionMonthlyPriceUsd({ provider, plan: "" })).toBeNull();
+
+      const windowKind = rng.pick(["weekly", "monthly", "session", "other"] as const);
+      const windowDurationMins = rng.pick([300, 1_440, 10_080, 20_160, 43_200, null]);
+      const percentUsed = rng.pick([0, 1, rng.float() * 100, 100, 120, NaN]);
+      const scale = rng.pick(["per_1_percent", "per_100_percent"] as const);
+      const usdToIdrRate = rng.pick([1, 16_500, 20_000, 30_000, 1_000_000]);
+      const cost = computeSubscriptionWindowCost({
+        monthlyUsd: resolved.monthlyUsd,
+        windowKind,
+        windowDurationMins,
+        percentUsed,
+        scale,
+        usdToIdrRate,
+      });
+      const duration = windowDurationMins ?? 0;
+      const isMonthly = windowKind === "monthly" || duration >= 25 * 24 * 60;
+      const isWeekly =
+        !isMonthly &&
+        (windowKind === "weekly" || (duration >= 5 * 24 * 60 && duration < 25 * 24 * 60));
+      if (!isMonthly && !isWeekly) {
+        expect(cost).toBeNull();
+        continue;
+      }
+      expect(cost).not.toBeNull();
+      if (cost === null) continue;
+      const budget = isMonthly ? resolved.monthlyUsd : resolved.monthlyUsd / 4;
+      expect(cost.periodKind).toBe(isMonthly ? "monthly" : "weekly");
+      expect(cost.windowBudgetUsd).toBeCloseTo(budget, 9);
+      expect(cost.costUsdAtScale).toBeCloseTo(
+        scale === "per_100_percent" ? budget : budget / 100,
+        9,
+      );
+      expect(cost.costIdrAtScale).toBeCloseTo(cost.costUsdAtScale * usdToIdrRate, 6);
+      const clamped = Number.isFinite(percentUsed) ? Math.max(0, Math.min(100, percentUsed)) : 0;
+      expect(cost.spentUsd).toBeCloseTo(budget * (clamped / 100), 9);
+      expect(cost.spentIdr).toBeCloseTo(cost.spentUsd * usdToIdrRate, 6);
+      expect(cost.spentUsd).toBeGreaterThanOrEqual(0);
+      expect(cost.spentUsd).toBeLessThanOrEqual(budget);
+      for (const value of [
+        cost.windowBudgetUsd,
+        cost.costUsdAtScale,
+        cost.costIdrAtScale,
+        cost.spentUsd,
+        cost.spentIdr,
+      ]) {
+        expect(Number.isFinite(value)).toBe(true);
+      }
+    }
   });
 });

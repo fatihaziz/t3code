@@ -23,9 +23,14 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_UNIFIED_SETTINGS,
+  DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MAX_USAGE_SUBSCRIPTION_PRICE_USD,
+  MAX_USAGE_USD_TO_IDR_RATE,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_USAGE_SUBSCRIPTION_PRICE_USD,
+  MIN_USAGE_USD_TO_IDR_RATE,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
@@ -103,6 +108,7 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -549,6 +555,18 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
       : []),
+    ...(settings.usageQuotaEfficiencyScale !== DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale
+      ? [gt`Quota estimate scale`]
+      : []),
+    ...(settings.usageUsdToIdrRate !== DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate
+      ? [gt`USD to IDR rate`]
+      : []),
+    ...(!subscriptionPricesEqual(
+      settings.usageSubscriptionPricesUsd,
+      DEFAULT_UNIFIED_SETTINGS.usageSubscriptionPricesUsd,
+    )
+      ? [gt`Monthly subscription prices`]
+      : []),
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [gt`Thread notifications`]
       : []),
@@ -740,6 +758,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       efficientContextLimitTokens: DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+      usageQuotaEfficiencyScale: DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale,
+      usageUsdToIdrRate: DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate,
+      usageSubscriptionPricesUsd: DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
@@ -823,6 +844,40 @@ export function useSettingsRestore(onRestored?: () => void) {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
+const SUBSCRIPTION_PRICE_PROVIDERS = [
+  "antigravity",
+  "codex",
+  "claude",
+  "cursor",
+  "opencode",
+] as const;
+
+const SUBSCRIPTION_PRICE_LABELS: Readonly<Record<string, string>> = {
+  antigravity: msg("Antigravity"),
+  codex: msg("Codex"),
+  claude: msg("Claude"),
+  cursor: msg("Cursor"),
+  opencode: msg("OpenCode"),
+};
+
+function subscriptionPricesEqual(
+  left: Readonly<Record<string, number>>,
+  right: Readonly<Record<string, number>>,
+): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length && leftKeys.every((key) => left[key] === right[key]);
+}
+
+function subscriptionPriceDrafts(value: Readonly<Record<string, number>>): Record<string, string> {
+  const drafts: Record<string, string> = {};
+  for (const key of SUBSCRIPTION_PRICE_PROVIDERS) {
+    const price = value[key];
+    drafts[key] = price === undefined ? "" : String(price);
+  }
+  return drafts;
+}
+
 function AutoSettleDaysInput({
   value,
   onCommit,
@@ -867,6 +922,170 @@ function AutoSettleDaysInput({
       }}
       aria-label={gt`Days of inactivity before auto-settle`}
     />
+  );
+}
+
+function UsageUsdToIdrRateInput({
+  value,
+  onCommit,
+}: {
+  readonly value: number;
+  readonly onCommit: (rate: number) => void;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState(() => String(value));
+  const [invalid, setInvalid] = useState(false);
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    setDraft(String(value));
+    setInvalid(false);
+  }
+
+  const commit = () => {
+    const parsed = Number(draft.trim());
+    if (
+      !Number.isFinite(parsed) ||
+      parsed < MIN_USAGE_USD_TO_IDR_RATE ||
+      parsed > MAX_USAGE_USD_TO_IDR_RATE
+    ) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    const rounded = Math.round(parsed);
+    setDraft(String(rounded));
+    setSyncedValue(rounded);
+    onCommit(rounded);
+  };
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground">{gt`Rp`}</span>
+        <Input
+          size="sm"
+          type="number"
+          min={MIN_USAGE_USD_TO_IDR_RATE}
+          max={MAX_USAGE_USD_TO_IDR_RATE}
+          step={100}
+          className="w-full sm:w-28"
+          value={draft}
+          aria-label={gt`Rupiah per US dollar`}
+          aria-invalid={invalid || undefined}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setInvalid(false);
+          }}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter") commit();
+          }}
+        />
+      </div>
+      {invalid ? (
+        <p role="alert" className="text-xs text-destructive">
+          {gt`Enter a rate between 1 and 1,000,000.`}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function UsageSubscriptionPricesInput({
+  value,
+  onCommit,
+}: {
+  readonly value: Readonly<Record<string, number>>;
+  readonly onCommit: (prices: Record<string, number>) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    subscriptionPriceDrafts(value),
+  );
+  const [invalidKeys, setInvalidKeys] = useState<ReadonlyArray<string>>([]);
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    setDrafts(subscriptionPriceDrafts(value));
+    setInvalidKeys([]);
+  }
+
+  const commit = (key: string) => {
+    const raw = (drafts[key] ?? "").trim();
+    const next: Record<string, number> = { ...value };
+    if (raw === "") {
+      delete next[key];
+    } else {
+      const parsed = Number(raw);
+      if (
+        !Number.isFinite(parsed) ||
+        parsed < MIN_USAGE_SUBSCRIPTION_PRICE_USD ||
+        parsed > MAX_USAGE_SUBSCRIPTION_PRICE_USD
+      ) {
+        setInvalidKeys((current) => (current.includes(key) ? current : [...current, key]));
+        return;
+      }
+      next[key] = Math.round(parsed * 100) / 100;
+    }
+    setInvalidKeys((current) => current.filter((item) => item !== key));
+    setDrafts((current) => ({
+      ...current,
+      [key]: next[key] === undefined ? "" : String(next[key]),
+    }));
+    setSyncedValue(next);
+    onCommit(next);
+  };
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="grid w-full grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-5">
+        {SUBSCRIPTION_PRICE_PROVIDERS.map((key) => (
+          <label key={key} className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">
+              {m(SUBSCRIPTION_PRICE_LABELS[key]!)}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden className="text-xs text-muted-foreground">
+                {gt`$`}
+              </span>
+              <Input
+                size="sm"
+                type="number"
+                inputMode="decimal"
+                min={MIN_USAGE_SUBSCRIPTION_PRICE_USD}
+                max={MAX_USAGE_SUBSCRIPTION_PRICE_USD}
+                step={0.01}
+                className="w-full"
+                placeholder={gt`Auto`}
+                value={drafts[key] ?? ""}
+                aria-label={gt`${{ provider: m(SUBSCRIPTION_PRICE_LABELS[key]!) }} monthly subscription price in USD`}
+                aria-invalid={invalidKeys.includes(key) || undefined}
+                onChange={(event) => {
+                  setDrafts((current) => ({ ...current, [key]: event.target.value }));
+                  setInvalidKeys((current) => current.filter((item) => item !== key));
+                }}
+                onBlur={() => commit(key)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Enter") commit(key);
+                }}
+              />
+              <span aria-hidden className="text-xs text-muted-foreground">
+                {gt`/mo`}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {invalidKeys.length > 0 ? (
+        <p role="alert" className="text-xs text-destructive">
+          {gt`Enter a price between 0.01 and 100,000, or clear the field to use auto-detect.`}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -1247,6 +1466,96 @@ export function GeneralSettingsPanel() {
                 </SelectItem>
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("usage-quota-efficiency-scale")}
+          description={<T>Show quota token efficiency per 1% or per 100% of the window.</T>}
+          resetAction={
+            settings.usageQuotaEfficiencyScale !==
+            DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset quota estimate scale to default`}
+                onClick={() =>
+                  updateSettings({
+                    usageQuotaEfficiencyScale: DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ToggleGroup
+              aria-label={gt`Quota estimate scale`}
+              variant="segmented"
+              value={[settings.usageQuotaEfficiencyScale]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "per_1_percent" || value === "per_100_percent") {
+                  updateSettings({ usageQuotaEfficiencyScale: value });
+                }
+              }}
+            >
+              <Toggle value="per_1_percent">{gt`/ 1%`}</Toggle>
+              <Toggle value="per_100_percent">{gt`/ 100%`}</Toggle>
+            </ToggleGroup>
+          }
+        />
+        <SettingsRow
+          {...setting("usage-usd-to-idr-rate")}
+          description={
+            <T>
+              Converts API-equivalent USD costs to rupiah for display. No exchange-rate feed is
+              fetched.
+            </T>
+          }
+          resetAction={
+            settings.usageUsdToIdrRate !== DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset USD to IDR rate to default`}
+                onClick={() =>
+                  updateSettings({
+                    usageUsdToIdrRate: DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <UsageUsdToIdrRateInput
+              value={settings.usageUsdToIdrRate}
+              onCommit={(rate) => updateSettings({ usageUsdToIdrRate: rate })}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("usage-subscription-prices")}
+          description={
+            <T>
+              Prorates a monthly plan price across weekly and monthly quota windows. Clear a
+              provider to auto-detect its plan price.
+            </T>
+          }
+          resetAction={
+            !subscriptionPricesEqual(
+              settings.usageSubscriptionPricesUsd,
+              DEFAULT_UNIFIED_SETTINGS.usageSubscriptionPricesUsd,
+            ) ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset monthly subscription prices to default`}
+                onClick={() =>
+                  updateSettings({
+                    usageSubscriptionPricesUsd: DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <UsageSubscriptionPricesInput
+              value={settings.usageSubscriptionPricesUsd}
+              onCommit={(prices) => updateSettings({ usageSubscriptionPricesUsd: prices })}
+            />
           }
         />
       </SettingsSection>

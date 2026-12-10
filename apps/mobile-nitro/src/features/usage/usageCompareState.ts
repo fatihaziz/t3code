@@ -3,9 +3,14 @@ import {
   UsageDay,
   type EnvironmentId,
   type ProviderDriverKind,
+  type QuotaModelTokenEfficiency,
+  type QuotaModelWindowEfficiency,
   type QuotaTokenEfficiency,
+  type QuotaTokenEfficiencyComparison,
+  type UsageProviderKind,
   type UsageQuotaCycle,
   type UsageQuotaHistory,
+  type UsageQuotaWindowEfficiency,
   type UsageSummary,
 } from "@t3tools/contracts";
 import {
@@ -14,6 +19,8 @@ import {
   computeMetricDelta,
   formatUsageDayInTimeZone,
   intersectHealthyEnvironments,
+  localDayEndMs,
+  localDayStartMs,
   shiftUsageDay,
   type ComparableEnvironmentInput,
   type EnvironmentIntersectionResult,
@@ -33,8 +40,12 @@ import type {
   LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
+  compareQuotaTokenEfficiency,
+  selectModelTokenEfficiency,
+  selectProviderWindowEfficiencies,
   selectWindowTokenEfficiencies,
   type QuotaEfficiencyTargetLookup,
+  type ResolvedQuotaModelEfficiency,
 } from "@t3tools/shared/usageQuotaEfficiency";
 import { mergeUsage, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 
@@ -854,6 +865,7 @@ export interface ResolvedPoolEfficiencyEntry {
   readonly accountLabel: string;
   readonly showAccountLabel: boolean;
   readonly efficiency: QuotaTokenEfficiency;
+  readonly comparison: QuotaTokenEfficiencyComparison | undefined;
 }
 
 export function resolvePoolWindowEfficiencies(input: {
@@ -892,6 +904,7 @@ export function resolvePoolWindowEfficiencies(input: {
     accountLabel: item.accountLabel,
     showAccountLabel,
     efficiency: item.entry.tokenEfficiency,
+    comparison: item.entry.comparison,
   }));
 }
 
@@ -928,16 +941,359 @@ export function resolveAccountWindowEfficiencies(input: {
     accountLabel: item.accountLabel,
     showAccountLabel: matched.length > 1,
     efficiency: item.entry.tokenEfficiency,
+    comparison: item.entry.comparison,
   }));
 }
 
-export function resolveCompletedCycleEfficiency(
+interface ResolvedCycleEfficiencyPresentation {
+  readonly efficiency: QuotaTokenEfficiency;
+  readonly comparison: QuotaTokenEfficiencyComparison;
+  readonly isOpenCycle: boolean;
+  /** The open cycle shows the live window estimate, labelled "So far". */
+  readonly isSoFar: boolean;
+  /** Completeness badge, forced to `partial` whenever the estimate says history is incomplete. */
+  readonly completeness: UsageQuotaCycle["completeness"];
+}
+
+function cycleEfficiencyContext(cycle: UsageQuotaCycle) {
+  return {
+    scopeTargetKey: cycle.scopeTargetKey,
+    accountScopeKey: cycle.accountScopeKey,
+    driver: cycle.driver,
+    windowId: cycle.windowId,
+  };
+}
+
+function isIncompleteHistory(efficiency: QuotaTokenEfficiency | undefined): boolean {
+  return efficiency?.kind === "unavailable" && efficiency.reason === "incomplete_history";
+}
+
+function isIncompleteHistoryComparison(
+  comparison: QuotaTokenEfficiencyComparison | undefined,
+): boolean {
+  return comparison?.kind === "not_comparable" && comparison.reason === "incomplete_history";
+}
+
+function findLiveWindowEfficiency(
   cycle: UsageQuotaCycle,
-): QuotaTokenEfficiency | null {
-  if (cycle.closedAt === null) return null;
-  if (cycle.tokenEfficiency !== undefined) return cycle.tokenEfficiency;
+  liveWindowEfficiencies: readonly UsageQuotaWindowEfficiency[] | undefined,
+): UsageQuotaWindowEfficiency | undefined {
+  return liveWindowEfficiencies?.find(
+    (entry) =>
+      entry.scopeTargetKey === cycle.scopeTargetKey &&
+      entry.windowId === cycle.windowId &&
+      (entry.accountScopeKey === null || entry.accountScopeKey === cycle.accountScopeKey),
+  );
+}
+
+/**
+ * Resolves what a Cycle history row shows. The open cycle uses the live window estimate (the
+ * same value as the window card), so "Incomplete cycle history" never blocks the live window; a
+ * closed cycle keeps its own estimate. Each row is compared with the cycle before it of the same
+ * scope and window only.
+ */
+export function resolveCycleEfficiencyPresentation(input: {
+  readonly cycle: UsageQuotaCycle;
+  readonly allCycles: readonly UsageQuotaCycle[];
+  readonly index: number;
+  readonly liveWindowEfficiencies?: readonly UsageQuotaWindowEfficiency[] | undefined;
+}): ResolvedCycleEfficiencyPresentation {
+  const { cycle, allCycles, index } = input;
+  const isOpenCycle = cycle.closedAt === null;
+  const liveMatch = isOpenCycle
+    ? findLiveWindowEfficiency(cycle, input.liveWindowEfficiencies)
+    : undefined;
+
+  let efficiency: QuotaTokenEfficiency;
+  if (isOpenCycle) {
+    if (liveMatch !== undefined) {
+      efficiency = liveMatch.tokenEfficiency;
+    } else if (cycle.tokenEfficiency !== undefined && !isIncompleteHistory(cycle.tokenEfficiency)) {
+      efficiency = cycle.tokenEfficiency;
+    } else if (cycle.lastUsedPercent < 1) {
+      efficiency = { kind: "unavailable", reason: "below_min_percent" };
+    } else {
+      efficiency = { kind: "unavailable", reason: "window_unknown" };
+    }
+  } else {
+    efficiency = cycle.tokenEfficiency ?? {
+      kind: "unavailable",
+      reason: cycle.completeness === "partial" ? "incomplete_history" : "tokens_missing",
+    };
+  }
+
+  let previous: UsageQuotaCycle | undefined;
+  for (let i = index + 1; i < allCycles.length; i += 1) {
+    const candidate = allCycles[i]!;
+    if (
+      candidate.scopeTargetKey === cycle.scopeTargetKey &&
+      candidate.windowId === cycle.windowId
+    ) {
+      previous = candidate;
+      break;
+    }
+  }
+
+  let comparison: QuotaTokenEfficiencyComparison;
+  if (isOpenCycle && liveMatch?.comparison !== undefined) {
+    comparison = liveMatch.comparison;
+  } else if (
+    cycle.comparison !== undefined &&
+    !(isOpenCycle && isIncompleteHistoryComparison(cycle.comparison))
+  ) {
+    comparison = cycle.comparison;
+  } else {
+    comparison = compareQuotaTokenEfficiency(
+      efficiency,
+      previous ? (previous.tokenEfficiency ?? null) : null,
+      {
+        partial: isOpenCycle,
+        previousClosed: previous ? previous.closedAt !== null : undefined,
+        previousCompleteness: previous?.completeness,
+        currentContext: cycleEfficiencyContext(cycle),
+        previousContext: previous ? cycleEfficiencyContext(previous) : undefined,
+      },
+    );
+  }
+  if (isOpenCycle && comparison.kind === "comparison" && !comparison.partial) {
+    comparison = { ...comparison, partial: true };
+  }
+
+  return {
+    efficiency,
+    comparison,
+    isOpenCycle,
+    isSoFar: isOpenCycle && efficiency.kind === "estimate",
+    completeness: isIncompleteHistory(efficiency) ? "partial" : cycle.completeness,
+  };
+}
+
+export function resolveUsageSummaryTimeBounds(input: {
+  readonly sinceDay: UsageDay;
+  readonly untilDay: UsageDay;
+  readonly timeZone: string;
+  readonly sinceTime?: string | undefined;
+  readonly untilTime?: string | undefined;
+}): { readonly sinceTime: string; readonly untilTime: string } {
+  return {
+    sinceTime:
+      input.sinceTime ?? new Date(localDayStartMs(input.sinceDay, input.timeZone)).toISOString(),
+    untilTime:
+      input.untilTime ?? new Date(localDayEndMs(input.untilDay, input.timeZone)).toISOString(),
+  };
+}
+
+type ProviderEfficiencyPoolKind =
+  | "gemini"
+  | "thirdParty"
+  | "cursorAuto"
+  | "cursorApi"
+  | "opencodeGo"
+  | "claudeScoped"
+  | "default";
+
+export interface ProviderEfficiencyPoolGroup {
+  readonly key: string;
+  readonly environmentLabel: string | null;
+  readonly poolKind: ProviderEfficiencyPoolKind;
+  /** Model family suffix for `claudeScoped` pools, e.g. `OPUS`. */
+  readonly poolSuffix: string | null;
+  readonly entries: readonly UsageQuotaWindowEfficiency[];
+}
+
+function resolveProviderEfficiencyPool(entry: UsageQuotaWindowEfficiency): {
+  readonly kind: ProviderEfficiencyPoolKind;
+  readonly suffix: string | null;
+} {
+  if (entry.driver === "antigravity") {
+    if (
+      entry.windowId.startsWith("gemini-") ||
+      entry.windowLabel.toLowerCase().startsWith("gemini")
+    ) {
+      return { kind: "gemini", suffix: null };
+    }
+    if (entry.windowId.startsWith("3p-") || /claude|gpt/i.test(entry.windowLabel)) {
+      return { kind: "thirdParty", suffix: null };
+    }
+  }
+  if (entry.driver === "cursor") {
+    if (entry.windowId === "autoPercentUsed") return { kind: "cursorAuto", suffix: null };
+    if (entry.windowId === "apiPercentUsed") return { kind: "cursorApi", suffix: null };
+  }
+  if (entry.driver === "opencode" && entry.windowId.startsWith("go_")) {
+    return { kind: "opencodeGo", suffix: null };
+  }
+  if (entry.driver === "claudeAgent" && entry.windowId.startsWith("seven_day_")) {
+    const suffix = entry.windowId.slice("seven_day_".length).toUpperCase();
+    if (suffix.length > 0) return { kind: "claudeScoped", suffix };
+  }
+  return { kind: "default", suffix: null };
+}
+
+const WINDOW_KIND_RANK: Readonly<Record<UsageQuotaWindowEfficiency["windowKind"], number>> = {
+  session: 0,
+  weekly: 1,
+  monthly: 2,
+  other: 3,
+};
+
+/**
+ * Groups the live window estimates of one provider into lines for the Tokens view: one line per
+ * environment, scope and quota pool, windows ordered shortest first.
+ */
+export function groupProviderWindowEfficiencies(
+  provider: UsageProviderKind,
+  quotaHistoryByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    { readonly history: UsageQuotaHistory | null }
+  >,
+  environmentLabels?: ReadonlyMap<EnvironmentId, string>,
+): readonly ProviderEfficiencyPoolGroup[] {
+  const raw = selectProviderWindowEfficiencies(provider, quotaHistoryByEnvironment);
+  if (raw.length === 0) return [];
+
+  const distinctScopes = new Set(
+    raw.map((item) => `${item.environmentId}\0${item.entry.scopeTargetKey}`),
+  );
+  const multiScope = distinctScopes.size > 1;
+  const groups = new Map<
+    string,
+    {
+      readonly environmentLabel: string | null;
+      readonly poolKind: ProviderEfficiencyPoolKind;
+      readonly poolSuffix: string | null;
+      readonly entries: UsageQuotaWindowEfficiency[];
+    }
+  >();
+
+  for (const item of raw) {
+    const pool = resolveProviderEfficiencyPool(item.entry);
+    const key = `${item.environmentId}\0${item.entry.scopeTargetKey}\0${pool.kind}\0${pool.suffix ?? ""}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.entries.push(item.entry);
+    } else {
+      groups.set(key, {
+        environmentLabel: multiScope ? (environmentLabels?.get(item.environmentId) ?? null) : null,
+        poolKind: pool.kind,
+        poolSuffix: pool.suffix,
+        entries: [item.entry],
+      });
+    }
+  }
+
+  const ordered: ProviderEfficiencyPoolGroup[] = [];
+  for (const [key, group] of groups) {
+    ordered.push({
+      key,
+      environmentLabel: group.environmentLabel,
+      poolKind: group.poolKind,
+      poolSuffix: group.poolSuffix,
+      entries: [...group.entries].sort(
+        (a, b) =>
+          WINDOW_KIND_RANK[a.windowKind] - WINDOW_KIND_RANK[b.windowKind] ||
+          (a.windowDurationMins ?? Number.MAX_SAFE_INTEGER) -
+            (b.windowDurationMins ?? Number.MAX_SAFE_INTEGER),
+      ),
+    });
+  }
+  return ordered;
+}
+
+interface ResolvedModelEfficiencyForTokensView {
+  /** Per-model estimate of the primary (shortest) window, or the reason it is unavailable. */
+  readonly efficiency: QuotaModelTokenEfficiency;
+  readonly primary: QuotaModelWindowEfficiency | null;
+  readonly otherWindows: readonly QuotaModelWindowEfficiency[];
+  /** Baseline period estimate; null when Compare is off. */
+  readonly baselineEfficiency: QuotaModelTokenEfficiency | null;
+  /** Comparison against the baseline period; null when Compare is off. */
+  readonly comparison: QuotaTokenEfficiencyComparison | null;
+}
+
+type QuotaHistoryByEnvironment = ReadonlyMap<
+  EnvironmentId,
+  { readonly history: UsageQuotaHistory | null }
+>;
+
+function pickModelMatch(
+  matches: readonly ResolvedQuotaModelEfficiency[],
+): ResolvedQuotaModelEfficiency | null {
+  if (matches.length === 0) return null;
+  return (
+    matches.find((item) => item.entry.primary.tokenEfficiency.kind === "estimate") ?? matches[0]!
+  );
+}
+
+function missingModelEfficiency(
+  provider: UsageProviderKind,
+  historyByEnvironment: QuotaHistoryByEnvironment,
+): QuotaModelTokenEfficiency {
   return {
     kind: "unavailable",
-    reason: cycle.completeness === "partial" ? "incomplete_history" : "tokens_missing",
+    reason:
+      selectProviderWindowEfficiencies(provider, historyByEnvironment).length === 0
+        ? "no_quota_pool"
+        : "not_enough_history",
   };
+}
+
+function modelWindowContext(entry: QuotaModelWindowEfficiency) {
+  return {
+    scopeTargetKey: entry.scopeTargetKey,
+    accountScopeKey: entry.accountScopeKey,
+    driver: entry.driver,
+    windowId: entry.windowId,
+  };
+}
+
+/**
+ * Resolves the per-model tokens/1% value for the Tokens view. The value comes only from the
+ * server's pure-interval attribution; a pool percentage is never split across models. With a
+ * baseline, compares the same environment, scope and window only.
+ */
+export function resolveModelEfficiencyForTokensView(input: {
+  readonly provider: UsageProviderKind;
+  readonly model: string;
+  readonly currentHistoryByEnvironment: QuotaHistoryByEnvironment;
+  readonly baselineHistoryByEnvironment?: QuotaHistoryByEnvironment | undefined;
+}): ResolvedModelEfficiencyForTokensView {
+  const currentMatch = pickModelMatch(
+    selectModelTokenEfficiency(input.provider, input.model, input.currentHistoryByEnvironment),
+  );
+  const primary = currentMatch?.entry.primary ?? null;
+  const efficiency =
+    primary?.tokenEfficiency ??
+    missingModelEfficiency(input.provider, input.currentHistoryByEnvironment);
+  const otherWindows = currentMatch?.entry.otherWindows ?? [];
+
+  if (input.baselineHistoryByEnvironment === undefined) {
+    return { efficiency, primary, otherWindows, baselineEfficiency: null, comparison: null };
+  }
+
+  const baselineMatch =
+    currentMatch === null || primary === null
+      ? null
+      : (selectModelTokenEfficiency(
+          input.provider,
+          input.model,
+          input.baselineHistoryByEnvironment,
+        ).find(
+          (item) =>
+            item.environmentId === currentMatch.environmentId &&
+            item.entry.primary.scopeTargetKey === primary.scopeTargetKey &&
+            item.entry.primary.windowId === primary.windowId,
+        ) ?? null);
+  const baselinePrimary = baselineMatch?.entry.primary ?? null;
+  const baselineEfficiency =
+    baselinePrimary?.tokenEfficiency ??
+    missingModelEfficiency(input.provider, input.baselineHistoryByEnvironment);
+
+  const comparison = compareQuotaTokenEfficiency(efficiency, baselineEfficiency, {
+    partial: false,
+    ...(primary !== null ? { currentContext: modelWindowContext(primary) } : {}),
+    ...(baselinePrimary !== null ? { previousContext: modelWindowContext(baselinePrimary) } : {}),
+  });
+
+  return { efficiency, primary, otherWindows, baselineEfficiency, comparison };
 }
