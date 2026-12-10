@@ -231,6 +231,12 @@ export const QuotaTokenEfficiencyEstimate = Schema.Struct({
   percentUsed: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
   windowStart: IsoDateTime,
   windowEnd: IsoDateTime,
+  /** API-equivalent USD recorded by T3 for the matched records in this window. */
+  costUsd: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** `costUsd / percentUsed`; the same `$` cost restated per 1% of quota. */
+  costUsdPerPercent: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** True when some matched records had unknown pricing, so the cost covers only priced records. */
+  costPartial: Schema.optional(Schema.Boolean),
 });
 export type QuotaTokenEfficiencyEstimate = typeof QuotaTokenEfficiencyEstimate.Type;
 
@@ -303,6 +309,12 @@ export const QuotaModelTokenEfficiencyEstimate = Schema.Struct({
   percentUsed: Schema.Finite.check(Schema.isGreaterThan(0)),
   pureIntervals: NonNegativeInt,
   totalIntervals: NonNegativeInt,
+  /** API-equivalent USD recorded by T3 for this model in the matched pure intervals. */
+  costUsd: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** `costUsd / percentUsed`; the same `$` cost restated per 1% of quota. */
+  costUsdPerPercent: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** True when some matched records had unknown pricing, so the cost covers only priced records. */
+  costPartial: Schema.optional(Schema.Boolean),
 });
 export type QuotaModelTokenEfficiencyEstimate = typeof QuotaModelTokenEfficiencyEstimate.Type;
 

@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
-import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type UsageProviderKind,
+  type UsageQuotaEfficiencyScale,
+} from "@t3tools/contracts";
 import { computeMetricDelta, type UsageComparisonSummary } from "@t3tools/shared/usageCompare";
 import {
   enumerateDays,
@@ -25,6 +29,7 @@ import { createListDataSource, List, type ListRenderers, Text, View } from "nitr
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -77,6 +82,14 @@ const WINDOW_OPTIONS = [
   { value: 90, label: msg({ context: "short label for the past 90 days" })`90d` },
 ] as const;
 
+const SCALE_OPTIONS = [
+  { value: "per_1_percent", label: msg({ context: "quota efficiency per one percent" })`/ 1%` },
+  {
+    value: "per_100_percent",
+    label: msg({ context: "quota efficiency restated over the whole quota" })`/ 100%`,
+  },
+] as const satisfies readonly { value: UsageQuotaEfficiencyScale; label: string | Msg }[];
+
 const CHART_HEIGHT = 180;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
@@ -104,6 +117,11 @@ export function UsageScreen() {
   const formattingLocale = useFormattingLocale();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+  const scaleOptions = SCALE_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+  const efficiencyScale = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageQuotaEfficiencyScale,
+  );
   const insets = useSafeArea("left", "right", "bottom");
   const [view, setView] = useState<UsageView>("limits");
   const [windowSelection, setWindowSelection] = useState(() => ({
@@ -299,6 +317,18 @@ export function UsageScreen() {
     );
 
   add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
+
+  if (view === "limits" || view === "tokens") {
+    add(
+      "efficiency-scale",
+      <SegmentedControl
+        options={scaleOptions}
+        selected={efficiencyScale}
+        onSelect={(scale) => void savePreferences({ usageQuotaEfficiencyScale: scale })}
+        compact
+      />,
+    );
+  }
 
   if (showingLimits) {
     add(

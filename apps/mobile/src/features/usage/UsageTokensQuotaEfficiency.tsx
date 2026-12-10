@@ -14,7 +14,7 @@ import {
   formatQuotaTokenEfficiencyDisplay,
 } from "@t3tools/shared/usageLimitsCopy";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -24,7 +24,10 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { UsageQuotaComparisonRow } from "./UsageQuotaEfficiencyBlock";
+import {
+  UsageQuotaComparisonRow,
+  useQuotaEfficiencyDisplayOptions,
+} from "./UsageQuotaEfficiencyBlock";
 import {
   groupProviderWindowEfficiencies,
   resolveModelEfficiencyForTokensView,
@@ -213,6 +216,7 @@ function ProviderPoolLine(props: { readonly group: ProviderEfficiencyPoolGroup }
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const poolLabel = usePoolLabel();
   const windowLabel = useWindowShortLabel();
   const [expanded, setExpanded] = useState(false);
@@ -220,7 +224,7 @@ function ProviderPoolLine(props: { readonly group: ProviderEfficiencyPoolGroup }
   const items = props.group.entries.map((entry) => ({
     entry,
     label: windowLabel(entry),
-    display: formatQuotaTokenEfficiencyDisplay(entry.tokenEfficiency, locale, m),
+    display: formatQuotaTokenEfficiencyDisplay(entry.tokenEfficiency, locale, m, displayOptions),
   }));
   const hasEstimate = items.some((item) => item.display.kind === "estimate");
   const pool = poolLabel(props.group);
@@ -231,10 +235,25 @@ function ProviderPoolLine(props: { readonly group: ProviderEfficiencyPoolGroup }
   const valuesText = items
     .map((item) =>
       item.display.kind === "estimate"
-        ? `${item.label} ${item.display.valueText}`
+        ? `${item.label} ${item.display.valueText}${item.display.costText !== null ? ` · ${item.display.costText}` : ""}`
         : `${item.label} ${item.display.label} (${item.display.reasonText})`,
     )
     .join(" · ");
+  const costLines = items.flatMap((item) =>
+    item.display.kind === "estimate"
+      ? [
+          {
+            id: `${item.entry.scopeTargetKey}:${item.entry.windowId}:cost`,
+            text:
+              item.display.spentText !== null
+                ? m(
+                    msg`Spent: ${{ spent: item.display.spentText }} · ${{ rate: item.display.rateText }}`,
+                  )
+                : item.display.rateText,
+          },
+        ]
+      : [],
+  );
   const tooltip = items[0]?.display.tooltip ?? "";
 
   return (
@@ -276,6 +295,7 @@ function ProviderPoolLine(props: { readonly group: ProviderEfficiencyPoolGroup }
                   ? `${item.entry.windowLabel}: ${item.display.valueText}`
                   : `${item.entry.windowLabel}: ${item.display.reasonText}`,
             })),
+            ...costLines,
           ]}
         />
       ) : null}
@@ -310,7 +330,13 @@ function ModelEfficiencyValue(props: {
 }) {
   const m = useMessages();
   const locale = useFormattingLocale();
-  const display = formatQuotaModelTokenEfficiencyDisplay(props.efficiency, locale, m);
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
+  const display = formatQuotaModelTokenEfficiencyDisplay(
+    props.efficiency,
+    locale,
+    m,
+    displayOptions,
+  );
   return (
     <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
       <SymbolView
@@ -325,6 +351,7 @@ function ModelEfficiencyValue(props: {
         ) : (
           `${display.label} · ${display.reasonText}`
         )}
+        {display.kind === "estimate" && display.costText !== null ? ` · ${display.costText}` : null}
       </Text>
     </View>
   );
@@ -343,6 +370,7 @@ export function ModelTokenEfficiencyLine(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const [expanded, setExpanded] = useState(false);
 
   const resolved = resolveModelEfficiencyForTokensView({
@@ -361,7 +389,12 @@ export function ModelTokenEfficiencyLine(props: {
     );
   }
 
-  const display = formatQuotaModelTokenEfficiencyDisplay(resolved.efficiency, locale, m);
+  const display = formatQuotaModelTokenEfficiencyDisplay(
+    resolved.efficiency,
+    locale,
+    m,
+    displayOptions,
+  );
   const explanation: ExplanationLine[] = [{ id: "tooltip", text: display.tooltip, primary: true }];
   if (resolved.primary !== null) {
     explanation.push({
@@ -374,16 +407,41 @@ export function ModelTokenEfficiencyLine(props: {
         text: gt`Pure intervals: ${{ pure: resolved.efficiency.pureIntervals }} / ${{ total: resolved.efficiency.totalIntervals }}`,
       });
     }
+    if (display.kind === "estimate") {
+      explanation.push({
+        id: "cost",
+        text:
+          display.spentText !== null
+            ? m(msg`Spent: ${{ spent: display.spentText }} · ${{ rate: display.rateText }}`)
+            : display.rateText,
+      });
+    }
   }
   for (const other of resolved.otherWindows) {
-    const otherDisplay = formatQuotaModelTokenEfficiencyDisplay(other.tokenEfficiency, locale, m);
+    const otherDisplay = formatQuotaModelTokenEfficiencyDisplay(
+      other.tokenEfficiency,
+      locale,
+      m,
+      displayOptions,
+    );
     explanation.push({
       id: `${other.scopeTargetKey}:${other.windowId}`,
       text:
         otherDisplay.kind === "estimate"
-          ? `${other.windowLabel}: ${otherDisplay.valueText}`
+          ? `${other.windowLabel}: ${otherDisplay.valueText}${otherDisplay.costText !== null ? ` · ${otherDisplay.costText}` : ""}`
           : `${other.windowLabel}: ${otherDisplay.label} (${otherDisplay.reasonText})`,
     });
+    if (otherDisplay.kind === "estimate") {
+      explanation.push({
+        id: `${other.scopeTargetKey}:${other.windowId}:cost`,
+        text:
+          otherDisplay.spentText !== null
+            ? m(
+                msg`Spent: ${{ spent: otherDisplay.spentText }} · ${{ rate: otherDisplay.rateText }}`,
+              )
+            : otherDisplay.rateText,
+      });
+    }
   }
 
   const baselinePending =
@@ -394,7 +452,11 @@ export function ModelTokenEfficiencyLine(props: {
       <View className="flex-row items-center justify-between gap-2">
         <ModelEfficiencyValue
           efficiency={resolved.efficiency}
-          prefix={gt({ context: "tokens per one percent of quota, column label" })`Tokens / 1%:`}
+          prefix={
+            displayOptions.scale === "per_100_percent"
+              ? gt({ context: "tokens per full quota, column label" })`Tokens / 100%:`
+              : gt({ context: "tokens per one percent of quota, column label" })`Tokens / 1%:`
+          }
         />
         <InfoToggle
           label={gt`Model token efficiency details`}

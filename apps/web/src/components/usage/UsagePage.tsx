@@ -56,7 +56,11 @@ import {
   useSetEnvironmentPinned,
 } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  usePrimarySettings,
+} from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -353,6 +357,7 @@ export function UsagePage() {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const quotaEfficiencyScale = useClientSettings((settings) => settings.usageQuotaEfficiencyScale);
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
@@ -802,6 +807,22 @@ export function UsagePage() {
             ))}
           </ToggleGroup>
         )}
+        {metric === "tokens" || metric === "limits" ? (
+          <ToggleGroup
+            aria-label={gt`Quota estimate scale`}
+            variant="segmented"
+            value={[quotaEfficiencyScale]}
+            onValueChange={(next) => {
+              const value = next[0];
+              if (value === "per_1_percent" || value === "per_100_percent") {
+                void updateClientSettings({ usageQuotaEfficiencyScale: value });
+              }
+            }}
+          >
+            <Toggle value="per_1_percent">{gt`/ 1%`}</Toggle>
+            <Toggle value="per_100_percent">{gt`/ 100%`}</Toggle>
+          </ToggleGroup>
+        ) : null}
         <ToggleGroup
           aria-label={gt`Usage metric`}
           variant="segmented"
@@ -874,6 +895,31 @@ export function UsagePage() {
             ))}
           </SelectPopup>
         </Select>
+        {metric === "tokens" || metric === "limits" ? (
+          <Select
+            value={quotaEfficiencyScale}
+            onValueChange={(value) => {
+              if (value === "per_1_percent" || value === "per_100_percent") {
+                void updateClientSettings({ usageQuotaEfficiencyScale: value });
+              }
+            }}
+          >
+            <SelectTrigger
+              aria-label={gt`Quota estimate scale`}
+              size="compact"
+              variant="ghost"
+              className="w-auto min-w-0"
+            >
+              <SelectValue>
+                {quotaEfficiencyScale === "per_100_percent" ? gt`/ 100%` : gt`/ 1%`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="per_1_percent">{gt`/ 1%`}</SelectItem>
+              <SelectItem value="per_100_percent">{gt`/ 100%`}</SelectItem>
+            </SelectPopup>
+          </Select>
+        ) : null}
         <Button
           onClick={refreshWindow}
           aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
@@ -1174,6 +1220,7 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const quotaEfficiencyScale = useClientSettings((settings) => settings.usageQuotaEfficiencyScale);
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
@@ -1925,7 +1972,11 @@ function UsageOverview({
                     </th>
                     {metric === "tokens" ? (
                       <th className="py-2 pr-2 pl-4 font-normal">
-                        <T>Tokens / 1%</T>
+                        {quotaEfficiencyScale === "per_100_percent" ? (
+                          <T>Tokens / 100%</T>
+                        ) : (
+                          <T>Tokens / 1%</T>
+                        )}
                       </th>
                     ) : null}
                   </tr>
@@ -2102,7 +2153,11 @@ function UsageOverview({
                     </th>
                     {metric === "tokens" ? (
                       <th className="py-2 pr-2 pl-6 font-normal">
-                        <T>Tokens / 1%</T>
+                        {quotaEfficiencyScale === "per_100_percent" ? (
+                          <T>Tokens / 100%</T>
+                        ) : (
+                          <T>Tokens / 1%</T>
+                        )}
                       </th>
                     ) : null}
                   </tr>

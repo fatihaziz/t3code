@@ -900,6 +900,70 @@ describe(`usageQuotaEfficiency generative properties (seed=0x${PROPERTY_SEED.toS
     expect(formatQuotaTokensPerPercent(Infinity, "en-US")).toBeNull();
   });
 
+  it(`keeps cost tied to priced records and labels per-100 text across ${SCALE_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 9);
+    const scope = { driver: "codex", provider: "codex" as const, windowId: "primary" };
+    const bounds = {
+      mode: "current" as const,
+      resetsAt: "2026-12-10T10:00:00Z",
+      windowDurationMins: 300,
+      nowMs: Date.parse("2026-12-10T09:00:00Z"),
+    };
+
+    for (let trial = 0; trial < SCALE_TRIALS; trial += 1) {
+      const recordCount = rng.int(1, 6);
+      const records: QuotaTokenRecordInput[] = [];
+      let expectedCostUsd = 0;
+      let pricedRecordCount = 0;
+      let unpricedRecordCount = 0;
+      for (let i = 0; i < recordCount; i += 1) {
+        const priced = rng.bool(0.5);
+        const costUsd = priced ? rng.float() * 10 : undefined;
+        records.push({
+          provider: "codex",
+          timestampMs: Date.parse("2026-12-10T06:00:00Z") + i,
+          model: "gpt-5.3-codex",
+          tokens: rng.int(1, 5_000_000),
+          ...(costUsd === undefined ? {} : { costUsd }),
+          ...(priced ? {} : { costUnknown: true }),
+        });
+        if (costUsd === undefined) {
+          unpricedRecordCount += 1;
+        } else {
+          pricedRecordCount += 1;
+          expectedCostUsd += costUsd;
+        }
+      }
+
+      const res = computeQuotaTokenEfficiency({
+        scope,
+        bounds,
+        usedPercent: 10,
+        records,
+      });
+      expect(res.kind).toBe("estimate");
+      if (res.kind !== "estimate") continue;
+      if (pricedRecordCount === 0) {
+        expect(res.costUsd).toBeUndefined();
+        expect(res.costUsdPerPercent).toBeUndefined();
+        expect(res.costPartial).toBeUndefined();
+      } else {
+        expect(res.costUsd).toBeCloseTo(expectedCostUsd, 9);
+        expect(res.costUsdPerPercent).toBeCloseTo(expectedCostUsd / 10, 9);
+        expect(res.costPartial).toBe(unpricedRecordCount > 0 ? true : undefined);
+        expect(res.costUsd).toBeGreaterThanOrEqual(0);
+      }
+
+      const perHundred = formatQuotaTokensPerPercent(
+        res.tokensPerPercent,
+        "en-US",
+        "per_100_percent",
+      );
+      expect(perHundred?.text.endsWith("tokens / 100%")).toBe(true);
+      expect(perHundred?.text).not.toContain("\u2014");
+    }
+  });
+
   it(`proves compareQuotaTokenEfficiency antisymmetry, never NaN/Infinity, zero/unavailable -> not_comparable, and partial flag across ${COMPARE_TRIALS} trials`, () => {
     const rng = createSeededRng(PROPERTY_SEED + 5);
     const startIso = isoFromMs(Date.UTC(2026, 10, 1, 0, 0, 0));

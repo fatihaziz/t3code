@@ -1,10 +1,13 @@
 import { useMemo, useState } from "react";
 import {
   AuthDiagnosticsReadScope,
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
   type EnvironmentId,
   type ProviderDriverKind,
   type QuotaTokenEfficiency,
   type QuotaTokenEfficiencyComparison,
+  type UsageQuotaEfficiencyScale,
   type UsageQuotaHistory,
 } from "@t3tools/contracts";
 import {
@@ -13,6 +16,7 @@ import {
   formatQuotaTokenEfficiencyComparisonDisplay,
   formatQuotaTokenEfficiencyDisplay,
 } from "@t3tools/shared/usageLimitsCopy";
+import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -22,6 +26,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
@@ -48,6 +53,22 @@ export interface DriverQuotaHistoryState {
 const NO_DRIVER_HISTORY_ATOM: Atom.Atom<readonly DriverHistoryAtomEntry[]> = Atom.make<
   readonly DriverHistoryAtomEntry[]
 >([]);
+
+/**
+ * Client-backed scale and rate shared by every quota efficiency readout. Both are resolved so
+ * callers can render the segmented control without handling the optional preference fields.
+ */
+export function useQuotaEfficiencyDisplayOptions(): {
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly usdToIdrRate: number;
+} {
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const value = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  return {
+    scale: value?.usageQuotaEfficiencyScale ?? DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+    usdToIdrRate: value?.usageUsdToIdrRate ?? DEFAULT_USAGE_USD_TO_IDR_RATE,
+  };
+}
 
 /**
  * Fetches quota history (with window token efficiencies enabled) once per `(environmentId, driver)`
@@ -148,7 +169,8 @@ function EfficiencyValueText(props: {
 }) {
   const m = useMessages();
   const locale = useFormattingLocale();
-  const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m);
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
+  const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m, displayOptions);
 
   if (display.kind === "estimate") {
     return (
@@ -157,6 +179,7 @@ function EfficiencyValueText(props: {
         {props.soFar ? ` · ${m(QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL)}` : null}
         {": "}
         <Text className="font-t3-medium tabular-nums text-foreground">{display.valueText}</Text>
+        {display.costText !== null ? ` · ${display.costText}` : null}
       </Text>
     );
   }
@@ -201,7 +224,13 @@ export function UsageQuotaComparisonRow(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const [showExplanation, setShowExplanation] = useState(false);
-  const display = formatQuotaTokenEfficiencyComparisonDisplay(props.comparison, locale, m);
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
+  const display = formatQuotaTokenEfficiencyComparisonDisplay(
+    props.comparison,
+    locale,
+    m,
+    displayOptions,
+  );
 
   const infoButton = (
     <Pressable
@@ -306,7 +335,13 @@ export function UsageWindowEfficiencySection(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const [showExplanation, setShowExplanation] = useState(false);
+  const entryDisplays = props.entries.map((entry) => ({
+    entry,
+    display: formatQuotaTokenEfficiencyDisplay(entry.efficiency, locale, m, displayOptions),
+  }));
 
   const infoButton = (
     <Pressable
@@ -325,9 +360,35 @@ export function UsageWindowEfficiencySection(props: {
     </Pressable>
   );
 
+  const explanationLines = [
+    { id: "tooltip", text: m(QUOTA_TOKEN_EFFICIENCY_TOOLTIP), primary: true },
+    ...entryDisplays.flatMap(({ entry, display }) =>
+      display.kind === "estimate"
+        ? [
+            {
+              id: `${entry.key}:cost`,
+              text:
+                display.spentText !== null
+                  ? m(msg`Spent: ${{ spent: display.spentText }} · ${{ rate: display.rateText }}`)
+                  : display.rateText,
+              primary: false,
+            },
+          ]
+        : [],
+    ),
+  ];
   const explanationBox = showExplanation ? (
-    <View className="rounded-xl bg-subtle px-3 py-2">
-      <Text className="text-xs text-foreground-muted">{m(QUOTA_TOKEN_EFFICIENCY_TOOLTIP)}</Text>
+    <View className="gap-1 rounded-xl bg-subtle px-3 py-2">
+      {explanationLines.map((line) => (
+        <Text
+          key={line.id}
+          className={
+            line.primary ? "text-xs text-foreground" : "text-xs tabular-nums text-foreground-muted"
+          }
+        >
+          {line.text}
+        </Text>
+      ))}
     </View>
   ) : null;
 

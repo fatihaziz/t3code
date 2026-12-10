@@ -884,3 +884,83 @@ describe("nitro usageCompareState", () => {
     expect(bounds.untilTime).toBe("2026-12-10T00:00:00.000Z");
   });
 });
+
+describe("quota efficiency display preferences", () => {
+  const efficiency = {
+    kind: "estimate" as const,
+    tokensPerPercent: 1_500_000,
+    tokens: 3_000_000,
+    percentUsed: 2,
+    windowStart: "2026-12-01T00:00:00.000Z",
+    windowEnd: "2026-12-02T00:00:00.000Z",
+    costUsd: 2,
+    costUsdPerPercent: 0.5,
+  };
+
+  it("restates the same estimate 100x larger from / 1% to / 100%", () => {
+    const perOne = formatQuotaTokenEfficiencyDisplay(efficiency, "en", undefined, {
+      scale: "per_1_percent",
+    });
+    const perHundred = formatQuotaTokenEfficiencyDisplay(efficiency, "en", undefined, {
+      scale: "per_100_percent",
+    });
+    expect(perOne).toMatchObject({
+      kind: "estimate",
+      valueText: "~1.5M tokens / 1%",
+      scale: "per_1_percent",
+    });
+    expect(perHundred).toMatchObject({
+      kind: "estimate",
+      valueText: "~150M tokens / 100%",
+      scale: "per_100_percent",
+    });
+  });
+
+  it("restates comparison deltas at the chosen scale", () => {
+    const comparison = {
+      kind: "comparison" as const,
+      currentTokensPerPercent: 3_000_000,
+      previousTokensPerPercent: 1_500_000,
+      absoluteChange: 1_500_000,
+      percentChange: 100,
+      direction: "up" as const,
+      partial: false,
+    };
+    expect(
+      formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en", undefined, {
+        scale: "per_100_percent",
+      }),
+    ).toMatchObject({
+      kind: "comparison",
+      deltaText: "+150M tokens / 100%",
+      currentText: "~300M tokens / 100%",
+      previousText: "~150M tokens / 100%",
+    });
+  });
+
+  it("prices estimates in USD and IDR at the default 18900 rate", () => {
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en", undefined, {
+        scale: "per_1_percent",
+      }),
+    ).toMatchObject({
+      kind: "estimate",
+      rateText: "$1 = Rp 18,900",
+      costText: "~$0.50 (Rp 9.45K)",
+      spentText: "$2.00 (Rp 37.8K)",
+    });
+  });
+
+  it("prices estimates in USD and IDR at a configured non-default rate", () => {
+    const configured = formatQuotaTokenEfficiencyDisplay(efficiency, "en", undefined, {
+      scale: "per_1_percent",
+      usdToIdrRate: 20_000,
+    });
+    expect(configured).toMatchObject({
+      kind: "estimate",
+      rateText: "$1 = Rp 20,000",
+      costText: "~$0.50 (Rp 10K)",
+      spentText: "$2.00 (Rp 40K)",
+    });
+  });
+});

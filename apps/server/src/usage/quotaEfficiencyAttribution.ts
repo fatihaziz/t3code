@@ -1005,6 +1005,8 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
         ...(record.rateModel === undefined ? {} : { rateModel: record.rateModel }),
         tokens: record.tokens,
         ...(record.tokensUnknown === true ? { tokensUnknown: true } : {}),
+        ...(record.costUsd === undefined ? {} : { costUsd: record.costUsd }),
+        ...(record.costUnknown === true ? { costUnknown: true } : {}),
       });
     }
     recordsCache.set(cacheKey, filtered);

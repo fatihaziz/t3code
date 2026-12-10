@@ -6,6 +6,7 @@ import type {
   QuotaTokenEfficiencyUnavailableReason,
   UsageProviderKind,
   UsageQuotaCycle,
+  UsageQuotaEfficiencyScale,
   UsageQuotaWindowEfficiency,
 } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
@@ -37,6 +38,7 @@ import {
 import { useGT, useLocale, useMessages } from "gt-react";
 
 import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
+import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -67,6 +69,16 @@ function isModelWarningReason(
   return reason === "account_mismatch" || reason === "tokens_missing";
 }
 
+/** Client-backed display options; every quota efficiency readout shares them. */
+function useQuotaEfficiencyDisplayOptions(): {
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly usdToIdrRate: number;
+} {
+  const scale = useClientSettings((settings) => settings.usageQuotaEfficiencyScale);
+  const usdToIdrRate = useClientSettings((settings) => settings.usageUsdToIdrRate);
+  return { scale, usdToIdrRate };
+}
+
 export function QuotaTokenEfficiencyReadout({
   efficiency,
   accountLabel,
@@ -81,7 +93,8 @@ export function QuotaTokenEfficiencyReadout({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const display = formatQuotaTokenEfficiencyDisplay(efficiency, locale, m);
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
+  const display = formatQuotaTokenEfficiencyDisplay(efficiency, locale, m, displayOptions);
 
   return (
     <div
@@ -106,6 +119,9 @@ export function QuotaTokenEfficiencyReadout({
             </Badge>
           ) : null}
           <span className="font-medium text-foreground tabular-nums">{display.valueText}</span>
+          {display.costText !== null ? (
+            <span className="text-muted-foreground tabular-nums">{`· ${display.costText}`}</span>
+          ) : null}
         </>
       ) : (
         <>
@@ -146,6 +162,22 @@ export function QuotaTokenEfficiencyReadout({
               </p>
             ) : display.kind === "unavailable" ? (
               <p className="text-muted-foreground">{display.reasonText}</p>
+            ) : null}
+            {display.kind === "estimate" ? (
+              <>
+                {display.spentText !== null ? (
+                  <p className="text-muted-foreground tabular-nums">
+                    {gt`Spent: ${{ spent: display.spentText }} · ${{ rate: display.rateText }}`}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground tabular-nums">{display.rateText}</p>
+                )}
+                {display.costPartial ? (
+                  <p className="text-muted-foreground">
+                    {gt`Some usage in this window is unpriced, so the cost shown is a lower bound.`}
+                  </p>
+                ) : null}
+              </>
             ) : null}
           </div>
         </PopoverPopup>
@@ -195,7 +227,13 @@ export function QuotaTokenEfficiencyComparisonReadout({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const display = formatQuotaTokenEfficiencyComparisonDisplay(comparison, locale, m);
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
+  const display = formatQuotaTokenEfficiencyComparisonDisplay(
+    comparison,
+    locale,
+    m,
+    displayOptions,
+  );
 
   const infoTrigger = (
     <Popover>
@@ -287,6 +325,7 @@ export function CycleEfficiencySparkline({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const points = [...cycles]
     .reverse()
     .flatMap((cycle) =>
@@ -331,6 +370,7 @@ export function CycleEfficiencySparkline({
     },
     locale,
     m,
+    displayOptions,
   );
   const lastFormatted = formatQuotaTokenEfficiencyDisplay(
     {
@@ -343,6 +383,7 @@ export function CycleEfficiencySparkline({
     },
     locale,
     m,
+    displayOptions,
   );
 
   return (
@@ -466,6 +507,7 @@ export function ProviderWindowEfficiencyLines({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const entries = selectProviderWindowEfficiencies(provider, quotaHistoryByEnvironment);
   if (entries.length === 0) return null;
 
@@ -514,7 +556,12 @@ export function ProviderWindowEfficiencyLines({
         const displays = sorted.map((entry) => ({
           entry,
           label: compactWindowPrefix(entry, group.poolLabel, gt, m),
-          display: formatQuotaTokenEfficiencyDisplay(entry.tokenEfficiency, locale, m),
+          display: formatQuotaTokenEfficiencyDisplay(
+            entry.tokenEfficiency,
+            locale,
+            m,
+            displayOptions,
+          ),
         }));
         const hasAnyEstimate = displays.some((item) => item.display.kind === "estimate");
         const firstTooltip = displays[0]!.display.tooltip;
@@ -557,6 +604,9 @@ export function ProviderWindowEfficiencyLines({
                       ? item.display.valueText
                       : `${item.display.label} (${item.display.reasonText})`}
                   </span>
+                  {item.display.kind === "estimate" && item.display.costText !== null ? (
+                    <span className="text-muted-foreground">{item.display.costText}</span>
+                  ) : null}
                 </span>
               ))}
             </span>
@@ -572,13 +622,23 @@ export function ProviderWindowEfficiencyLines({
                 <div className="max-w-xs space-y-1 text-xs">
                   <p className="text-foreground">{firstTooltip}</p>
                   {displays.map((item) => (
-                    <p key={item.entry.windowId} className="text-muted-foreground tabular-nums">
-                      {item.entry.tokenEfficiency.kind === "estimate"
-                        ? gt`${{ window: item.entry.windowLabel }}: ${{ tokens: formatTokens(item.entry.tokenEfficiency.tokens, locale) }} across ${{ percent: formatCompactPercent(item.entry.tokenEfficiency.percentUsed) }}% used`
-                        : item.display.kind === "unavailable"
-                          ? `${item.entry.windowLabel}: ${item.display.reasonText}`
-                          : null}
-                    </p>
+                    <div key={item.entry.windowId} className="space-y-0.5">
+                      <p className="text-muted-foreground tabular-nums">
+                        {item.entry.tokenEfficiency.kind === "estimate"
+                          ? gt`${{ window: item.entry.windowLabel }}: ${{ tokens: formatTokens(item.entry.tokenEfficiency.tokens, locale) }} across ${{ percent: formatCompactPercent(item.entry.tokenEfficiency.percentUsed) }}% used`
+                          : item.display.kind === "unavailable"
+                            ? `${item.entry.windowLabel}: ${item.display.reasonText}`
+                            : null}
+                      </p>
+                      {item.display.kind === "estimate" ? (
+                        <p className="text-muted-foreground tabular-nums">
+                          {item.display.spentText !== null
+                            ? gt`Spent: ${{ spent: item.display.spentText }} · ${{ rate: item.display.rateText }}`
+                            : item.display.rateText}
+                          {item.display.costPartial ? gt` · some usage unpriced` : null}
+                        </p>
+                      ) : null}
+                    </div>
                   ))}
                 </div>
               </PopoverPopup>
@@ -604,7 +664,14 @@ function ModelWindowPopover({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const providerLabel = PROVIDER_PRESENTATION[provider].label;
+  const primaryDisplay = formatQuotaModelTokenEfficiencyDisplay(
+    primary.tokenEfficiency,
+    locale,
+    m,
+    displayOptions,
+  );
 
   return (
     <Popover>
@@ -626,11 +693,20 @@ function ModelWindowPopover({
               {gt`Pure intervals: ${{ pure: primary.tokenEfficiency.pureIntervals }} / ${{ total: primary.tokenEfficiency.totalIntervals }} (${{ tokens: formatTokens(primary.tokenEfficiency.tokens, locale) }} across ${{ percent: formatCompactPercent(primary.tokenEfficiency.percentUsed) }}%)`}
             </p>
           ) : null}
+          {primaryDisplay.kind === "estimate" ? (
+            <p className="text-muted-foreground tabular-nums">
+              {primaryDisplay.spentText !== null
+                ? gt`Spent: ${{ spent: primaryDisplay.spentText }} · ${{ rate: primaryDisplay.rateText }}`
+                : primaryDisplay.rateText}
+              {primaryDisplay.costPartial ? gt` · some usage unpriced` : null}
+            </p>
+          ) : null}
           {otherWindows.map((other) => {
             const otherDisplay = formatQuotaModelTokenEfficiencyDisplay(
               other.tokenEfficiency,
               locale,
               m,
+              displayOptions,
             );
             return (
               <p
@@ -662,6 +738,7 @@ export function ModelEfficiencyCell({
 }) {
   const locale = useLocale();
   const m = useMessages();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const matches = selectModelTokenEfficiency(provider, model, quotaHistoryByEnvironment);
   const providerWindows = selectProviderWindowEfficiencies(provider, quotaHistoryByEnvironment);
 
@@ -675,6 +752,7 @@ export function ModelEfficiencyCell({
       { kind: "unavailable", reason: fallbackReason },
       locale,
       m,
+      displayOptions,
     );
     return (
       <div className="inline-flex items-center justify-end gap-1.5 text-xs">
@@ -694,7 +772,12 @@ export function ModelEfficiencyCell({
     <div className="flex flex-col items-end gap-1">
       {matches.map((match) => {
         const primary = match.entry.primary;
-        const display = formatQuotaModelTokenEfficiencyDisplay(primary.tokenEfficiency, locale, m);
+        const display = formatQuotaModelTokenEfficiencyDisplay(
+          primary.tokenEfficiency,
+          locale,
+          m,
+          displayOptions,
+        );
         const envLabel = multipleEnvs
           ? quotaHistoryByEnvironment.get(match.environmentId)?.label
           : undefined;
@@ -779,6 +862,7 @@ export function ModelEfficiencyComparisonCell({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const displayOptions = useQuotaEfficiencyDisplayOptions();
   const matchesA = selectModelTokenEfficiency(provider, model, quotaHistoryA);
   const matchesB =
     baselineReady && !baselineUnavailable
@@ -800,7 +884,7 @@ export function ModelEfficiencyComparisonCell({
     : matchesB[0];
   const primaryB = matchedB?.entry.primary;
   const displayA = primaryA
-    ? formatQuotaModelTokenEfficiencyDisplay(primaryA.tokenEfficiency, locale, m)
+    ? formatQuotaModelTokenEfficiencyDisplay(primaryA.tokenEfficiency, locale, m, displayOptions)
     : formatQuotaModelTokenEfficiencyDisplay(
         {
           kind: "unavailable",
@@ -811,6 +895,7 @@ export function ModelEfficiencyComparisonCell({
         },
         locale,
         m,
+        displayOptions,
       );
 
   if (!baselineReady || (matchesB.length === 0 && pendingB)) {

@@ -1,19 +1,22 @@
-import type {
-  ProviderConsumeResetCreditInput,
-  QuotaModelTokenEfficiency,
-  QuotaModelTokenEfficiencyUnavailableReason,
-  QuotaTokenEfficiency,
-  QuotaTokenEfficiencyComparison,
-  QuotaTokenEfficiencyNotComparableReason,
-  QuotaTokenEfficiencyUnavailableReason,
-  ServerProviderResetCredits,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
+import {
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
+  type ProviderConsumeResetCreditInput,
+  type QuotaModelTokenEfficiency,
+  type QuotaModelTokenEfficiencyUnavailableReason,
+  type QuotaTokenEfficiency,
+  type QuotaTokenEfficiencyComparison,
+  type QuotaTokenEfficiencyNotComparableReason,
+  type QuotaTokenEfficiencyUnavailableReason,
+  type ServerProviderResetCredits,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
+  type UsageQuotaEfficiencyScale,
 } from "@t3tools/contracts";
 import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { formatDeltaPercent } from "./usageFormat.ts";
+import { formatDeltaPercent, formatIdrCompact, formatIdrRate, formatUsd } from "./usageFormat.ts";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
@@ -24,7 +27,10 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
-import { formatQuotaTokensPerPercent } from "./usageQuotaEfficiency.ts";
+import {
+  formatQuotaTokensPerPercent,
+  type FormattedQuotaTokensPerPercent,
+} from "./usageQuotaEfficiency.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -316,6 +322,14 @@ export type QuotaTokenEfficiencyDisplay =
       readonly label: string;
       readonly valueText: string;
       readonly text: string;
+      /** `~$1.42 (Rp 26.8K)` per unit of `scale`, or null when cost is unknown. */
+      readonly costText: string | null;
+      /** `$85.20 (Rp 1.61M)` already recorded in the window, or null when cost is unknown. */
+      readonly spentText: string | null;
+      /** True when part of the matched usage had unknown pricing. */
+      readonly costPartial: boolean;
+      readonly rateText: string;
+      readonly scale: UsageQuotaEfficiencyScale;
       readonly tooltip: string;
     }
   | {
@@ -325,13 +339,54 @@ export type QuotaTokenEfficiencyDisplay =
       readonly tooltip: string;
     };
 
+/** Per-screen overrides for the quota efficiency readout; every field falls back to the default. */
+export interface QuotaEfficiencyDisplayOptions {
+  readonly scale?: UsageQuotaEfficiencyScale | undefined;
+  readonly usdToIdrRate?: number | undefined;
+}
+
+interface ResolvedQuotaEfficiencyDisplayOptions {
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly usdToIdrRate: number;
+}
+
+function resolveQuotaEfficiencyDisplayOptions(
+  options?: QuotaEfficiencyDisplayOptions,
+): ResolvedQuotaEfficiencyDisplayOptions {
+  return {
+    scale: options?.scale ?? DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+    usdToIdrRate: options?.usdToIdrRate ?? DEFAULT_USAGE_USD_TO_IDR_RATE,
+  };
+}
+
 function formatTokensPerPercentText(
-  formatted: NonNullable<ReturnType<typeof formatQuotaTokensPerPercent>>,
+  formatted: FormattedQuotaTokensPerPercent,
   resolve: M,
+  scale: UsageQuotaEfficiencyScale,
 ): string {
-  return formatted.unit === "M"
-    ? resolve(msg`~${{ value: formatted.value }}M tokens / 1%`)
-    : resolve(msg`~${{ value: formatted.value }}K tokens / 1%`);
+  if (scale === "per_100_percent") {
+    return formatted.unit === "B"
+      ? resolve(msg`~${{ value: formatted.value }}B tokens / 100%`)
+      : formatted.unit === "M"
+        ? resolve(msg`~${{ value: formatted.value }}M tokens / 100%`)
+        : resolve(msg`~${{ value: formatted.value }}K tokens / 100%`);
+  }
+  return formatted.unit === "B"
+    ? resolve(msg`~${{ value: formatted.value }}B tokens / 1%`)
+    : formatted.unit === "M"
+      ? resolve(msg`~${{ value: formatted.value }}M tokens / 1%`)
+      : resolve(msg`~${{ value: formatted.value }}K tokens / 1%`);
+}
+
+/** `~$1.42 (Rp 26.8K)` per unit of the chosen scale; unpriceable usage yields null, never `$0`. */
+function formatCostText(
+  costUsd: number,
+  usdToIdrRate: number,
+  locale: string | undefined,
+  approximate: boolean,
+): string {
+  const usd = `${approximate ? "~" : ""}${formatUsd(costUsd, locale)}`;
+  return `${usd} (${formatIdrCompact(costUsd * usdToIdrRate, locale)})`;
 }
 
 /** @public */
@@ -339,6 +394,7 @@ export function formatQuotaTokenEfficiencyDisplay(
   efficiency: QuotaTokenEfficiency,
   locale?: string,
   resolve: M = mFallback,
+  options?: QuotaEfficiencyDisplayOptions,
 ): QuotaTokenEfficiencyDisplay {
   const tooltip = resolve(QUOTA_TOKEN_EFFICIENCY_TOOLTIP);
   if (efficiency.kind === "unavailable") {
@@ -349,7 +405,8 @@ export function formatQuotaTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale);
+  const { scale, usdToIdrRate } = resolveQuotaEfficiencyDisplayOptions(options);
+  const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale, scale);
   if (formatted === null) {
     return {
       kind: "unavailable",
@@ -358,12 +415,26 @@ export function formatQuotaTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const valueText = formatTokensPerPercentText(formatted, resolve);
+  const valueText = formatTokensPerPercentText(formatted, resolve, scale);
+  const perScaleMultiplier = scale === "per_100_percent" ? 100 : 1;
+  const costUsdPerScale =
+    efficiency.costUsdPerPercent === undefined
+      ? null
+      : efficiency.costUsdPerPercent * perScaleMultiplier;
   return {
     kind: "estimate",
     label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),
     valueText,
     text: `${resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}: ${valueText}`,
+    costText:
+      costUsdPerScale === null ? null : formatCostText(costUsdPerScale, usdToIdrRate, locale, true),
+    spentText:
+      efficiency.costUsd === undefined
+        ? null
+        : formatCostText(efficiency.costUsd, usdToIdrRate, locale, false),
+    costPartial: efficiency.costPartial === true,
+    rateText: `$1 = ${formatIdrRate(usdToIdrRate, locale)}`,
+    scale,
     tooltip,
   };
 }
@@ -381,18 +452,29 @@ export function formatQuotaEfficiencyAbsoluteDelta(
   deltaTokensPerPercent: number,
   locale?: string,
   resolve: M = mFallback,
+  scale: UsageQuotaEfficiencyScale = DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
 ): string {
+  const perHundred = scale === "per_100_percent";
   if (!Number.isFinite(deltaTokensPerPercent) || deltaTokensPerPercent === 0) {
-    return resolve(msg("0 tokens / 1%"));
+    return resolve(perHundred ? msg("0 tokens / 100%") : msg("0 tokens / 1%"));
   }
-  const formatted = formatQuotaTokensPerPercent(Math.abs(deltaTokensPerPercent), locale);
+  const formatted = formatQuotaTokensPerPercent(Math.abs(deltaTokensPerPercent), locale, scale);
   if (formatted === null) {
-    return resolve(msg("0 tokens / 1%"));
+    return resolve(perHundred ? msg("0 tokens / 100%") : msg("0 tokens / 1%"));
   }
   const sign = deltaTokensPerPercent > 0 ? "+" : "-";
-  return formatted.unit === "M"
-    ? resolve(msg`${{ sign }}${{ value: formatted.value }}M tokens / 1%`)
-    : resolve(msg`${{ sign }}${{ value: formatted.value }}K tokens / 1%`);
+  if (perHundred) {
+    return formatted.unit === "B"
+      ? resolve(msg`${{ sign }}${{ value: formatted.value }}B tokens / 100%`)
+      : formatted.unit === "M"
+        ? resolve(msg`${{ sign }}${{ value: formatted.value }}M tokens / 100%`)
+        : resolve(msg`${{ sign }}${{ value: formatted.value }}K tokens / 100%`);
+  }
+  return formatted.unit === "B"
+    ? resolve(msg`${{ sign }}${{ value: formatted.value }}B tokens / 1%`)
+    : formatted.unit === "M"
+      ? resolve(msg`${{ sign }}${{ value: formatted.value }}M tokens / 1%`)
+      : resolve(msg`${{ sign }}${{ value: formatted.value }}K tokens / 1%`);
 }
 
 /** @public */
@@ -419,6 +501,7 @@ export function formatQuotaTokenEfficiencyComparisonDisplay(
   comparison: QuotaTokenEfficiencyComparison,
   locale?: string,
   resolve: M = mFallback,
+  options?: QuotaEfficiencyDisplayOptions,
 ): QuotaTokenEfficiencyComparisonDisplay {
   const tooltip = resolve(QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP);
   if (comparison.kind === "not_comparable") {
@@ -428,16 +511,22 @@ export function formatQuotaTokenEfficiencyComparisonDisplay(
       tooltip,
     };
   }
+  const { scale } = resolveQuotaEfficiencyDisplayOptions(options);
   const formatSide = (tokensPerPercent: number): string => {
-    const formatted = formatQuotaTokensPerPercent(tokensPerPercent, locale);
+    const formatted = formatQuotaTokensPerPercent(tokensPerPercent, locale, scale);
     return formatted === null
       ? resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL)
-      : formatTokensPerPercentText(formatted, resolve);
+      : formatTokensPerPercentText(formatted, resolve, scale);
   };
   return {
     kind: "comparison",
     direction: comparison.direction,
-    deltaText: formatQuotaEfficiencyAbsoluteDelta(comparison.absoluteChange, locale, resolve),
+    deltaText: formatQuotaEfficiencyAbsoluteDelta(
+      comparison.absoluteChange,
+      locale,
+      resolve,
+      scale,
+    ),
     percentText:
       comparison.percentChange === null
         ? null
@@ -460,6 +549,14 @@ export type QuotaModelTokenEfficiencyDisplay =
       readonly label: string;
       readonly valueText: string;
       readonly text: string;
+      /** `~$1.42 (Rp 26.8K)` per unit of `scale`, or null when cost is unknown. */
+      readonly costText: string | null;
+      /** `$85.20 (Rp 1.61M)` already recorded in the pure intervals, or null when unknown. */
+      readonly spentText: string | null;
+      /** True when part of the matched usage had unknown pricing. */
+      readonly costPartial: boolean;
+      readonly rateText: string;
+      readonly scale: UsageQuotaEfficiencyScale;
       readonly tooltip: string;
     }
   | {
@@ -474,6 +571,7 @@ export function formatQuotaModelTokenEfficiencyDisplay(
   efficiency: QuotaModelTokenEfficiency,
   locale?: string,
   resolve: M = mFallback,
+  options?: QuotaEfficiencyDisplayOptions,
 ): QuotaModelTokenEfficiencyDisplay {
   const tooltip = resolve(QUOTA_TOKEN_EFFICIENCY_TOOLTIP);
   if (efficiency.kind === "unavailable") {
@@ -484,7 +582,8 @@ export function formatQuotaModelTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale);
+  const { scale, usdToIdrRate } = resolveQuotaEfficiencyDisplayOptions(options);
+  const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale, scale);
   if (formatted === null) {
     return {
       kind: "unavailable",
@@ -493,12 +592,26 @@ export function formatQuotaModelTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const valueText = formatTokensPerPercentText(formatted, resolve);
+  const valueText = formatTokensPerPercentText(formatted, resolve, scale);
+  const perScaleMultiplier = scale === "per_100_percent" ? 100 : 1;
+  const costUsdPerScale =
+    efficiency.costUsdPerPercent === undefined
+      ? null
+      : efficiency.costUsdPerPercent * perScaleMultiplier;
   return {
     kind: "estimate",
     label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),
     valueText,
     text: `${resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}: ${valueText}`,
+    costText:
+      costUsdPerScale === null ? null : formatCostText(costUsdPerScale, usdToIdrRate, locale, true),
+    spentText:
+      efficiency.costUsd === undefined
+        ? null
+        : formatCostText(efficiency.costUsd, usdToIdrRate, locale, false),
+    costPartial: efficiency.costPartial === true,
+    rateText: `$1 = ${formatIdrRate(usdToIdrRate, locale)}`,
+    scale,
     tooltip,
   };
 }

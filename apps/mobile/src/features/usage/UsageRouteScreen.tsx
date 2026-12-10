@@ -1,7 +1,12 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  type UsageProviderKind,
+  type UsageQuotaEfficiencyScale,
+} from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
@@ -52,10 +57,13 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { compareHeroSubtitle, UsageCompareControls } from "./UsageCompareControls";
+import { useQuotaEfficiencyDisplayOptions } from "./UsageQuotaEfficiencyBlock";
 import {
   buildCompareTotalsCells,
   resolveUsageSummaryTimeBounds,
@@ -111,6 +119,23 @@ const WINDOW_OPTIONS = [
     accessibilityLabel: msg("Past 90 days"),
   },
 ] as const;
+
+const EFFICIENCY_SCALE_OPTIONS = [
+  {
+    value: "per_1_percent",
+    label: msg({ context: "quota efficiency scale, per one percent" })`/ 1%`,
+    accessibilityLabel: msg("Quota estimate scale, per 1 percent"),
+  },
+  {
+    value: "per_100_percent",
+    label: msg({ context: "quota efficiency scale, per hundred percent" })`/ 100%`,
+    accessibilityLabel: msg("Quota estimate scale, per 100 percent"),
+  },
+] as const satisfies readonly {
+  readonly value: UsageQuotaEfficiencyScale;
+  readonly label: string | Msg;
+  readonly accessibilityLabel: string | Msg;
+}[];
 
 const CHART_HEIGHT = 180;
 const WIDE_CHART_HEIGHT = 260;
@@ -174,6 +199,11 @@ function UsageScreen(props: {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const compareControls = useMobileCompareControls();
+  const quotaEfficiencyDisplayOptions = useQuotaEfficiencyDisplayOptions();
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const selectQuotaEfficiencyScale = (scale: UsageQuotaEfficiencyScale) => {
+    void savePreferences({ usageQuotaEfficiencyScale: scale });
+  };
   const isComparing = compareControls.state.preset !== "off";
   const singleUsage = useUsage(window, selectedEnvironmentIds, !headerOnly && !isComparing);
   const comparison = useUsageComparison({
@@ -431,6 +461,12 @@ function UsageScreen(props: {
                 role="tab"
               />
             )}
+            {view === "cost" ? null : (
+              <QuotaEfficiencyScaleControl
+                scale={quotaEfficiencyDisplayOptions.scale}
+                onSelect={selectQuotaEfficiencyScale}
+              />
+            )}
             <Animated.View
               key={showingLimits ? "limits" : "usage"}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
@@ -579,6 +615,26 @@ function UsageScreen(props: {
         </ScrollView>
       )}
     </SettingsScreen>
+  );
+}
+
+function QuotaEfficiencyScaleControl(props: {
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly onSelect: (scale: UsageQuotaEfficiencyScale) => void;
+}) {
+  const m = useMessages();
+  return (
+    <SegmentedControl
+      options={EFFICIENCY_SCALE_OPTIONS.map((option) => ({
+        ...option,
+        label: m(option.label),
+        accessibilityLabel: m(option.accessibilityLabel),
+      }))}
+      selected={props.scale}
+      onSelect={props.onSelect}
+      size="compact"
+      className="w-40 self-end"
+    />
   );
 }
 

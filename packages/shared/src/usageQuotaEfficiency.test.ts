@@ -13,6 +13,7 @@ import {
   selectProviderWindowEfficiencies,
   selectWindowTokenEfficiencies,
 } from "./usageQuotaEfficiency.ts";
+import { formatIdrCompact, formatIdrRate } from "./usageFormat.ts";
 import {
   formatQuotaEfficiencyAbsoluteDelta,
   formatQuotaModelTokenEfficiencyDisplay,
@@ -285,7 +286,163 @@ describe("usageQuotaEfficiency", () => {
       label: "Estimated",
       valueText: "~1.8M tokens / 1%",
       text: "Estimated: ~1.8M tokens / 1%",
+      costText: null,
+      spentText: null,
+      costPartial: false,
+      rateText: "$1 = Rp 18,900",
+      scale: "per_1_percent",
       tooltip: QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
+    });
+  });
+
+  it("derives API-equivalent cost from priced records and never reports $0 for unpriced usage", () => {
+    const startMs = Date.parse("2026-12-10T05:00:00Z");
+    const bounds = {
+      mode: "current" as const,
+      resetsAt: "2026-12-10T10:00:00Z",
+      windowDurationMins: 300,
+      nowMs: Date.parse("2026-12-10T09:00:00Z"),
+    };
+    const scope = { driver: "codex", provider: "codex" as const, windowId: "primary" };
+    const record = (tokens: number, cost: number | undefined, costUnknown?: boolean) => ({
+      provider: "codex" as const,
+      timestampMs: startMs,
+      model: "gpt-5.3-codex",
+      tokens,
+      ...(cost === undefined ? {} : { costUsd: cost }),
+      ...(costUnknown === true ? { costUnknown: true } : {}),
+    });
+
+    const fullyPriced = computeQuotaTokenEfficiency({
+      scope,
+      bounds,
+      usedPercent: 10,
+      records: [record(1_000_000, 1.42), record(1_000_000, 0.58)],
+    });
+    expect(fullyPriced).toEqual({
+      kind: "estimate",
+      tokensPerPercent: 200_000,
+      tokens: 2_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-10T05:00:00.000Z",
+      windowEnd: "2026-12-10T09:00:00.000Z",
+      costUsd: 2,
+      costUsdPerPercent: 0.2,
+    });
+
+    const partiallyPriced = computeQuotaTokenEfficiency({
+      scope,
+      bounds,
+      usedPercent: 10,
+      records: [record(1_000_000, 1), record(1_000_000, undefined, true)],
+    });
+    expect(partiallyPriced).toMatchObject({
+      kind: "estimate",
+      costUsd: 1,
+      costUsdPerPercent: 0.1,
+      costPartial: true,
+    });
+
+    const allUnpriced = computeQuotaTokenEfficiency({
+      scope,
+      bounds,
+      usedPercent: 10,
+      records: [record(1_000_000, undefined, true), record(1_000_000, undefined)],
+    });
+    expect(allUnpriced.kind).toBe("estimate");
+    expect(allUnpriced).not.toHaveProperty("costUsd");
+    expect(allUnpriced).not.toHaveProperty("costUsdPerPercent");
+    expect(allUnpriced).not.toHaveProperty("costPartial");
+  });
+
+  it("restates token efficiency per 100 percent with a compact B unit", () => {
+    expect(formatQuotaTokensPerPercent(23_000_000, "en-US", "per_100_percent")?.text).toBe(
+      "~2.3B tokens / 100%",
+    );
+    expect(formatQuotaTokensPerPercent(2_300_000_000, "en-US", "per_100_percent")?.text).toBe(
+      "~230B tokens / 100%",
+    );
+    expect(formatQuotaTokensPerPercent(18_000, "en-US", "per_100_percent")?.text).toBe(
+      "~1.8M tokens / 100%",
+    );
+    expect(formatQuotaTokensPerPercent(12, "en-US", "per_100_percent")?.text).toBe(
+      "~1.2K tokens / 100%",
+    );
+    expect(formatQuotaTokensPerPercent(1_800_000, "en-US", "per_1_percent")?.text).toBe(
+      "~1.8M tokens / 1%",
+    );
+    expect(formatIdrCompact(0, "en-US")).toBe("Rp 0");
+    expect(formatIdrCompact(500, "en-US")).toBe("Rp 500");
+    expect(formatIdrCompact(26_800, "en-US")).toBe("Rp 26.8K");
+    expect(formatIdrCompact(2_680_000, "en-US")).toBe("Rp 2.68M");
+    expect(formatIdrCompact(1_250_000_000, "en-US")).toBe("Rp 1.25B");
+    expect(formatIdrCompact(999_999, "en-US")).toBe("Rp 1M");
+    expect(formatIdrRate(18_900, "en-US")).toBe("Rp 18,900");
+    expect(formatIdrRate(16_500, "en-US")).toBe("Rp 16,500");
+
+    const efficiency = {
+      kind: "estimate" as const,
+      tokensPerPercent: 1_800_000,
+      tokens: 18_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-10T05:00:00.000Z",
+      windowEnd: "2026-12-10T09:00:00.000Z",
+      costUsd: 85.2,
+      costUsdPerPercent: 1.42,
+    };
+    expect(formatQuotaTokenEfficiencyDisplay(efficiency, "en-US")).toMatchObject({
+      valueText: "~1.8M tokens / 1%",
+      costText: "~$1.42 (Rp 26.8K)",
+      spentText: "$85.20 (Rp 1.61M)",
+      costPartial: false,
+      rateText: "$1 = Rp 18,900",
+      scale: "per_1_percent",
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        scale: "per_100_percent",
+      }),
+    ).toMatchObject({
+      valueText: "~180M tokens / 100%",
+      costText: "~$142.00 (Rp 2.68M)",
+      spentText: "$85.20 (Rp 1.61M)",
+      scale: "per_100_percent",
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        scale: "per_100_percent",
+        usdToIdrRate: 16500,
+      }),
+    ).toMatchObject({
+      costText: "~$142.00 (Rp 2.34M)",
+      rateText: "$1 = Rp 16,500",
+    });
+
+    const comparison = {
+      kind: "comparison" as const,
+      currentTokensPerPercent: 2_000_000,
+      previousTokensPerPercent: 1_000_000,
+      absoluteChange: 1_000_000,
+      percentChange: 100,
+      direction: "up" as const,
+      partial: false,
+    };
+    const perHundred = formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en-US", undefined, {
+      scale: "per_100_percent",
+    });
+    expect(perHundred).toMatchObject({
+      kind: "comparison",
+      deltaText: "+100M tokens / 100%",
+      currentText: "~200M tokens / 100%",
+      previousText: "~100M tokens / 100%",
+      // Relative change stays scale-invariant.
+      percentText: "+100%",
+    });
+    expect(formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en-US")).toMatchObject({
+      deltaText: "+1M tokens / 1%",
+      currentText: "~2M tokens / 1%",
+      previousText: "~1M tokens / 1%",
+      percentText: "+100%",
     });
   });
 
@@ -548,6 +705,7 @@ describe("usageQuotaEfficiency", () => {
         timestampMs: t0 + 1_000,
         model: "gemini-2.5-pro",
         tokens: 900_000,
+        costUsd: 1.8,
       },
       {
         provider: "antigravity" as const,
@@ -588,12 +746,19 @@ describe("usageQuotaEfficiency", () => {
       percentUsed: 2,
       pureIntervals: 1,
       totalIntervals: 2,
+      costUsd: 1.8,
+      costUsdPerPercent: 0.9,
     });
     expect(formatQuotaModelTokenEfficiencyDisplay(proEff)).toEqual({
       kind: "estimate",
       label: "Estimated",
       valueText: "~0.5M tokens / 1%",
       text: "Estimated: ~0.5M tokens / 1%",
+      costText: "~$0.90 (Rp 17K)",
+      spentText: "$1.80 (Rp 34K)",
+      costPartial: false,
+      rateText: "$1 = Rp 18,900",
+      scale: "per_1_percent",
       tooltip: QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
     });
 

@@ -12,10 +12,15 @@ import {
   ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
   MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+  MAX_USAGE_USD_TO_IDR_RATE,
   MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+  MIN_USAGE_USD_TO_IDR_RATE,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -377,5 +382,47 @@ describe("efficientContextLimitTokens", () => {
       decodeClientSettings({ efficientContextLimitTokens: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS + 1 }),
     ).toThrow();
     expect(() => decodeClientSettings({ efficientContextLimitTokens: 180_000.5 })).toThrow();
+  });
+});
+
+describe("usage quota efficiency settings", () => {
+  const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
+
+  it("defaults the scale and IDR rate for sparse or older client settings", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.usageQuotaEfficiencyScale).toBe(
+      DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+    );
+    expect(DEFAULT_CLIENT_SETTINGS.usageUsdToIdrRate).toBe(DEFAULT_USAGE_USD_TO_IDR_RATE);
+    const sparse = decodeClientSettings({});
+    expect(sparse.usageQuotaEfficiencyScale).toBe("per_1_percent");
+    expect(sparse.usageUsdToIdrRate).toBe(18900);
+    expect(
+      decodeClientSettings({ usageQuotaEfficiencyScale: "per_100_percent" })
+        .usageQuotaEfficiencyScale,
+    ).toBe("per_100_percent");
+    expect(decodeClientSettings({ usageUsdToIdrRate: 16500 }).usageUsdToIdrRate).toBe(16500);
+    expect(decodeClientSettingsPatch({ usageQuotaEfficiencyScale: "per_100_percent" })).toEqual({
+      usageQuotaEfficiencyScale: "per_100_percent",
+    });
+    expect(decodeClientSettingsPatch({ usageUsdToIdrRate: 16500 })).toEqual({
+      usageUsdToIdrRate: 16500,
+    });
+  });
+
+  it("accepts only finite rates within the supported range", () => {
+    expect(
+      decodeClientSettings({ usageUsdToIdrRate: MIN_USAGE_USD_TO_IDR_RATE }).usageUsdToIdrRate,
+    ).toBe(MIN_USAGE_USD_TO_IDR_RATE);
+    expect(
+      decodeClientSettings({ usageUsdToIdrRate: MAX_USAGE_USD_TO_IDR_RATE }).usageUsdToIdrRate,
+    ).toBe(MAX_USAGE_USD_TO_IDR_RATE);
+    expect(() =>
+      decodeClientSettings({ usageUsdToIdrRate: MIN_USAGE_USD_TO_IDR_RATE - 1 }),
+    ).toThrow();
+    expect(() =>
+      decodeClientSettings({ usageUsdToIdrRate: MAX_USAGE_USD_TO_IDR_RATE + 1 }),
+    ).toThrow();
+    expect(() => decodeClientSettings({ usageUsdToIdrRate: Number.POSITIVE_INFINITY })).toThrow();
+    expect(() => decodeClientSettings({ usageQuotaEfficiencyScale: "percent" })).toThrow();
   });
 });

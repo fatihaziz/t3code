@@ -73,6 +73,7 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsageWithCacheSavings,
   type RateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
@@ -161,6 +162,10 @@ export interface UsageAttributedRecord {
   readonly rateModel?: string | undefined;
   readonly tokens: number;
   readonly tokensUnknown?: boolean | undefined;
+  /** API-equivalent USD for this record when T3 can price it. */
+  readonly costUsd?: number | undefined;
+  /** True when this record's usage has no known price; never reported as `$0`. */
+  readonly costUnknown?: boolean | undefined;
   readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
   readonly sourceDir: string;
 }
@@ -2696,17 +2701,24 @@ export const make = Effect.gen(function* () {
       awaitRefresh,
       providersFilter,
     ).pipe(Effect.provideContext(readerContext));
-    const collected = yield* collectDirs(
-      resolved,
-      windowStartMs,
-      settings,
-      retentionCutoffMs,
-      awaitRefresh,
-      false,
-      false,
-      startedAtMs,
-      input.maxStaleMs,
-      providersFilter,
+    // Attributed costs price against the same rates table as summaries; a cold scan may fetch it.
+    const [, collected] = yield* Effect.all(
+      [
+        ensureRates(false),
+        collectDirs(
+          resolved,
+          windowStartMs,
+          settings,
+          retentionCutoffMs,
+          awaitRefresh,
+          false,
+          false,
+          startedAtMs,
+          input.maxStaleMs,
+          providersFilter,
+        ),
+      ],
+      { concurrency: 2 },
     );
 
     const dirsByInstanceId = new Map<ProviderInstanceId, string[]>();
@@ -2752,6 +2764,8 @@ export const make = Effect.gen(function* () {
 
     const crossFileSessions = sharedSessions(filesByDir.flat());
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
+    const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
+    const attributionRates = rates;
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
     const toAttributed = (
@@ -2766,6 +2780,21 @@ export const make = Effect.gen(function* () {
         aliasedModel !== undefined
           ? model
           : (record.rateModel ?? rateModelResolver(record.provider, model));
+      const priced = priceUsageWithCacheSavings(
+        attributionRates,
+        {
+          model,
+          ...(rateModel === undefined ? {} : { rateModel }),
+          totals: record.totals,
+          ...(record.cacheCreation1hTokens === undefined
+            ? {}
+            : { cacheCreation1hTokens: record.cacheCreation1hTokens }),
+          speed: record.speed,
+          ...(record.modelCalls === undefined ? {} : { modelCalls: record.modelCalls }),
+          reportedCostUsd: record.reportedCostUsd,
+        },
+        priceOverrides,
+      );
       return {
         provider: record.provider,
         timestampMs: record.timestampMs,
@@ -2773,6 +2802,7 @@ export const make = Effect.gen(function* () {
         ...(rateModel === undefined ? {} : { rateModel }),
         tokens,
         ...(tokens <= 0 ? { tokensUnknown: true } : {}),
+        ...(priced.costSource === "unpriced" ? { costUnknown: true } : { costUsd: priced.costUsd }),
         instanceIds,
         sourceDir,
       };

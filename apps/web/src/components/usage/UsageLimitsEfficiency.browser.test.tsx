@@ -14,6 +14,8 @@ import { render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 
 const NOW_MS = Date.parse("2026-08-15T12:00:00.000Z");
 
@@ -794,4 +796,150 @@ it("keeps completeness badge and estimate reason consistent and suppresses bogus
   expect(screen.container.textContent).not.toMatch(/\+5\.3\s*pp/);
   expect(screen.container.textContent).not.toMatch(/Infinity|NaN|\u2014/);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
+function makeCostHistory(envId: EnvironmentId, claudeId: ProviderInstanceId): UsageQuotaHistory {
+  return {
+    trackingSince: "2026-08-01T00:00:00.000Z",
+    capacityStatus: "unavailable",
+    generatedAt: new Date(NOW_MS).toISOString(),
+    scopes: [],
+    windowEfficiencies: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-cost",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        usedPercent: 50,
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_800_000,
+          tokens: 90_000_000,
+          percentUsed: 50,
+          windowStart: "2026-08-15T10:00:00.000Z",
+          windowEnd: "2026-08-15T12:00:00.000Z",
+          costUsd: 85.2,
+          costUsdPerPercent: 1.42,
+          costPartial: true,
+        },
+      },
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-cost",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "weekly",
+        windowKind: "weekly",
+        windowLabel: "Weekly",
+        resetsAt: "2026-08-20T00:00:00.000Z",
+        windowDurationMins: 10_080,
+        usedPercent: 40,
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 2_400_000,
+          tokens: 96_000_000,
+          percentUsed: 40,
+          windowStart: "2026-08-13T00:00:00.000Z",
+          windowEnd: "2026-08-15T12:00:00.000Z",
+        },
+      },
+    ],
+    cycles: [],
+    snapshots: [],
+  };
+}
+
+function costScreen(envId: EnvironmentId, claudeId: ProviderInstanceId) {
+  return new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeClaudeProvider({
+              instanceId: claudeId,
+              email: "cost@example.com",
+              displayName: "Claude",
+              sessionUsedPercent: 50,
+              weeklyUsedPercent: 40,
+              resetsAt5h: "2026-08-15T15:00:00.000Z",
+              duration5h: 300,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+}
+
+it("renders USD and IDR cost beside the token estimate, spent amount and rate in the popover, and never fabricates $0 for unpriced windows", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-cost");
+  const claudeId = ProviderInstanceId.make("claude-cost");
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const presentations = costScreen(envId, claudeId);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={
+          new Map([[envId, makeHistoryStatus(envId, "Desk", makeCostHistory(envId, claudeId))]])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
+  await expect.element(screen.getByText("· ~$1.42 (Rp 26.8K)")).toBeVisible();
+  await expect.element(screen.getByText("~2.4M tokens / 1%")).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/\$0(\.00)?\s*\(Rp 0\)/);
+
+  await screen.getByRole("button", { name: "How this estimate is calculated" }).first().click();
+  await expect
+    .element(page.getByText(/Spent: \$85\.20 \(Rp 1\.61M\) · \$1 = Rp 18,900/))
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText("Some usage in this window is unpriced, so the cost shown is a lower bound."),
+    )
+    .toBeVisible();
+});
+
+it("reads tokens and cost per 100% of the window at a custom USD to IDR rate", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-cost-scale");
+  const claudeId = ProviderInstanceId.make("claude-cost-scale");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    usageQuotaEfficiencyScale: "per_100_percent",
+    usageUsdToIdrRate: 17_000,
+  });
+  const presentations = costScreen(envId, claudeId);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={
+          new Map([[envId, makeHistoryStatus(envId, "Desk", makeCostHistory(envId, claudeId))]])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("~180M tokens / 100%")).toBeVisible();
+  await expect.element(screen.getByText("~240M tokens / 100%")).toBeVisible();
+  await expect.element(screen.getByText("· ~$142.00 (Rp 2.41M)")).toBeVisible();
+
+  await screen.getByRole("button", { name: "How this estimate is calculated" }).first().click();
+  await expect.element(page.getByText(/\$1 = Rp 17,000/)).toBeVisible();
 });

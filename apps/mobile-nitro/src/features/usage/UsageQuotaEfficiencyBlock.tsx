@@ -12,6 +12,9 @@ import {
   QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
   formatQuotaTokenEfficiencyComparisonDisplay,
   formatQuotaTokenEfficiencyDisplay,
+  type QuotaEfficiencyDisplayOptions,
+  type QuotaModelTokenEfficiencyDisplay,
+  type QuotaTokenEfficiencyDisplay,
 } from "@t3tools/shared/usageLimitsCopy";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -19,6 +22,7 @@ import { useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -46,6 +50,35 @@ export interface DriverQuotaHistoryState {
 const NO_DRIVER_HISTORY_ATOM: Atom.Atom<readonly DriverHistoryAtomEntry[]> = Atom.make<
   readonly DriverHistoryAtomEntry[]
 >([]);
+
+/** The user's quota efficiency display preferences, read once per usage component. */
+export function useQuotaEfficiencyOptions(): QuotaEfficiencyDisplayOptions {
+  const scale = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageQuotaEfficiencyScale,
+  );
+  const usdToIdrRate = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageUsdToIdrRate,
+  );
+  return { scale, usdToIdrRate };
+}
+
+/** Muted detail under an estimate: cost recorded so far and the USD to IDR rate used. */
+function EstimateDetailText(props: {
+  readonly display: QuotaTokenEfficiencyDisplay | QuotaModelTokenEfficiencyDisplay;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  if (props.display.kind !== "estimate") return null;
+  return (
+    <Text fontSize={11} color={theme.muted} numberOfLines={0}>
+      {props.display.spentText === null
+        ? props.display.rateText
+        : `${m(msg({ context: "cost recorded in the quota window" })`Spent: ${{ amount: props.display.spentText }}`)} · ${props.display.rateText}`}
+    </Text>
+  );
+}
 
 /**
  * Fetches quota history (with window token efficiencies enabled) once per `(environmentId, driver)`
@@ -146,15 +179,20 @@ function EfficiencyValueText(props: {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m);
+  const options = useQuotaEfficiencyOptions();
+  const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m, options);
 
   if (display.kind === "estimate") {
+    const valueText = props.soFar
+      ? `${display.label} · ${m(QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL)}: ${display.valueText}`
+      : display.text;
     return (
-      <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
-        {props.soFar
-          ? `${display.label} · ${m(QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL)}: ${display.valueText}`
-          : display.text}
-      </Text>
+      <View layout={{ gap: 1 }}>
+        <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+          {display.costText === null ? valueText : `${valueText} · ${display.costText}`}
+        </Text>
+        <EstimateDetailText display={display} />
+      </View>
     );
   }
 
@@ -197,7 +235,8 @@ export function UsageQuotaComparisonRow(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const [showExplanation, setShowExplanation] = useState(false);
-  const display = formatQuotaTokenEfficiencyComparisonDisplay(props.comparison, locale, m);
+  const options = useQuotaEfficiencyOptions();
+  const display = formatQuotaTokenEfficiencyComparisonDisplay(props.comparison, locale, m, options);
 
   const infoButton = (
     <Pressable

@@ -1,16 +1,18 @@
 // @effect-diagnostics globalDate:off -- Quota window bounds derive exact UTC instants via DateTime/Date.parse from ISO strings and numeric timestamps.
-import type {
-  EnvironmentId,
-  QuotaModelTokenEfficiency,
-  QuotaTokenEfficiency,
-  QuotaTokenEfficiencyComparison,
-  QuotaTokenEfficiencyNotComparableReason,
-  QuotaTokenEfficiencyUnavailableReason,
-  UsageProviderKind,
-  UsageQuotaCycleCompleteness,
-  UsageQuotaHistory,
-  UsageQuotaModelEfficiency,
-  UsageQuotaWindowEfficiency,
+import {
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  type EnvironmentId,
+  type QuotaModelTokenEfficiency,
+  type QuotaTokenEfficiency,
+  type QuotaTokenEfficiencyComparison,
+  type QuotaTokenEfficiencyNotComparableReason,
+  type QuotaTokenEfficiencyUnavailableReason,
+  type UsageProviderKind,
+  type UsageQuotaCycleCompleteness,
+  type UsageQuotaHistory,
+  type UsageQuotaModelEfficiency,
+  type UsageQuotaWindowEfficiency,
+  type UsageQuotaEfficiencyScale,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -18,9 +20,11 @@ import { usageProviderForDriver } from "./usageFormat.ts";
 
 export const QUOTA_MIN_PERCENT_USED = 1;
 export const QUOTA_MODEL_PURITY_THRESHOLD = 0.9;
+const QUOTA_BILLION_TOKENS = 1_000_000_000;
 const QUOTA_MILLION_TOKENS = 1_000_000;
 const QUOTA_THOUSAND_TOKENS = 1_000;
 const QUOTA_MILLION_UNIT_THRESHOLD = 100_000; // 0.1M tokens per 1%
+const QUOTA_HUNDRED_PERCENT = 100;
 
 const MINUTE_MS = 60_000;
 
@@ -71,6 +75,10 @@ export interface QuotaTokenRecordInput {
   readonly tokens: number;
   readonly accountId?: string | null | undefined;
   readonly tokensUnknown?: boolean | undefined;
+  /** API-equivalent USD for this record when its pricing is known. */
+  readonly costUsd?: number | undefined;
+  /** True when pricing for this record is unknown; a priced record may also carry `costUsd`. */
+  readonly costUnknown?: boolean | undefined;
 }
 
 export interface ComputeQuotaTokenEfficiencyInput {
@@ -86,7 +94,7 @@ export interface ComputeQuotaTokenEfficiencyInput {
 
 export interface FormattedQuotaTokensPerPercent {
   readonly value: string;
-  readonly unit: "M" | "K";
+  readonly unit: "M" | "K" | "B";
   readonly text: string;
 }
 
@@ -290,6 +298,46 @@ export function doesQuotaWindowMatchModel(
   }
 }
 
+function pricedRecordCost(record: QuotaTokenRecordInput): number | null {
+  return typeof record.costUsd === "number" &&
+    Number.isFinite(record.costUsd) &&
+    record.costUsd >= 0
+    ? record.costUsd
+    : null;
+}
+
+interface CostFields {
+  readonly costUsd?: number;
+  readonly costUsdPerPercent?: number;
+  readonly costPartial?: boolean;
+}
+
+/**
+ * Emits cost only from priced records. Unpriced usage is never reported as `$0`: when no
+ * matched record is priced every field is omitted, and mixed coverage marks `costPartial`.
+ */
+function costFields(
+  totalCostUsd: number,
+  pricedRecordCount: number,
+  unpricedRecordCount: number,
+  percentUsed: number,
+): CostFields {
+  if (
+    pricedRecordCount === 0 ||
+    !Number.isFinite(totalCostUsd) ||
+    totalCostUsd < 0 ||
+    !Number.isFinite(percentUsed) ||
+    percentUsed <= 0
+  ) {
+    return {};
+  }
+  return {
+    costUsd: totalCostUsd,
+    costUsdPerPercent: totalCostUsd / percentUsed,
+    ...(unpricedRecordCount > 0 ? { costPartial: true } : {}),
+  };
+}
+
 /**
  * Pure computation of estimated tokens consumed per 1% of quota for a single window or cycle.
  * Returns `{ kind: "unavailable", reason }` whenever data is too noisy (< 1 pp), ambiguous,
@@ -319,6 +367,9 @@ export function computeQuotaTokenEfficiency(
   const percentUsed = Math.min(100, input.usedPercent);
   let tokens = 0;
   let sawUnknownTokens = input.hasUnknownTokenRecords === true;
+  let totalCostUsd = 0;
+  let pricedRecordCount = 0;
+  let unpricedRecordCount = 0;
 
   for (const record of input.records) {
     if (
@@ -348,6 +399,13 @@ export function computeQuotaTokenEfficiency(
       continue;
     }
     tokens += record.tokens;
+    const cost = pricedRecordCost(record);
+    if (cost === null) {
+      unpricedRecordCount += 1;
+    } else {
+      totalCostUsd += cost;
+      pricedRecordCount += 1;
+    }
   }
 
   if (sawUnknownTokens) {
@@ -369,6 +427,7 @@ export function computeQuotaTokenEfficiency(
     percentUsed,
     windowStart: bounds.windowStart,
     windowEnd: bounds.windowEnd,
+    ...costFields(totalCostUsd, pricedRecordCount, unpricedRecordCount, percentUsed),
   };
 }
 
@@ -394,13 +453,15 @@ function formatRoundedTenth(scaled: number, locale?: string): string {
 }
 
 /**
- * Formats positive `tokensPerPercent` as `~<value><M|K> tokens / 1%`.
- * Uses `M` when `tokensPerPercent >= 0.1M` (`100_000`) and `K` below `0.1M`.
+ * Formats positive `tokensPerPercent` as `~<value><M|K|B> tokens / <1%|100%>`.
+ * `per_100_percent` restates the same estimate over the whole window (×100) and uses `B`
+ * at 1e9 scaled tokens so a large per-window figure reads `2.3B` rather than `2300M`.
  * Guarantees `0`, `Infinity`, and `NaN` are never returned.
  */
 export function formatQuotaTokensPerPercent(
   tokensPerPercent: number,
   locale?: string,
+  scale: UsageQuotaEfficiencyScale = DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
 ): FormattedQuotaTokensPerPercent | null {
   if (
     typeof tokensPerPercent !== "number" ||
@@ -409,22 +470,36 @@ export function formatQuotaTokensPerPercent(
   ) {
     return null;
   }
-  const scaledK = tokensPerPercent / QUOTA_THOUSAND_TOKENS;
+  const scaledTokens =
+    scale === "per_100_percent" ? tokensPerPercent * QUOTA_HUNDRED_PERCENT : tokensPerPercent;
+  if (!Number.isFinite(scaledTokens) || scaledTokens <= 0) return null;
+  const percentLabel = scale === "per_100_percent" ? "100%" : "1%";
+  if (scaledTokens >= QUOTA_BILLION_TOKENS) {
+    const scaledB = scaledTokens / QUOTA_BILLION_TOKENS;
+    const roundedB = Math.max(0.1, Math.round(scaledB * 10) / 10);
+    const value = oneDecimalFormatter(locale).format(roundedB);
+    return { value, unit: "B", text: `~${value}B tokens / ${percentLabel}` };
+  }
+  const scaledK = scaledTokens / QUOTA_THOUSAND_TOKENS;
   const useMillion =
-    tokensPerPercent >= QUOTA_MILLION_UNIT_THRESHOLD || Math.round(scaledK * 10) / 10 >= 100;
+    scaledTokens >= QUOTA_MILLION_UNIT_THRESHOLD || Math.round(scaledK * 10) / 10 >= 100;
   if (useMillion) {
-    const scaledM = tokensPerPercent / QUOTA_MILLION_TOKENS;
+    const scaledM = scaledTokens / QUOTA_MILLION_TOKENS;
     const roundedM = Math.max(0.1, Math.round(scaledM * 10) / 10);
     const value = oneDecimalFormatter(locale).format(roundedM);
-    return { value, unit: "M", text: `~${value}M tokens / 1%` };
+    return { value, unit: "M", text: `~${value}M tokens / ${percentLabel}` };
   }
   const roundedK = Math.round(scaledK * 10) / 10;
   if (roundedK < 0.1) {
     const floorValue = oneDecimalFormatter(locale).format(0.1);
-    return { value: `<${floorValue}`, unit: "K", text: `~<${floorValue}K tokens / 1%` };
+    return {
+      value: `<${floorValue}`,
+      unit: "K",
+      text: `~<${floorValue}K tokens / ${percentLabel}`,
+    };
   }
   const value = formatRoundedTenth(scaledK, locale);
-  return { value, unit: "K", text: `~${value}K tokens / 1%` };
+  return { value, unit: "K", text: `~${value}K tokens / ${percentLabel}` };
 }
 
 /**
@@ -602,6 +677,9 @@ export function computeModelQuotaTokenEfficiency(
   let purePp = 0;
   let pureIntervals = 0;
   let totalIntervals = 0;
+  let pureCostUsd = 0;
+  let purePricedRecordCount = 0;
+  let pureUnpricedRecordCount = 0;
   let sawMixedInterval = false;
   let sawUnknownInterval = false;
 
@@ -634,6 +712,9 @@ export function computeModelQuotaTokenEfficiency(
     let j = recordIdx;
     let poolTokens = 0;
     let modelTokens = 0;
+    let intervalCostUsd = 0;
+    let intervalPricedRecordCount = 0;
+    let intervalUnpricedRecordCount = 0;
     let intervalUnknown = false;
 
     while (j < poolRecords.length && poolRecords[j]!.timestampMs < next.observedAtMs) {
@@ -651,6 +732,13 @@ export function computeModelQuotaTokenEfficiency(
       poolTokens += record.tokens;
       if (record.model.trim() === targetModel) {
         modelTokens += record.tokens;
+        const cost = pricedRecordCost(record);
+        if (cost === null) {
+          intervalUnpricedRecordCount += 1;
+        } else {
+          intervalCostUsd += cost;
+          intervalPricedRecordCount += 1;
+        }
       }
     }
     recordIdx = j;
@@ -667,6 +755,9 @@ export function computeModelQuotaTokenEfficiency(
       pureIntervals += 1;
       pureTokens += modelTokens;
       purePp += deltaPp;
+      pureCostUsd += intervalCostUsd;
+      purePricedRecordCount += intervalPricedRecordCount;
+      pureUnpricedRecordCount += intervalUnpricedRecordCount;
     } else {
       sawMixedInterval = true;
     }
@@ -682,6 +773,7 @@ export function computeModelQuotaTokenEfficiency(
         percentUsed: purePp,
         pureIntervals,
         totalIntervals,
+        ...costFields(pureCostUsd, purePricedRecordCount, pureUnpricedRecordCount, purePp),
       };
     }
   }

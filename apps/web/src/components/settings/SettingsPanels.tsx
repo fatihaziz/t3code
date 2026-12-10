@@ -25,7 +25,9 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MAX_USAGE_USD_TO_IDR_RATE,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_USAGE_USD_TO_IDR_RATE,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
@@ -103,6 +105,7 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -549,6 +552,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
       : []),
+    ...(settings.usageQuotaEfficiencyScale !== DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale
+      ? [gt`Quota estimate scale`]
+      : []),
+    ...(settings.usageUsdToIdrRate !== DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate
+      ? [gt`USD to IDR rate`]
+      : []),
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [gt`Thread notifications`]
       : []),
@@ -740,6 +749,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       efficientContextLimitTokens: DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+      usageQuotaEfficiencyScale: DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale,
+      usageUsdToIdrRate: DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
@@ -867,6 +878,74 @@ function AutoSettleDaysInput({
       }}
       aria-label={gt`Days of inactivity before auto-settle`}
     />
+  );
+}
+
+function UsageUsdToIdrRateInput({
+  value,
+  onCommit,
+}: {
+  readonly value: number;
+  readonly onCommit: (rate: number) => void;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState(() => String(value));
+  const [invalid, setInvalid] = useState(false);
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    setDraft(String(value));
+    setInvalid(false);
+  }
+
+  const commit = () => {
+    const parsed = Number(draft.trim());
+    if (
+      !Number.isFinite(parsed) ||
+      parsed < MIN_USAGE_USD_TO_IDR_RATE ||
+      parsed > MAX_USAGE_USD_TO_IDR_RATE
+    ) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    const rounded = Math.round(parsed);
+    setDraft(String(rounded));
+    setSyncedValue(rounded);
+    onCommit(rounded);
+  };
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground">{gt`Rp`}</span>
+        <Input
+          size="sm"
+          type="number"
+          min={MIN_USAGE_USD_TO_IDR_RATE}
+          max={MAX_USAGE_USD_TO_IDR_RATE}
+          step={100}
+          className="w-full sm:w-28"
+          value={draft}
+          aria-label={gt`Rupiah per US dollar`}
+          aria-invalid={invalid || undefined}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setInvalid(false);
+          }}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter") commit();
+          }}
+        />
+      </div>
+      {invalid ? (
+        <p role="alert" className="text-xs text-destructive">
+          {gt`Enter a rate between 1 and 1,000,000.`}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -1247,6 +1326,66 @@ export function GeneralSettingsPanel() {
                 </SelectItem>
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("usage-quota-efficiency-scale")}
+          description={<T>Show quota token efficiency per 1% or per 100% of the window.</T>}
+          resetAction={
+            settings.usageQuotaEfficiencyScale !==
+            DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset quota estimate scale to default`}
+                onClick={() =>
+                  updateSettings({
+                    usageQuotaEfficiencyScale: DEFAULT_UNIFIED_SETTINGS.usageQuotaEfficiencyScale,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ToggleGroup
+              aria-label={gt`Quota estimate scale`}
+              variant="segmented"
+              value={[settings.usageQuotaEfficiencyScale]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "per_1_percent" || value === "per_100_percent") {
+                  updateSettings({ usageQuotaEfficiencyScale: value });
+                }
+              }}
+            >
+              <Toggle value="per_1_percent">{gt`/ 1%`}</Toggle>
+              <Toggle value="per_100_percent">{gt`/ 100%`}</Toggle>
+            </ToggleGroup>
+          }
+        />
+        <SettingsRow
+          {...setting("usage-usd-to-idr-rate")}
+          description={
+            <T>
+              Converts API-equivalent USD costs to rupiah for display. No exchange-rate feed is
+              fetched.
+            </T>
+          }
+          resetAction={
+            settings.usageUsdToIdrRate !== DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset USD to IDR rate to default`}
+                onClick={() =>
+                  updateSettings({
+                    usageUsdToIdrRate: DEFAULT_UNIFIED_SETTINGS.usageUsdToIdrRate,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <UsageUsdToIdrRateInput
+              value={settings.usageUsdToIdrRate}
+              onCommit={(rate) => updateSettings({ usageUsdToIdrRate: rate })}
+            />
           }
         />
       </SettingsSection>

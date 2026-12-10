@@ -49,11 +49,16 @@ export function createMobilePreferencesState(
     const stored = get(storedPreferencesAtom);
     const confirmed = get(confirmedPreferencesAtom);
     const optimistic = get(optimisticPatchAtom);
-    return AsyncResult.map(stored, (preferences) => ({
-      ...preferences,
-      ...confirmed,
-      ...optimistic.values,
-    }));
+    return AsyncResult.map(stored, (preferences) => {
+      const merged = { ...preferences, ...confirmed, ...optimistic.values };
+      return {
+        ...merged,
+        usageQuotaEfficiencyScale: MobilePreferences.normalizeUsageQuotaEfficiencyScale(
+          merged.usageQuotaEfficiencyScale,
+        ),
+        usageUsdToIdrRate: MobilePreferences.normalizeUsageUsdToIdrRate(merged.usageUsdToIdrRate),
+      };
+    });
   }).pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences"));
 
   const settlePatch = (

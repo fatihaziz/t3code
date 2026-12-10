@@ -2246,3 +2246,84 @@ describe("quotaEfficiencyAttribution", () => {
       }),
   );
 });
+
+describe("quotaEfficiencyAttribution pricing", () => {
+  it.effect(
+    "prices attributed records from usage price overrides and marks unpriced models unknown",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-quota-cost-")),
+        );
+        try {
+          yield* TestClock.setTime(Date.parse("2026-12-10T10:00:00Z"));
+          const sessions = NodePath.join(home, "codex-priced", "sessions", "2026", "12", "10");
+          yield* Effect.promise(() => NodeFSP.mkdir(sessions, { recursive: true }));
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(sessions, "rollout-cost.jsonl"),
+              writeCodexLine({
+                timestamp: "2026-12-10T08:00:00Z",
+                model: "gpt-5.3-codex",
+                turnId: "priced",
+                totalTokens: 1_000_000,
+              }) +
+                writeCodexLine({
+                  timestamp: "2026-12-10T08:30:00Z",
+                  model: "custom-unpriced-codex",
+                  turnId: "unpriced",
+                  totalTokens: 3_000_000,
+                }),
+              "utf8",
+            ),
+          );
+
+          const codexId = ProviderInstanceId.make("codex-priced");
+          const settings: Partial<ServerSettingsContract> = {
+            providerInstances: {
+              [codexId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                usageAccess: "allowed",
+                environment: [
+                  {
+                    name: "CODEX_HOME",
+                    value: NodePath.join(home, "codex-priced"),
+                    sensitive: false,
+                  },
+                ],
+              },
+            },
+            usagePriceOverrides: {
+              "gpt-5.3-codex": {
+                inputCostPerMillionTokens: 2,
+                outputCostPerMillionTokens: 10,
+              },
+            },
+          };
+
+          const layer = buildAttributionLayer({ home, prefix: "state", settings });
+          const context = yield* Layer.build(layer);
+          const usage = yield* UsageService.make.pipe(Effect.provideContext(context));
+
+          const result = yield* usage.queryTokenAttribution({
+            minWindowStartMs: Date.parse("2026-12-10T05:00:00Z"),
+            maxWindowEndMs: Date.parse("2026-12-10T11:00:00Z"),
+          });
+
+          // 700k input at $2/M plus 300k output at $10/M.
+          const priced = result.records.find((record) => record.model === "gpt-5.3-codex");
+          assert.closeTo(priced?.costUsd ?? -1, 4.4, 1e-12);
+          assert.isUndefined(priced?.costUnknown);
+
+          const unpriced = result.records.find(
+            (record) => record.model === "custom-unpriced-codex",
+          );
+          assert.isTrue(unpriced?.costUnknown === true);
+          assert.isUndefined(unpriced?.costUsd);
+        } finally {
+          yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));
+        }
+      }),
+  );
+});

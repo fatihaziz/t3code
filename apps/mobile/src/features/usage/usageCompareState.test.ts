@@ -1,4 +1,6 @@
 import {
+  DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_USD_TO_IDR_RATE,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -44,6 +46,11 @@ import {
   shiftDayRangeEdge,
   type ComparisonEnvironmentInput,
 } from "./usageCompareState";
+
+const DEFAULT_DISPLAY_OPTIONS = {
+  scale: DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  usdToIdrRate: DEFAULT_USAGE_USD_TO_IDR_RATE,
+} as const;
 
 function makeSummary(
   sinceDay: string,
@@ -700,7 +707,14 @@ describe("usageCompareState", () => {
     expect(poolEntries).toHaveLength(2);
     expect(poolEntries[0]?.accountLabel).toBe("Work Claude");
     expect(poolEntries[0]?.showAccountLabel).toBe(true);
-    expect(formatQuotaTokenEfficiencyDisplay(poolEntries[0]!.efficiency, "en")).toMatchObject({
+    expect(
+      formatQuotaTokenEfficiencyDisplay(
+        poolEntries[0]!.efficiency,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
       kind: "estimate",
       label: "Estimated",
       valueText: "~1.8M tokens / 1%",
@@ -708,7 +722,14 @@ describe("usageCompareState", () => {
     });
     expect(poolEntries[1]?.accountLabel).toBe("Personal Claude");
     expect(poolEntries[1]?.showAccountLabel).toBe(true);
-    expect(formatQuotaTokenEfficiencyDisplay(poolEntries[1]!.efficiency, "en")).toMatchObject({
+    expect(
+      formatQuotaTokenEfficiencyDisplay(
+        poolEntries[1]!.efficiency,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
       kind: "unavailable",
       reasonText: "Usage outside T3 likely",
     });
@@ -820,7 +841,12 @@ describe("usageCompareState", () => {
       partial: true,
     });
     expect(
-      formatQuotaTokenEfficiencyComparisonDisplay(openPresentation.comparison, "en"),
+      formatQuotaTokenEfficiencyComparisonDisplay(
+        openPresentation.comparison,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
     ).toMatchObject({
       kind: "comparison",
       deltaText: "+0.4M tokens / 1%",
@@ -989,7 +1015,14 @@ describe("usageCompareState", () => {
       currentHistoryByEnvironment: currentMap,
       baselineHistoryByEnvironment: baselineMap,
     });
-    expect(formatQuotaModelTokenEfficiencyDisplay(pureModel.efficiency, "en")).toMatchObject({
+    expect(
+      formatQuotaModelTokenEfficiencyDisplay(
+        pureModel.efficiency,
+        "en",
+        undefined,
+        DEFAULT_DISPLAY_OPTIONS,
+      ),
+    ).toMatchObject({
       kind: "estimate",
       valueText: "~1.8M tokens / 1%",
     });
@@ -1021,5 +1054,115 @@ describe("usageCompareState", () => {
     });
     expect(bounds.sinceTime).toBe("2026-12-01T00:00:00.000Z");
     expect(bounds.untilTime).toBe("2026-12-10T00:00:00.000Z");
+  });
+
+  it("scales quota efficiency by 100x between per-1% and per-100%", () => {
+    const efficiency = {
+      kind: "estimate",
+      tokensPerPercent: 2_000_000,
+      tokens: 20_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-01T00:00:00.000Z",
+      windowEnd: "2026-12-02T00:00:00.000Z",
+      costUsd: 12.5,
+      costUsdPerPercent: 1.25,
+    } as const;
+    const perOne = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      scale: "per_1_percent",
+      usdToIdrRate: 18_900,
+    });
+    const perHundred = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      scale: "per_100_percent",
+      usdToIdrRate: 18_900,
+    });
+    expect(perOne.kind).toBe("estimate");
+    expect(perHundred.kind).toBe("estimate");
+    if (perOne.kind !== "estimate" || perHundred.kind !== "estimate") return;
+
+    const magnitude = (text: string): number => {
+      const match = /~([\d.]+)([KMB]) tokens/.exec(text);
+      if (match === null) throw new Error(`Unexpected efficiency text: ${text}`);
+      const unit = { K: 1_000, M: 1_000_000, B: 1_000_000_000 }[match[2]!] ?? 1;
+      return Number(match[1]) * unit;
+    };
+
+    expect(magnitude(perOne.valueText)).toBe(2_000_000);
+    expect(magnitude(perHundred.valueText)).toBe(200_000_000);
+    expect(magnitude(perHundred.valueText) / magnitude(perOne.valueText)).toBe(100);
+    expect(perOne.valueText).toContain("/ 1%");
+    expect(perHundred.valueText).toContain("/ 100%");
+
+    const comparison = {
+      kind: "comparison",
+      direction: "up",
+      absoluteChange: 1_000_000,
+      percentChange: 100,
+      currentTokensPerPercent: 2_000_000,
+      previousTokensPerPercent: 1_000_000,
+      partial: false,
+    } as const;
+    expect(
+      formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en-US", undefined, {
+        scale: "per_1_percent",
+      }),
+    ).toMatchObject({ currentText: "~2M tokens / 1%" });
+    expect(
+      formatQuotaTokenEfficiencyComparisonDisplay(comparison, "en-US", undefined, {
+        scale: "per_100_percent",
+      }),
+    ).toMatchObject({ currentText: "~200M tokens / 100%" });
+  });
+
+  it("formats USD and IDR with the default and configured rates", () => {
+    const efficiency = {
+      kind: "estimate",
+      tokensPerPercent: 2_000_000,
+      tokens: 20_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-01T00:00:00.000Z",
+      windowEnd: "2026-12-02T00:00:00.000Z",
+      costUsd: 12.5,
+      costUsdPerPercent: 1.25,
+    } as const;
+    expect(formatQuotaTokenEfficiencyDisplay(efficiency, "en-US")).toMatchObject({
+      kind: "estimate",
+      costText: "~$1.25 (Rp 23.6K)",
+      spentText: "$12.50 (Rp 236K)",
+      rateText: "$1 = Rp 18,900",
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        usdToIdrRate: 16_500,
+      }),
+    ).toMatchObject({
+      kind: "estimate",
+      costText: "~$1.25 (Rp 20.6K)",
+      spentText: "$12.50 (Rp 206K)",
+      rateText: "$1 = Rp 16,500",
+    });
+
+    expect(
+      formatQuotaModelTokenEfficiencyDisplay(
+        {
+          kind: "estimate",
+          tokensPerPercent: 2_000_000,
+          tokens: 20_000_000,
+          percentUsed: 10,
+          pureIntervals: 3,
+          totalIntervals: 3,
+          costUsd: 12.5,
+          costUsdPerPercent: 1.25,
+        },
+        "en-US",
+        undefined,
+        { scale: "per_100_percent", usdToIdrRate: 16_500 },
+      ),
+    ).toMatchObject({
+      kind: "estimate",
+      valueText: "~200M tokens / 100%",
+      costText: "~$125.00 (Rp 2.06M)",
+      spentText: "$12.50 (Rp 206K)",
+      rateText: "$1 = Rp 16,500",
+    });
   });
 });

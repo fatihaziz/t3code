@@ -322,6 +322,8 @@ function makeServerGatedQuotaHistory(input: UsageQuotaHistoryInput): UsageQuotaH
                 percentUsed: 50,
                 windowStart: "2026-08-15T10:00:00.000Z",
                 windowEnd: "2026-08-15T12:00:00.000Z",
+                costUsd: 85.2,
+                costUsdPerPercent: 1.42,
               },
             },
             {
@@ -706,6 +708,8 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
                 percentUsed: 50,
                 windowStart: "2026-08-15T10:00:00.000Z",
                 windowEnd: "2026-08-15T12:00:00.000Z",
+                costUsd: 85.2,
+                costUsdPerPercent: 1.42,
               },
             },
             {
@@ -790,6 +794,8 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
                         percentUsed: 20,
                         pureIntervals: 2,
                         totalIntervals: 2,
+                        costUsd: 30,
+                        costUsdPerPercent: 1.5,
                       },
                     },
                     otherWindows: [
@@ -878,6 +884,7 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
     );
 
     await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
+    await expect.element(screen.getByText("~$1.42 (Rp 26.8K)")).toBeVisible();
     await expect.element(screen.getByText("~22.9M tokens / 1%")).toBeVisible();
     await expect.element(screen.getByText("Gemini:")).toBeVisible();
     await expect.element(screen.getByText("Claude / GPT:")).toBeVisible();
@@ -905,6 +912,9 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
     await screen.getByRole("button", { name: "Model token efficiency details" }).first().click();
     await expect.element(page.getByText("Codex · 5h Session")).toBeVisible();
     await expect.element(page.getByText("Pure intervals: 2 / 2 (30M across 20%)")).toBeVisible();
+    await expect
+      .element(page.getByText(/Spent: \$30\.00 \(Rp 567K\) · \$1 = Rp 18,900/))
+      .toBeVisible();
     await expect.element(page.getByText(/Weekly:.*~22\.9M tokens \/ 1%/)).toBeVisible();
 
     // Hiding Antigravity isolates its multi-pool lines away while preserving Codex lines.
@@ -1058,5 +1068,90 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
 
     await page.viewport(720, 800);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  });
+
+  it("switches quota readouts and the model column header to / 100% from the usage topbar", async () => {
+    await page.viewport(1280, 800);
+    using _env = setupEnvironment({
+      summaryResolver: (_envId, input) => makeSummaryFromBuckets(input, [makeTokenBucket({})]),
+      quotaResolver: () =>
+        AsyncResult.success<UsageQuotaHistory>({
+          trackingSince: "2026-08-01T00:00:00.000Z",
+          capacityStatus: "unavailable",
+          generatedAt: new Date(NOW_MS).toISOString(),
+          scopes: [],
+          windowEfficiencies: [
+            {
+              sourceKind: "provider",
+              scopeTargetKey: `provider:${CODEX_ID}`,
+              accountScopeKey: "epoch-1",
+              driver: ProviderDriverKind.make("codex"),
+              windowId: "primary",
+              windowKind: "session",
+              windowLabel: "5h Session",
+              resetsAt: "2026-08-15T15:00:00.000Z",
+              windowDurationMins: 300,
+              usedPercent: 50,
+              tokenEfficiency: {
+                kind: "estimate",
+                tokensPerPercent: 1_800_000,
+                tokens: 90_000_000,
+                percentUsed: 50,
+                windowStart: "2026-08-15T10:00:00.000Z",
+                windowEnd: "2026-08-15T12:00:00.000Z",
+                costUsd: 85.2,
+                costUsdPerPercent: 1.42,
+              },
+            },
+          ],
+          modelEfficiencies: [
+            {
+              provider: "codex",
+              model: "gpt-5",
+              primary: {
+                scopeTargetKey: `provider:${CODEX_ID}`,
+                accountScopeKey: "epoch-1",
+                driver: ProviderDriverKind.make("codex"),
+                windowId: "primary",
+                windowKind: "session",
+                windowLabel: "5h Session",
+                windowDurationMins: 300,
+                tokenEfficiency: {
+                  kind: "estimate",
+                  tokensPerPercent: 1_500_000,
+                  tokens: 30_000_000,
+                  percentUsed: 20,
+                  pureIntervals: 2,
+                  totalIntervals: 2,
+                },
+              },
+              otherWindows: [],
+            },
+          ],
+          cycles: [],
+          snapshots: [],
+        }),
+    });
+    localStorage.setItem(
+      "t3code:usage-page-preferences:v1",
+      JSON.stringify({ metric: "tokens", windowDays: 7, comparePreset: "off" }),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <UsagePage />
+      </RegistryContext.Provider>,
+      { router: "/usage" },
+    );
+
+    await expect.element(screen.getByText("Tokens / 1%")).toBeVisible();
+    await expect.element(screen.getByText("~$1.42 (Rp 26.8K)")).toBeVisible();
+
+    await screen.getByRole("button", { name: "/ 100%" }).click();
+
+    await expect.element(screen.getByText("Tokens / 100%")).toBeVisible();
+    await expect.element(screen.getByText("~180M tokens / 100%")).toBeVisible();
+    await expect.element(screen.getByText("~$142.00 (Rp 2.68M)")).toBeVisible();
+    await expect.element(screen.getByText("Tokens / 1%")).not.toBeInTheDocument();
   });
 });
