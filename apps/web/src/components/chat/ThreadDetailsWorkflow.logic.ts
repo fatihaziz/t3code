@@ -31,6 +31,7 @@ export interface WorkflowDisplayState {
   readonly interruptedStage: ThreadWorkflowCoreStage | null;
   readonly auto: boolean;
   readonly repairRound: number;
+  readonly displayRound: number;
   readonly currentTask: string | null;
   readonly planOnly: boolean;
   readonly workerCounts: ThreadWorkflowWorkerCounts;
@@ -97,6 +98,17 @@ export function resolveStageProgressSteps(input: {
   });
 }
 
+/**
+ * Maps 0-based server `repairRound` to a 1-based user-facing round number.
+ * Initial pass (`repairRound === 0`) displays as `Round 1`, never `Round 0`.
+ */
+export function resolveWorkflowDisplayRound(repairRound: number): number {
+  if (!Number.isFinite(repairRound) || repairRound <= 0) {
+    return 1;
+  }
+  return Math.max(1, Math.floor(repairRound) + 1);
+}
+
 export function resolveWorkflowDisplayState(
   workflowState: ThreadWorkflowState | null | undefined,
   workflowSummary: ThreadWorkflowSummary | null | undefined,
@@ -117,6 +129,7 @@ export function resolveWorkflowDisplayState(
     interruptedStage: summary.interruptedStage,
     auto: summary.auto,
     repairRound: summary.repairRound,
+    displayRound: resolveWorkflowDisplayRound(summary.repairRound),
     currentTask: summary.currentTask,
     planOnly: summary.planOnly,
     workerCounts: summary.workerCounts,

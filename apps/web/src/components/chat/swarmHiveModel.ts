@@ -5,13 +5,17 @@ import * as DateTime from "effect/DateTime";
 type Status = OrchestrationV2Subagent["status"];
 type Item = ThreadStructure["turnItems"][number];
 type Swarm = NonNullable<OrchestrationV2Subagent["swarm"]>;
-type Agent = Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "driver" | "origin" | "swarm">;
+type Agent = Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "driver" | "origin" | "swarm"> &
+  Partial<Pick<OrchestrationV2Subagent, "title" | "progress">>;
 export type HiveGroup = (Agent & { childThreadId: ThreadId; swarm: Swarm })[];
+
 export interface HiveMember {
   id: string;
   name: string;
   role: string;
   threadId: ThreadId;
+  task?: string | undefined;
+  model?: string | undefined;
 }
 
 export interface HiveEvent {
@@ -21,6 +25,66 @@ export interface HiveEvent {
     | { kind: "status"; members: HiveMember[]; status: Status | null }
     | { kind: "post"; from: HiveMember | null; mentions: string[]; channel: string; text: string }
     | { kind: "tool"; from: HiveMember | null; title: string; waiting: boolean };
+}
+
+export interface HiveBoardPost {
+  id: string;
+  seq: number;
+  at: number;
+  from: HiveMember | null;
+  mentions: string[];
+  channel: string;
+  text: string;
+}
+
+export interface HiveMemberSnapshot extends HiveMember {
+  status: Status | null;
+  activity?: string | undefined;
+  lastPostSeq?: number | undefined;
+  lastPostText?: string | undefined;
+  lastActiveAt?: number | undefined;
+}
+
+export interface SwarmPlanThread {
+  id: string;
+  title: string;
+  goal: string;
+  tasks: string[];
+}
+
+export interface SwarmPlan {
+  title?: string | undefined;
+  goalTitle?: string | undefined;
+  goalLine?: string | undefined;
+  tasks: Record<string, string>;
+  threads: SwarmPlanThread[];
+}
+
+export interface SwarmWorkstreamGroup {
+  id: string;
+  title: string;
+  goal: string;
+  members: HiveMemberSnapshot[];
+  doneCount: number;
+  totalCount: number;
+  status: "moving" | "not_started" | "done";
+  nowActivity?: string | undefined;
+}
+
+export interface SwarmOverviewModel {
+  isStarting: boolean;
+  title?: string | undefined;
+  goalTitle?: string | undefined;
+  goalLine?: string | undefined;
+  running: HiveMemberSnapshot[];
+  standingBy: HiveMemberSnapshot[];
+  done: HiveMemberSnapshot[];
+  doneCount: number;
+  totalCount: number;
+  openThreadsCount: number;
+  threads: SwarmWorkstreamGroup[];
+  coordinatorLastPost: HiveBoardPost | null;
+  durationMs: number;
 }
 
 export function isNativeSwarmMember(agent: Agent): agent is HiveGroup[number] {
@@ -44,7 +108,21 @@ export function swarmGroups(agents: readonly Agent[]) {
   return groups;
 }
 
-const handle = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
+export const normalizeMemberHandle = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
+const handle = normalizeMemberHandle;
+
+export function isSettledStatus(status: Status | null | undefined): boolean {
+  return (
+    status === "completed" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "interrupted"
+  );
+}
+
+export function isWorkingStatus(status: Status | null | undefined): boolean {
+  return status === "running";
+}
 
 export function workerDisplayTitle(title: string | undefined | null, threadId: ThreadId) {
   const text = title?.trim();
@@ -53,6 +131,97 @@ export function workerDisplayTitle(title: string | undefined | null, threadId: T
     !/^(?:thread|node|command)(?::|%3a)|^[\da-f]{8}-[\da-f-]{27}$/i.test(text)
     ? text
     : undefined;
+}
+
+export function extractSwarmPlan(
+  parentItems: readonly Item[],
+  coordinatorThreadId?: ProviderThreadId,
+): SwarmPlan {
+  let title: string | undefined;
+  let goalTitle: string | undefined;
+  let goalLine: string | undefined;
+  const tasks: Record<string, string> = {};
+  let threads: SwarmPlanThread[] = [];
+
+  for (const item of parentItems) {
+    if (item.type !== "dynamic_tool") continue;
+    if (
+      coordinatorThreadId &&
+      item.providerThreadId &&
+      item.providerThreadId !== coordinatorThreadId
+    ) {
+      continue;
+    }
+    const input =
+      item.input && typeof item.input === "object" ? (item.input as Record<string, unknown>) : null;
+    if (!input) continue;
+
+    // Extract title from swarm{action: "title", title: "..."}
+    if (item.toolName === "swarm" || item.swarmTool?.name === "swarm") {
+      if (input.action === "title" && typeof input.title === "string" && input.title.trim()) {
+        title = input.title.trim();
+      }
+    }
+
+    // Extract plan.json written via write_file
+    const pathValue =
+      typeof input.Path === "string"
+        ? input.Path
+        : typeof input.path === "string"
+          ? input.path
+          : null;
+    const contentValue =
+      typeof input.Content === "string"
+        ? input.Content
+        : typeof input.content === "string"
+          ? input.content
+          : null;
+    if (pathValue && /[\\/]swarm[\\/]plan\.json$/i.test(pathValue) && contentValue) {
+      try {
+        const parsed = JSON.parse(contentValue) as {
+          goal?: { title?: unknown; line?: unknown };
+          tasks?: Record<string, unknown>;
+          threads?: Array<{ id?: unknown; title?: unknown; goal?: unknown; tasks?: unknown }>;
+        };
+        if (parsed.goal) {
+          if (typeof parsed.goal.title === "string" && parsed.goal.title.trim()) {
+            goalTitle = parsed.goal.title.trim();
+          }
+          if (typeof parsed.goal.line === "string" && parsed.goal.line.trim()) {
+            goalLine = parsed.goal.line.trim();
+          }
+        }
+        if (parsed.tasks && typeof parsed.tasks === "object") {
+          for (const [k, v] of Object.entries(parsed.tasks)) {
+            if (typeof v === "string" && v.trim()) {
+              tasks[handle(k)] = v.trim();
+            }
+          }
+        }
+        if (Array.isArray(parsed.threads)) {
+          threads = parsed.threads
+            .filter(
+              (t): t is { id: string; title: string; goal?: string; tasks: string[] } =>
+                typeof t?.id === "string" &&
+                typeof t?.title === "string" &&
+                Array.isArray(t?.tasks),
+            )
+            .map((t) => ({
+              id: t.id,
+              title: t.title.trim(),
+              goal: typeof t.goal === "string" ? t.goal.trim() : "",
+              tasks: t.tasks
+                .filter((x): x is string => typeof x === "string")
+                .map((x) => handle(x)),
+            }));
+        }
+      } catch {
+        // Ignore malformed intermediate plan.json payloads.
+      }
+    }
+  }
+
+  return { title, goalTitle, goalLine, tasks, threads };
 }
 
 export function workerHiveEvents(
@@ -69,12 +238,13 @@ export function workerHiveEvents(
     const name =
       workerDisplayTitle(workerTitle(agent.childThreadId), agent.childThreadId) ??
       workerDisplayTitle(agent.title, agent.childThreadId);
-    const members = [
+    const members: HiveMember[] = [
       {
         id: agent.childThreadId,
         threadId: agent.childThreadId,
         name: name ?? `${agentLabel} ${number}`,
         role: "",
+        task: agent.progress?.trim() || workerDisplayTitle(agent.title, agent.childThreadId),
       },
     ];
     const at = DateTime.toEpochMillis(agent.completedAt ?? agent.updatedAt);
@@ -169,10 +339,11 @@ export function hiveEvents(
   }
   tools(parent, null);
   for (const agent of group) {
-    const members = agent.swarm.members.map((m, index) => ({
+    const members: HiveMember[] = agent.swarm.members.map((m, index) => ({
       ...m,
       id: `${agent.id}/${index}`,
       threadId: agent.childThreadId,
+      task: agent.progress?.trim() || workerDisplayTitle(agent.title, agent.childThreadId),
     }));
     for (const [index, change] of agent.swarm.transitions.entries()) {
       events.push({
@@ -191,20 +362,47 @@ export type HiveReplay = { events: readonly HiveEvent[]; position: number } | nu
 export function hiveFrame(live: readonly HiveEvent[], replay: HiveReplay) {
   const timeline = replay?.events ?? live;
   const position = replay?.position ?? timeline.length;
-  const members = new Map<string, HiveMember & { status: Status | null }>();
-  const board: (Extract<HiveEvent["change"], { kind: "post" }> & { id: string })[] = [];
+  const members = new Map<string, HiveMemberSnapshot>();
+  const board: HiveBoardPost[] = [];
   for (let i = 0; i < position; i++) {
-    const change = timeline[i]?.change;
-    if (!change) break;
+    const entry = timeline[i];
+    const change = entry?.change;
+    if (!change || !entry) break;
     if (change.kind === "status") {
-      for (const m of change.members) members.set(m.id, { ...m, status: change.status });
-    } else {
-      if (change.kind === "post") board.push({ ...change, id: timeline[i]!.id });
-      if (change.from)
-        members.set(change.from.id, {
-          ...change.from,
-          status: change.kind === "tool" && change.waiting ? "waiting" : "running",
+      for (const m of change.members) {
+        const prev = members.get(m.id);
+        members.set(m.id, {
+          ...prev,
+          ...m,
+          status: change.status,
+          lastActiveAt: entry.at,
         });
+      }
+    } else {
+      if (change.kind === "post") {
+        const seq = board.length + 1;
+        board.push({ ...change, id: entry.id, seq, at: entry.at });
+        if (change.from) {
+          const prev = members.get(change.from.id);
+          members.set(change.from.id, {
+            ...prev,
+            ...change.from,
+            status: "running",
+            lastPostSeq: seq,
+            lastPostText: change.text,
+            lastActiveAt: entry.at,
+          });
+        }
+      } else if (change.from) {
+        const prev = members.get(change.from.id);
+        members.set(change.from.id, {
+          ...prev,
+          ...change.from,
+          status: change.waiting ? "waiting" : "running",
+          activity: change.title,
+          lastActiveAt: entry.at,
+        });
+      }
     }
   }
   return {
@@ -213,5 +411,191 @@ export function hiveFrame(live: readonly HiveEvent[], replay: HiveReplay) {
     members: [...members.values()],
     board,
     selected: timeline[position - 1],
+  };
+}
+
+export function buildSwarmOverviewModel(
+  frame: ReturnType<typeof hiveFrame>,
+  plan?: SwarmPlan | null,
+  fallbackLabels?: {
+    executionTitle?: string;
+    executionGoal?: string;
+    verificationTitle?: string;
+    verificationGoal?: string;
+    activeTitle?: string;
+    doneTitle?: string;
+  },
+): SwarmOverviewModel {
+  const enrichedMembers: HiveMemberSnapshot[] = frame.members.map((member) => {
+    const planTask = plan?.tasks[handle(member.name)];
+    return {
+      ...member,
+      task: planTask ?? member.task,
+    };
+  });
+
+  const done = enrichedMembers.filter((m) => isSettledStatus(m.status));
+  const running = enrichedMembers.filter((m) => isWorkingStatus(m.status));
+  const standingBy = enrichedMembers.filter(
+    (m) => !isSettledStatus(m.status) && !isWorkingStatus(m.status),
+  );
+  const doneCount = done.filter((m) => m.status === "completed").length;
+  const totalCount = enrichedMembers.length;
+
+  const threads: SwarmWorkstreamGroup[] = [];
+  if (plan?.threads.length) {
+    const assigned = new Set<string>();
+    for (const thread of plan.threads) {
+      const taskSet = new Set(thread.tasks.map(handle));
+      const matched = enrichedMembers.filter((m) => {
+        const h = handle(m.name);
+        if (taskSet.has(h)) {
+          assigned.add(m.id);
+          return true;
+        }
+        return false;
+      });
+      const groupDone = matched.filter((m) => m.status === "completed").length;
+      const groupActive = matched.some((m) => isWorkingStatus(m.status));
+      const groupTotal = Math.max(matched.length, thread.tasks.length);
+      const status: SwarmWorkstreamGroup["status"] =
+        groupTotal > 0 && groupDone >= groupTotal
+          ? "done"
+          : groupActive || groupDone > 0
+            ? "moving"
+            : "not_started";
+      const activeMember = matched.find((m) => isWorkingStatus(m.status));
+      threads.push({
+        id: thread.id,
+        title: thread.title,
+        goal: thread.goal,
+        members: matched,
+        doneCount: groupDone,
+        totalCount: groupTotal,
+        status,
+        nowActivity: activeMember?.activity ?? activeMember?.task,
+      });
+    }
+    const unassigned = enrichedMembers.filter((m) => !assigned.has(m.id));
+    if (unassigned.length > 0) {
+      const groupDone = unassigned.filter((m) => m.status === "completed").length;
+      const groupActive = unassigned.some((m) => isWorkingStatus(m.status));
+      threads.push({
+        id: "other",
+        title: fallbackLabels?.executionTitle ?? "",
+        goal: fallbackLabels?.executionGoal ?? "",
+        members: unassigned,
+        doneCount: groupDone,
+        totalCount: unassigned.length,
+        status:
+          groupDone === unassigned.length
+            ? "done"
+            : groupActive || groupDone > 0
+              ? "moving"
+              : "not_started",
+        nowActivity: unassigned.find((m) => isWorkingStatus(m.status))?.activity,
+      });
+    }
+  } else if (enrichedMembers.length > 0) {
+    // Fallback grouping when no plan.json is present: separate verifiers from execution workers if both exist,
+    // otherwise group into Active vs Finished.
+    const verifiers = enrichedMembers.filter((m) => verifier(m));
+    const builders = enrichedMembers.filter((m) => !verifier(m));
+    if (verifiers.length > 0 && builders.length > 0) {
+      const buildDone = builders.filter((m) => m.status === "completed").length;
+      const buildActive = builders.some((m) => isWorkingStatus(m.status));
+      threads.push({
+        id: "execution",
+        title: fallbackLabels?.executionTitle ?? "",
+        goal: fallbackLabels?.executionGoal ?? "",
+        members: builders,
+        doneCount: buildDone,
+        totalCount: builders.length,
+        status:
+          buildDone === builders.length
+            ? "done"
+            : buildActive || buildDone > 0
+              ? "moving"
+              : "not_started",
+        nowActivity: builders.find((m) => isWorkingStatus(m.status))?.activity ?? builders[0]?.task,
+      });
+
+      const verifyDone = verifiers.filter((m) => m.status === "completed").length;
+      const verifyActive = verifiers.some((m) => isWorkingStatus(m.status));
+      threads.push({
+        id: "verification",
+        title: fallbackLabels?.verificationTitle ?? "",
+        goal: fallbackLabels?.verificationGoal ?? "",
+        members: verifiers,
+        doneCount: verifyDone,
+        totalCount: verifiers.length,
+        status:
+          verifyDone === verifiers.length
+            ? "done"
+            : verifyActive || verifyDone > 0
+              ? "moving"
+              : "not_started",
+        nowActivity:
+          verifiers.find((m) => isWorkingStatus(m.status))?.activity ?? verifiers[0]?.task,
+      });
+    } else {
+      const activeRows = enrichedMembers.filter((m) => !isSettledStatus(m.status));
+      const finishedRows = done;
+      if (activeRows.length > 0 || finishedRows.length === 0) {
+        threads.push({
+          id: "active",
+          title: fallbackLabels?.activeTitle ?? "",
+          goal: fallbackLabels?.executionGoal ?? "",
+          members: activeRows,
+          doneCount: 0,
+          totalCount: activeRows.length,
+          status: activeRows.some((m) => isWorkingStatus(m.status)) ? "moving" : "not_started",
+          nowActivity:
+            activeRows.find((m) => isWorkingStatus(m.status))?.activity ?? activeRows[0]?.task,
+        });
+      }
+      if (finishedRows.length > 0) {
+        threads.push({
+          id: "finished",
+          title: fallbackLabels?.doneTitle ?? "",
+          goal: "",
+          members: finishedRows,
+          doneCount: finishedRows.filter((m) => m.status === "completed").length,
+          totalCount: finishedRows.length,
+          status: "done",
+        });
+      }
+    }
+  }
+
+  const coordinatorLastPost =
+    frame.board.findLast((p) => p.from === null) ?? frame.board.at(-1) ?? null;
+
+  const firstAt = frame.timeline[0]?.at ?? 0;
+  const lastAt = frame.timeline[Math.max(0, frame.position - 1)]?.at ?? firstAt;
+  const durationMs = Math.max(0, lastAt - firstAt);
+
+  const isStarting =
+    frame.timeline.length === 0 ||
+    (frame.board.length === 0 &&
+      running.length === 0 &&
+      done.length === 0 &&
+      !plan?.goalTitle &&
+      !plan?.threads.length);
+
+  return {
+    isStarting,
+    title: plan?.title,
+    goalTitle: plan?.goalTitle ?? plan?.title,
+    goalLine: plan?.goalLine,
+    running,
+    standingBy,
+    done,
+    doneCount,
+    totalCount,
+    openThreadsCount: threads.filter((t) => t.status !== "done").length,
+    threads,
+    coordinatorLastPost,
+    durationMs,
   };
 }

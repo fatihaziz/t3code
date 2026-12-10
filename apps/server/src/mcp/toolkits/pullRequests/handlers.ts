@@ -1504,7 +1504,7 @@ const make = Effect.gen(function* () {
             ...(input.check === undefined ? {} : { check: input.check }),
           })
           .pipe(Effect.mapError(forgeFailure));
-        if (Option.isNone(tokenSaverOption)) {
+        if (Option.isNone(tokenSaverOption) || !TokenSaverService.hasEligibleCiLogs(checks)) {
           return { ...identityOf(target), checks };
         }
         const scope = yield* McpInvocationContext.McpInvocationContext;

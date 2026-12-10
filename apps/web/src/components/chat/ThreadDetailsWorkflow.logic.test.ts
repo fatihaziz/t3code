@@ -13,6 +13,7 @@ import {
   formatTokenSavingsAmount,
   resolveStageProgressSteps,
   resolveTokenSaverDisplay,
+  resolveWorkflowDisplayRound,
   resolveWorkflowDisplayState,
 } from "./ThreadDetailsWorkflow.logic";
 
@@ -92,6 +93,7 @@ describe("ThreadDetailsWorkflow.logic", () => {
     expect(display?.stage).toBe("BUILD");
     expect(display?.auto).toBe(true);
     expect(display?.repairRound).toBe(1);
+    expect(display?.displayRound).toBe(2);
     expect(display?.currentTask).toBe("ThreadDetailsWorkflow component wired to contracts");
     expect(display?.workerCounts).toEqual({ active: 1, completed: 1, blocked: 0, total: 2 });
     expect(display?.openCheckCount).toBe(1);
@@ -140,6 +142,7 @@ describe("ThreadDetailsWorkflow.logic", () => {
     expect(display?.stage).toBe("PROVE");
     expect(display?.auto).toBe(false);
     expect(display?.repairRound).toBe(2);
+    expect(display?.displayRound).toBe(3);
     expect(display?.openCheck?.id).toBe("T3");
     expect(display?.acceptanceChecks).toHaveLength(1);
   });
@@ -225,6 +228,15 @@ describe("ThreadDetailsWorkflow.logic", () => {
     expect(resolveTokenSaverDisplay({ accounting: null })).toEqual({
       kind: "empty",
     });
+  });
+
+  it("maps 0-based repairRound to 1-based displayRound so Round 0 is never shown", () => {
+    expect(resolveWorkflowDisplayRound(0)).toBe(1);
+    expect(resolveWorkflowDisplayRound(1)).toBe(2);
+    expect(resolveWorkflowDisplayRound(2)).toBe(3);
+    expect(resolveWorkflowDisplayRound(1.9)).toBe(2);
+    expect(resolveWorkflowDisplayRound(-3)).toBe(1);
+    expect(resolveWorkflowDisplayRound(Number.NaN)).toBe(1);
   });
 
   it("formats token savings amounts consistently", () => {

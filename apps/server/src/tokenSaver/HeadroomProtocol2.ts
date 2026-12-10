@@ -12,6 +12,16 @@ export function newOccurrenceUuid(): string {
 const HEADROOM_PROTOCOL_VERSION = 2 as const;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const PROBE_TIMEOUT_MS = 5_000;
+const CONTROL_CHAR_TEST_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_CHAR_REPLACE_RE = /[\u0000-\u001f\u007f]/g;
+const CCR_HASH_RE = /^[0-9a-f]{24}$/;
+const EMPTY_BUFFER = Buffer.alloc(0);
+
+function concatChunks(chunks: ReadonlyArray<Buffer>): Buffer {
+  if (chunks.length === 0) return EMPTY_BUFFER;
+  if (chunks.length === 1) return chunks[0]!;
+  return Buffer.concat(chunks);
+}
 
 export interface HeadroomBinaryConfig {
   /** Optional explicit binary path override (disables fallback when set). */
@@ -149,7 +159,7 @@ export function deterministicUuidV5(input: string): string {
 
 export function normalizeHeadroomSessionId(raw: string): string {
   // headroom.rs requires 1..=128 bytes with no control chars.
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "_");
+  const cleaned = CONTROL_CHAR_TEST_RE.test(raw) ? raw.replace(CONTROL_CHAR_REPLACE_RE, "_") : raw;
   if (cleaned.length > 0 && cleaned.length <= 128) {
     return cleaned;
   }
@@ -157,7 +167,7 @@ export function normalizeHeadroomSessionId(raw: string): string {
 }
 
 export function isValidCcrHash(hash: string): boolean {
-  return /^[0-9a-f]{24}$/.test(hash);
+  return hash.length === 24 && CCR_HASH_RE.test(hash);
 }
 
 function executableName(): string {
@@ -189,7 +199,7 @@ function spawnHeadroom(
 
     let child;
     try {
-      child = NodeChildProcess.spawn(binaryPath, [...args], {
+      child = NodeChildProcess.spawn(binaryPath, args as string[], {
         env,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
@@ -197,8 +207,8 @@ function spawnHeadroom(
     } catch (error) {
       resolve({
         exitCode: null,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
+        stdout: EMPTY_BUFFER,
+        stderr: EMPTY_BUFFER,
         spawnError: error instanceof Error ? error : new Error(String(error)),
       });
       return;
@@ -211,8 +221,8 @@ function spawnHeadroom(
       child.kill();
       resolve({
         exitCode: null,
-        stdout: Buffer.concat(stdoutChunks),
-        stderr: Buffer.concat(stderrChunks),
+        stdout: concatChunks(stdoutChunks),
+        stderr: concatChunks(stderrChunks),
         timedOut: true,
       });
     }, timeoutMs);
@@ -229,8 +239,8 @@ function spawnHeadroom(
       clearTimeout(timer);
       resolve({
         exitCode: null,
-        stdout: Buffer.concat(stdoutChunks),
-        stderr: Buffer.concat(stderrChunks),
+        stdout: concatChunks(stdoutChunks),
+        stderr: concatChunks(stderrChunks),
         spawnError: error,
       });
     });
@@ -240,8 +250,8 @@ function spawnHeadroom(
       clearTimeout(timer);
       resolve({
         exitCode,
-        stdout: Buffer.concat(stdoutChunks),
-        stderr: Buffer.concat(stderrChunks),
+        stdout: concatChunks(stdoutChunks),
+        stderr: concatChunks(stderrChunks),
       });
     });
 
@@ -376,13 +386,20 @@ export async function resolveHeadroomBinary(
 export class HeadroomProtocol2Client {
   readonly #config: HeadroomBinaryConfig;
   #cachedResolution: Promise<HeadroomResolution> | undefined;
+  #cachedEnv: NodeJS.ProcessEnv | undefined;
 
   constructor(config: HeadroomBinaryConfig = {}) {
     this.#config = config;
   }
 
   private env(): NodeJS.ProcessEnv {
-    return buildChildEnv(this.#config.stateDir);
+    if (this.#config.stateDir !== undefined) {
+      if (this.#cachedEnv === undefined) {
+        this.#cachedEnv = buildChildEnv(this.#config.stateDir);
+      }
+      return this.#cachedEnv;
+    }
+    return buildChildEnv(undefined);
   }
 
   private timeoutMs(): number {
