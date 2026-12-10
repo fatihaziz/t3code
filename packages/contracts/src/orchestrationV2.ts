@@ -51,6 +51,12 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { GuestShareRoute, PendingGuestConnection, ThreadGuestShare } from "./guestShare.ts";
+import {
+  ThreadWorkflowActorRole,
+  ThreadWorkflowPhaseOperation,
+  ThreadWorkflowState,
+  ThreadWorkflowSummary,
+} from "./workflow.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -611,6 +617,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
+  workflowState: Schema.optional(Schema.NullOr(ThreadWorkflowState)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2419,6 +2426,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.model-selection-updated",
       "thread.provider-switched",
       "thread.guest-share-updated",
+      "thread.workflow-phase-updated",
     ]),
     payload: OrchestrationV2AppThread,
   }),
@@ -2654,6 +2662,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   pendingGuestConnection: Schema.optional(PendingGuestConnection),
+  workflow: Schema.optional(Schema.NullOr(ThreadWorkflowSummary)),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
@@ -2748,6 +2757,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingGuestMessageCount: OrchestrationV2ThreadShell.fields.pendingGuestMessageCount,
   pendingGuestConnection: OrchestrationV2ThreadShell.fields.pendingGuestConnection,
+  workflow: OrchestrationV2ThreadShell.fields.workflow,
   latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
   latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),
   latestUserAuthoredMessageAt: OrchestrationV2ThreadShell.fields.latestUserAuthoredMessageAt,
@@ -3542,6 +3552,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.model-selection-updated",
       "thread.provider-switched",
       "thread.guest-share-updated",
+      "thread.workflow-phase-updated",
     ]),
     payload: OrchestrationV2AppThreadJson,
   }),
@@ -3745,6 +3756,14 @@ export const OrchestrationV2Command = Schema.Union([
     expectedShareId: Schema.optionalKey(GuestShareId),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.workflow-phase"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    actorRunId: Schema.optional(RunId),
+    actorRole: Schema.optional(ThreadWorkflowActorRole),
+    operation: ThreadWorkflowPhaseOperation,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-message.dismiss"),

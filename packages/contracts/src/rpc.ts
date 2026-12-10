@@ -438,6 +438,7 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
+import { TokenSaverThreadStatsInput, TokenSaverThreadStatsResult } from "./tokenSaver.ts";
 import {
   UsagePricing,
   UsageQuotaHistory,
@@ -688,6 +689,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  tokenSaverGetThreadStats: "tokenSaver.getThreadStats",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1326,6 +1328,12 @@ const WsServerGetUsageQuotaHistoryRpc = Rpc.make(WS_METHODS.serverGetUsageQuotaH
 const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
   payload: Schema.Struct({}),
   success: UsagePricing,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsTokenSaverGetThreadStatsRpc = Rpc.make(WS_METHODS.tokenSaverGetThreadStats, {
+  payload: TokenSaverThreadStatsInput,
+  success: TokenSaverThreadStatsResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2977,4 +2985,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsTokenSaverGetThreadStatsRpc,
 ).middleware(RpcScopeAuthorization);

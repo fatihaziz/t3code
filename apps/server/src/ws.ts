@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  unavailableTokenSaverAccounting,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -301,6 +302,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as TokenSaverService from "./tokenSaver/TokenSaverService.ts";
 import * as UsageQuotaHistoryService from "./usage/UsageQuotaHistoryService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -2098,6 +2100,7 @@ export const layerWsRpc = (
               Effect.orElseSucceed(() => null),
             );
       const usage = yield* UsageService.UsageService;
+      const tokenSaverOption = yield* Effect.serviceOption(TokenSaverService.TokenSaverService);
       const usageQuotaHistory = yield* UsageQuotaHistoryService.UsageQuotaHistoryService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -3720,6 +3723,17 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverGetUsageQuotaHistory]: (input) => usageQuotaHistory.getHistory(input),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+        [WS_METHODS.tokenSaverGetThreadStats]: (input) =>
+          Option.isSome(tokenSaverOption)
+            ? tokenSaverOption.value
+                .getThreadStats(input.threadId)
+                .pipe(Effect.map((accounting) => ({ threadId: input.threadId, accounting })))
+            : Effect.succeed({
+                threadId: input.threadId,
+                accounting: unavailableTokenSaverAccounting(
+                  "TokenSaver service is not configured in this environment.",
+                ),
+              }),
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4739,6 +4753,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const tokenSaverOption = yield* Effect.serviceOption(TokenSaverService.TokenSaverService);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4851,6 +4866,11 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Option.isSome(tokenSaverOption)
+                  ? Layer.succeed(TokenSaverService.TokenSaverService, tokenSaverOption.value)
+                  : Layer.empty,
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

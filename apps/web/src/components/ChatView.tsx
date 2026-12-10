@@ -336,6 +336,7 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
+import { useThreadTokenSaverStats } from "../state/tokenSaver";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
@@ -381,6 +382,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import { ThreadWorkflowStatusBar } from "./chat/ThreadDetailsWorkflow";
 import { SwarmHive } from "./chat/SwarmHive";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -703,6 +705,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const threadTokenSaver = useThreadTokenSaverStats(
+    routeThreadDetailRef?.environmentId ?? null,
+    routeThreadDetailRef?.threadId ?? null,
+  );
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
     (row) => row.item.deferredWork?.deferredTurn === true,
   );
@@ -4624,6 +4630,14 @@ export default function ChatView(props: ChatViewProps) {
                                 />
                               </div>
                             )}
+                            {isServerThread && !embedded ? (
+                              <ThreadWorkflowStatusBar
+                                workflowState={serverProjection?.thread.workflowState ?? null}
+                                tokenSaver={threadTokenSaver.accounting}
+                                tokenSaverPending={threadTokenSaver.isPending}
+                                tokenSaverError={threadTokenSaver.error}
+                              />
+                            ) : null}
                           </div>
                         </div>
                       </ComposerSurface.Shell>
@@ -4735,6 +4749,10 @@ export default function ChatView(props: ChatViewProps) {
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}
+                  workflowState={serverProjection?.thread.workflowState ?? null}
+                  tokenSaver={threadTokenSaver.accounting}
+                  tokenSaverPending={threadTokenSaver.isPending}
+                  tokenSaverError={threadTokenSaver.error}
                 />
 
                 <PullRequestThreadDialogHost

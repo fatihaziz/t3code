@@ -146,6 +146,8 @@ import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 import Migration0134 from "./Migrations/134_PendingGuestConnections.ts";
 import Migration0135 from "./Migrations/135_UsageQuotaSnapshots.ts";
+import Migration0136 from "./Migrations/136_ThreadWorkflowPhase.ts";
+import Migration0137 from "./Migrations/137_TokenSaverHashOwners.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -284,6 +286,8 @@ const migrationEntries = [
   [133, "StripStoredToolOutputImageBytes", Migration0133],
   [134, "PendingGuestConnections", Migration0134],
   [135, "UsageQuotaSnapshots", Migration0135],
+  [136, "ThreadWorkflowPhase", Migration0136],
+  [137, "TokenSaverHashOwners", Migration0137],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

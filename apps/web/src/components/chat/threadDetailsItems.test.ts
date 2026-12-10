@@ -27,6 +27,7 @@ describe("thread details items", () => {
       }),
     ).toEqual([
       "relationships",
+      "workflow",
       "tasks",
       "usage",
       "context",
