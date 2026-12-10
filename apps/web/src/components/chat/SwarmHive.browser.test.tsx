@@ -1,116 +1,163 @@
 import styles from "./hive.module.css";
 import { ThreadId } from "@t3tools/contracts";
-import { it, expect, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import appCss from "../../index.css?inline";
 import { render } from "../../../test/render";
 import { HiveTimeline } from "./SwarmHive";
-import type { HiveEvent } from "./swarmHiveModel";
+import type { HiveEvent, SwarmPlan } from "./swarmHiveModel";
 
-it("keeps a keyboard-selected frame while new posts arrive, then opens the worker from Live", async () => {
+it("renders Overview, Board, Members, and Graph (Hive + Mentions) with replay freeze and hex inspection", async () => {
   using stack = new DisposableStack();
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
-  const worker = {
-    id: "worker",
-    name: "@worker",
+
+  const recon = {
+    id: "recon",
+    name: "@recon",
     role: "worker",
-    threadId: ThreadId.make("worker"),
+    threadId: ThreadId.make("recon"),
   };
-  const verifier = {
-    id: "review",
-    name: "@qa",
+  const porter = {
+    id: "porter",
+    name: "@porter",
+    role: "worker",
+    threadId: ThreadId.make("porter"),
+  };
+  const qa = {
+    id: "verifier",
+    name: "@verifier",
     role: "verifier",
-    threadId: ThreadId.make("review"),
+    threadId: ThreadId.make("verifier"),
   };
+
+  const plan: SwarmPlan = {
+    title: "OMP upstream update & patch port",
+    goalTitle: "Update OMP with Ultra provider and patches",
+    goalLine: "Port active mods onto latest upstream OMP, verify, then activate.",
+    tasks: {
+      recon: "Fetch upstream tag and classify active Tier A mods",
+      porter: "Port mods, build native addon, stage release",
+      verifier: "Verify staged release, contract tests, and health",
+    },
+    threads: [
+      {
+        id: "t-port",
+        title: "Upstream recon and patch port",
+        goal: "Isolate latest upstream release with Google AI Ultra and port all active mods.",
+        tasks: ["recon", "porter"],
+      },
+      {
+        id: "t-verify",
+        title: "Pre-activation verification",
+        goal: "Prove staged snapshot contracts, native build and extension health before cutover.",
+        tasks: ["verifier"],
+      },
+    ],
+  };
+
   const events: HiveEvent[] = [
-    { id: "w", at: 1, change: { kind: "status", members: [worker], status: "running" } },
-    { id: "v", at: 2, change: { kind: "status", members: [verifier], status: "running" } },
+    { id: "s1", at: 1_000, change: { kind: "status", members: [recon], status: "running" } },
+    { id: "s2", at: 2_000, change: { kind: "status", members: [porter], status: "waiting" } },
+    { id: "s3", at: 3_000, change: { kind: "status", members: [qa], status: "waiting" } },
     {
-      id: "post",
-      at: 3,
+      id: "t1",
+      at: 4_000,
+      change: {
+        kind: "tool",
+        from: recon,
+        title: "List worktrees and active commits",
+        waiting: false,
+      },
+    },
+    {
+      id: "p1",
+      at: 5_000,
       change: {
         kind: "post",
-        from: verifier,
-        mentions: ["worker"],
+        from: null,
+        mentions: ["recon", "porter"],
         channel: "main",
-        text: "@worker Changes requested.",
+        text: "@recon @porter Start upstream recon and patch port.",
+      },
+    },
+    {
+      id: "p2",
+      at: 6_000,
+      change: {
+        kind: "post",
+        from: qa,
+        mentions: ["porter"],
+        channel: "main",
+        text: "@porter Changes requested on native build.",
       },
     },
   ];
+
   const open = vi.fn();
-  const view = (live: HiveEvent[]) => (
+  const view = (live: HiveEvent[], defaultTab: "overview" | "graph" = "overview") => (
     <div className="max-w-2xl bg-background p-4 text-foreground">
-      <HiveTimeline live={live} onOpenWorker={open} />
+      <HiveTimeline live={live} plan={plan} defaultTab={defaultTab} onOpenWorker={open} />
     </div>
   );
+
+  // 1. Starting state
   await using screen = await render(view([]));
-  const offsets = () =>
-    [...screen.container.querySelectorAll(`.${styles.trace}`)].map((path) =>
-      Number(path.getAttribute("stroke-dashoffset")),
-    );
-  expect(offsets()).toEqual([100, 100, 100]);
+  await expect.element(screen.getByText("Your swarm is starting")).toBeVisible();
+
+  // 2. Active Overview state
   await screen.rerender(view(events));
-  expect(offsets()).toEqual([100, 100, 100]);
-  const route = screen.container.querySelector(`.${styles.routes} path[marker-end]`);
-  expect(route?.getBoundingClientRect().width).toBeGreaterThan(0);
-  await screen.getByRole("button", { name: "Network", exact: true }).click();
-  await expect.element(screen.getByRole("button", { name: /@worker/ })).toBeVisible();
-  await screen.getByRole("button", { name: /Message board/ }).click();
+  await expect
+    .element(screen.getByText("Update OMP with Ultra provider and patches"))
+    .toBeVisible();
+  await expect.element(screen.getByText("Upstream recon and patch port")).toBeVisible();
+  await expect.element(screen.getByText("Pre-activation verification")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/swarm-overview.png" });
+
+  // 3. Board tab + search & verifier filter
+  await screen.getByRole("button", { name: /^Board/ }).click();
+  await expect.element(screen.getByText(/Changes requested on native build/)).toBeVisible();
+  await expect.element(screen.getByText("Verifier finding")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/swarm-board.png" });
+
+  // 4. Members tab (grouped Active / Standing by)
+  await screen.getByRole("button", { name: /^Members/ }).click();
+  await expect.element(screen.getByText("Working").first()).toBeVisible();
+  await expect.element(screen.getByText(/Standing by/i)).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/swarm-members.png" });
+
+  // 5. Graph tab -> Hive hex click-to-inspect + replay freeze
+  await screen.getByRole("button", { name: /^Graph/ }).click();
+  const hex = screen.container.querySelector('[data-hive-hex="t-port"]') as HTMLElement;
+  expect(hex).not.toBeNull();
+  hex.click();
+  await expect.element(screen.getByText("0 of 2 done")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/swarm-graph-hive.png" });
+
+  // 6. Mentions mode toggle
+  await screen.getByRole("button", { name: "Mentions", exact: true }).click();
+  await expect.element(screen.getByText("@mention, width = count")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/swarm-graph-mentions.png" });
+
+  // 7. Replay freeze via keyboard on timeline slider
   const slider = screen.getByRole("slider", { name: "Swarm timeline" });
   (slider.element() as HTMLInputElement).focus();
   await userEvent.keyboard("{ArrowLeft}");
-  await expect.element(screen.getByText("Verifier finding")).not.toBeInTheDocument();
   await screen.rerender(
     view([
       ...events,
-      { id: "finish", at: 4, change: { kind: "status", members: [worker], status: "completed" } },
+      { id: "done", at: 7_000, change: { kind: "status", members: [recon], status: "completed" } },
     ]),
   );
-  await expect.element(screen.getByRole("status")).toHaveTextContent("2 / 3");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("5 / 6");
   await screen.getByRole("button", { name: "Live" }).click();
-  await expect.element(screen.getByRole("status")).toHaveTextContent("4 / 4");
-  await expect.element(screen.getByText("@worker Changes requested.")).toBeVisible();
-  await screen.getByRole("button", { name: "Hive", exact: true }).click();
-  expect(offsets()).toEqual([50, 50, 50]);
-  const trace = screen.container.querySelector(`.${styles.queen} .${styles.trace}`)!;
-  const midway = async (from: number, to: number) => {
-    const transition = trace
-      .getAnimations()
-      .find(
-        (animation) =>
-          animation instanceof CSSTransition &&
-          animation.transitionProperty === "stroke-dashoffset",
-      );
-    expect(transition).toBeDefined();
-    transition!.pause();
-    transition!.currentTime = Number(transition!.effect!.getTiming().duration) / 2;
-    const offset = Number.parseFloat(getComputedStyle(trace).strokeDashoffset);
-    expect(offset).toBeGreaterThan(Math.min(from, to));
-    expect(offset).toBeLessThan(Math.max(from, to));
-    transition!.finish();
-    await transition!.finished;
-  };
-  await midway(100, 50);
-  await page.screenshot({ path: "__screenshots__/swarm-hive-live.png" });
-  await screen.getByRole("button", { name: /@worker.*Done/ }).click();
-  expect(open).toHaveBeenCalledWith(worker.threadId, "primary");
-  await screen.rerender(
-    view([
-      ...events,
-      {
-        id: "all-done",
-        at: 5,
-        change: { kind: "status", members: [worker, verifier], status: "completed" },
-      },
-    ]),
-  );
-  expect(offsets()).toEqual([0, 0, 0]);
-  await midway(50, 0);
-  await screen.getByRole("button", { name: "Previous" }).click();
-  await midway(0, 100);
+  await expect.element(screen.getByRole("status")).toHaveTextContent("7 / 7");
+
+  // 8. Clicking worker opens side thread
+  await screen.getByRole("button", { name: /recon/ }).first().click();
+  expect(open).toHaveBeenCalledWith(recon.threadId, "primary");
 });
 
 it("keeps a large swarm readable at desktop and phone widths", async () => {
@@ -142,7 +189,7 @@ it("keeps a large swarm readable at desktop and phone widths", async () => {
   await page.viewport(920, 600);
   await using screen = await render(
     <div style={{ maxWidth: "860px", padding: "12px" }}>
-      <HiveTimeline live={live} onOpenWorker={() => {}} />
+      <HiveTimeline live={live} defaultTab="graph" onOpenWorker={() => {}} />
     </div>,
   );
   for (const [width, height] of [
@@ -151,9 +198,6 @@ it("keeps a large swarm readable at desktop and phone widths", async () => {
   ] as const) {
     await page.viewport(width, height);
     const graph = screen.container.querySelector(`.${styles.console}`)!;
-    await Promise.all(
-      graph.getAnimations({ subtree: true }).map((animation) => animation.finished),
-    );
     expect(graph.scrollWidth).toBeLessThanOrEqual(graph.clientWidth + 1);
     await expect.element(screen.getByRole("button", { name: "Renderer · Running" })).toBeVisible();
     await page.screenshot({ path: `__screenshots__/hive-comb-${width}.png`, element: graph });
