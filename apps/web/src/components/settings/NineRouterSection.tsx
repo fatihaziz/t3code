@@ -3,6 +3,7 @@ import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
   CheckIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   FolderIcon,
   PlayIcon,
@@ -216,6 +217,15 @@ function RouterPanel({ controls }: { controls: Controls }) {
           <Button
             variant="outline"
             size="compact"
+            disabled={busy || !state?.installed}
+            onClick={() => void run("update")}
+          >
+            <DownloadIcon />
+            <T>Update</T>
+          </Button>
+          <Button
+            variant="outline"
+            size="compact"
             disabled={busy || !state?.running}
             onClick={() => void run("stop")}
           >
@@ -241,6 +251,9 @@ function RouterPanel({ controls }: { controls: Controls }) {
             <T>Refresh</T>
           </Button>
         </div>
+        {result?.message && !failure && (
+          <p className="text-xs text-muted-foreground">{result.message}</p>
+        )}
         <p className="text-xs text-muted-foreground">
           <T>Starts automatically when T3 Code opens.</T>
         </p>

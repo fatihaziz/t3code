@@ -25,6 +25,7 @@ it("shows the launcher failure, retries startup, and follows the verified proces
       status: { ...state, running, authenticated: running, healthy: running },
       busy: false,
       error: action === "status" ? failure : null,
+      message: action === "update" ? "No staged release" : null,
     };
   });
   const logs = vi.fn(async () => ["Launcher ready"]);
@@ -57,6 +58,9 @@ it("shows the launcher failure, retries startup, and follows the verified proces
   await expect.element(screen.getByText("Launcher ready")).toBeVisible();
   await screen.getByRole("button", { name: "Stop", exact: true }).click();
   await expect.element(screen.getByRole("status")).toHaveTextContent("Stopped");
+  await screen.getByRole("button", { name: "Update", exact: true }).click();
+  await expect.element(screen.getByText("No staged release")).toBeVisible();
+  expect(run).toHaveBeenCalledWith("update");
   await userEvent.keyboard("{Escape}");
   await expect.element(screen).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();

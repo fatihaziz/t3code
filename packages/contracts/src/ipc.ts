@@ -358,7 +358,14 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
-export const NineRouterAction = Schema.Literals(["status", "start", "restart", "stop", "verify"]);
+export const NineRouterAction = Schema.Literals([
+  "status",
+  "start",
+  "restart",
+  "stop",
+  "verify",
+  "update",
+]);
 export type NineRouterAction = typeof NineRouterAction.Type;
 export const NineRouterStatus = Schema.Struct({
   version: Schema.NullOr(Schema.String),
@@ -374,6 +381,7 @@ export const NineRouterResult = Schema.Struct({
   status: Schema.NullOr(NineRouterStatus),
   error: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type NineRouterResult = typeof NineRouterResult.Type;
 

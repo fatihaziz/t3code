@@ -17,6 +17,17 @@ const decodeError = Schema.decodeUnknownOption(
 const decodeLogs = Schema.decodeUnknownSync(Schema.Struct({ lines: Schema.Array(Schema.String) }));
 let busy = false;
 let lastError: string | null = null;
+let lastMessage: string | null = null;
+
+function actionMessage(payload: unknown) {
+  if (typeof payload !== "object" || payload === null) return null;
+  const value = payload as Record<string, unknown>;
+  if (typeof value.message === "string") return value.message;
+  if (value.updated === true && typeof value.version === "string") {
+    return `Updated to v${value.version}`;
+  }
+  return null;
+}
 
 async function invoke(command: NineRouterAction | "logs"): Promise<unknown> {
   const args = [script, command, "--vault", vault];
@@ -48,9 +59,10 @@ export async function runNineRouter(action: NineRouterAction): Promise<NineRoute
   if (action !== "status" && !busy) {
     busy = true;
     try {
-      await invoke(action);
+      lastMessage = actionMessage(await invoke(action));
       lastError = null;
     } catch (error) {
+      lastMessage = null;
       lastError = message(error);
     } finally {
       busy = false;
@@ -58,9 +70,9 @@ export async function runNineRouter(action: NineRouterAction): Promise<NineRoute
   }
   try {
     const status = decodeStatus(await invoke("status"));
-    return { status, error: lastError, busy };
+    return { status, error: lastError, busy, message: lastMessage };
   } catch (error) {
-    return { status: null, error: message(error), busy };
+    return { status: null, error: message(error), busy, message: lastMessage };
   }
 }
 
