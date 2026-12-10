@@ -1,6 +1,10 @@
 import type {
   ProviderConsumeResetCreditInput,
+  QuotaModelTokenEfficiency,
+  QuotaModelTokenEfficiencyUnavailableReason,
   QuotaTokenEfficiency,
+  QuotaTokenEfficiencyComparison,
+  QuotaTokenEfficiencyNotComparableReason,
   QuotaTokenEfficiencyUnavailableReason,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
@@ -9,6 +13,7 @@ import type {
 import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { formatDeltaPercent } from "./usageFormat.ts";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
@@ -252,6 +257,17 @@ export const QUOTA_TOKEN_EFFICIENCY_TOOLTIP = msg(
   "Tokens recorded by T3 in this window divided by the quota percentage used. Excludes usage outside T3; not a measured quota capacity.",
 );
 
+/** @public */
+export const QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL = msg("So far");
+
+/** @public */
+export const QUOTA_TOKEN_EFFICIENCY_PARTIAL_COMPARE_LABEL = msg("So far vs previous full cycle");
+
+/** @public */
+export const QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP = msg(
+  "Change in tokens recorded by T3 per quota percent compared to the previous cycle. It may reflect changes in usage mix or outside-T3 usage and is not proof the provider changed capacity.",
+);
+
 const QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_REASONS: Readonly<
   Record<QuotaTokenEfficiencyUnavailableReason, string>
 > = {
@@ -261,6 +277,28 @@ const QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_REASONS: Readonly<
   tokens_missing: msg("Token records unavailable"),
   account_mismatch: msg("Account identity mismatch"),
   usage_outside_t3: msg("Usage outside T3 likely"),
+};
+
+const QUOTA_MODEL_TOKEN_EFFICIENCY_REASONS: Readonly<
+  Record<QuotaModelTokenEfficiencyUnavailableReason, string>
+> = {
+  mixed_usage: msg("Mixed usage"),
+  not_enough_history: msg("Not enough history"),
+  no_quota_pool: msg("No quota pool"),
+  account_mismatch: msg("Account identity mismatch"),
+  tokens_missing: msg("Token records unavailable"),
+};
+
+const QUOTA_EFFICIENCY_NOT_COMPARABLE_REASONS: Readonly<
+  Record<QuotaTokenEfficiencyNotComparableReason, string>
+> = {
+  no_previous_cycle: msg("No previous cycle to compare"),
+  incomplete_previous_cycle: msg("Previous cycle incomplete"),
+  scope_mismatch: msg("Different window or account scope"),
+  ...QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_REASONS,
+  mixed_usage: msg("Mixed usage"),
+  not_enough_history: msg("Not enough history"),
+  no_quota_pool: msg("No quota pool"),
 };
 
 /** @public */
@@ -287,6 +325,15 @@ export type QuotaTokenEfficiencyDisplay =
       readonly tooltip: string;
     };
 
+function formatTokensPerPercentText(
+  formatted: NonNullable<ReturnType<typeof formatQuotaTokensPerPercent>>,
+  resolve: M,
+): string {
+  return formatted.unit === "M"
+    ? resolve(msg`~${{ value: formatted.value }}M tokens / 1%`)
+    : resolve(msg`~${{ value: formatted.value }}K tokens / 1%`);
+}
+
 /** @public */
 export function formatQuotaTokenEfficiencyDisplay(
   efficiency: QuotaTokenEfficiency,
@@ -311,10 +358,142 @@ export function formatQuotaTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const valueText =
-    formatted.unit === "M"
-      ? resolve(msg`~${{ value: formatted.value }}M tokens / 1%`)
-      : resolve(msg`~${{ value: formatted.value }}K tokens / 1%`);
+  const valueText = formatTokensPerPercentText(formatted, resolve);
+  return {
+    kind: "estimate",
+    label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),
+    valueText,
+    text: `${resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}: ${valueText}`,
+    tooltip,
+  };
+}
+
+/** @public */
+export function formatQuotaTokenEfficiencyNotComparableReason(
+  reason: QuotaTokenEfficiencyNotComparableReason,
+  resolve: M = mFallback,
+): string {
+  return resolve(QUOTA_EFFICIENCY_NOT_COMPARABLE_REASONS[reason]);
+}
+
+/** @public */
+export function formatQuotaEfficiencyAbsoluteDelta(
+  deltaTokensPerPercent: number,
+  locale?: string,
+  resolve: M = mFallback,
+): string {
+  if (!Number.isFinite(deltaTokensPerPercent) || deltaTokensPerPercent === 0) {
+    return resolve(msg("0 tokens / 1%"));
+  }
+  const formatted = formatQuotaTokensPerPercent(Math.abs(deltaTokensPerPercent), locale);
+  if (formatted === null) {
+    return resolve(msg("0 tokens / 1%"));
+  }
+  const sign = deltaTokensPerPercent > 0 ? "+" : "-";
+  return formatted.unit === "M"
+    ? resolve(msg`${{ sign }}${{ value: formatted.value }}M tokens / 1%`)
+    : resolve(msg`${{ sign }}${{ value: formatted.value }}K tokens / 1%`);
+}
+
+/** @public */
+export type QuotaTokenEfficiencyComparisonDisplay =
+  | {
+      readonly kind: "comparison";
+      readonly direction: "up" | "down" | "flat";
+      readonly deltaText: string;
+      readonly percentText: string | null;
+      readonly currentText: string;
+      readonly previousText: string;
+      readonly partial: boolean;
+      readonly scopeLabel: string | null;
+      readonly tooltip: string;
+    }
+  | {
+      readonly kind: "not_comparable";
+      readonly reasonText: string;
+      readonly tooltip: string;
+    };
+
+/** @public */
+export function formatQuotaTokenEfficiencyComparisonDisplay(
+  comparison: QuotaTokenEfficiencyComparison,
+  locale?: string,
+  resolve: M = mFallback,
+): QuotaTokenEfficiencyComparisonDisplay {
+  const tooltip = resolve(QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP);
+  if (comparison.kind === "not_comparable") {
+    return {
+      kind: "not_comparable",
+      reasonText: formatQuotaTokenEfficiencyNotComparableReason(comparison.reason, resolve),
+      tooltip,
+    };
+  }
+  const formatSide = (tokensPerPercent: number): string => {
+    const formatted = formatQuotaTokensPerPercent(tokensPerPercent, locale);
+    return formatted === null
+      ? resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL)
+      : formatTokensPerPercentText(formatted, resolve);
+  };
+  return {
+    kind: "comparison",
+    direction: comparison.direction,
+    deltaText: formatQuotaEfficiencyAbsoluteDelta(comparison.absoluteChange, locale, resolve),
+    percentText:
+      comparison.percentChange === null
+        ? null
+        : formatDeltaPercent(
+            comparison.percentChange,
+            locale === undefined ? undefined : { locale },
+          ),
+    currentText: formatSide(comparison.currentTokensPerPercent),
+    previousText: formatSide(comparison.previousTokensPerPercent),
+    partial: comparison.partial,
+    scopeLabel: comparison.partial ? resolve(QUOTA_TOKEN_EFFICIENCY_PARTIAL_COMPARE_LABEL) : null,
+    tooltip,
+  };
+}
+
+/** @public */
+export type QuotaModelTokenEfficiencyDisplay =
+  | {
+      readonly kind: "estimate";
+      readonly label: string;
+      readonly valueText: string;
+      readonly text: string;
+      readonly tooltip: string;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly label: string;
+      readonly reasonText: string;
+      readonly tooltip: string;
+    };
+
+/** @public */
+export function formatQuotaModelTokenEfficiencyDisplay(
+  efficiency: QuotaModelTokenEfficiency,
+  locale?: string,
+  resolve: M = mFallback,
+): QuotaModelTokenEfficiencyDisplay {
+  const tooltip = resolve(QUOTA_TOKEN_EFFICIENCY_TOOLTIP);
+  if (efficiency.kind === "unavailable") {
+    return {
+      kind: "unavailable",
+      label: resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL),
+      reasonText: resolve(QUOTA_MODEL_TOKEN_EFFICIENCY_REASONS[efficiency.reason]),
+      tooltip,
+    };
+  }
+  const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale);
+  if (formatted === null) {
+    return {
+      kind: "unavailable",
+      label: resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL),
+      reasonText: resolve(QUOTA_MODEL_TOKEN_EFFICIENCY_REASONS.not_enough_history),
+      tooltip,
+    };
+  }
+  const valueText = formatTokensPerPercentText(formatted, resolve);
   return {
     kind: "estimate",
     label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),

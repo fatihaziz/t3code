@@ -21,8 +21,10 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { compareQuotaTokenEfficiency } from "@t3tools/shared/usageQuotaEfficiency";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -419,6 +421,16 @@ describe("quotaEfficiencyAttribution", () => {
             reason: "below_min_percent",
           });
 
+          assert.deepStrictEqual(effPrimary?.comparison, {
+            kind: "comparison",
+            currentTokensPerPercent: 1_800_000,
+            previousTokensPerPercent: 200_000,
+            absoluteChange: 1_600_000,
+            percentChange: 800,
+            direction: "up",
+            partial: true,
+          });
+
           // Completed prior cycle used lastUsedPercent (15%) with 3M tokens => 200k tokens/1%.
           const closedCycle = enriched.cycles.find(
             (cycle) => cycle.windowId === "primary" && cycle.closedAt !== null,
@@ -432,17 +444,28 @@ describe("quotaEfficiencyAttribution", () => {
             windowStart: "2026-12-10T01:00:00.000Z",
             windowEnd: "2026-12-10T06:00:00.000Z",
           });
+          assert.deepStrictEqual(closedCycle?.comparison, {
+            kind: "not_comparable",
+            reason: "no_previous_cycle",
+          });
 
-          // Open cycle is incomplete -> incomplete_history.
+          // Open complete cycle mirrors live window estimate ("So far") + partial comparison vs prior cycle.
           const openCycle = enriched.cycles.find(
             (cycle) => cycle.windowId === "primary" && cycle.closedAt === null,
           );
-          assert.deepStrictEqual(openCycle?.tokenEfficiency, {
-            kind: "unavailable",
-            reason: "incomplete_history",
+          assert.deepStrictEqual(openCycle?.tokenEfficiency, effPrimary?.tokenEfficiency);
+          assert.deepStrictEqual(openCycle?.comparison, {
+            kind: "comparison",
+            currentTokensPerPercent: 1_800_000,
+            previousTokensPerPercent: 200_000,
+            absoluteChange: 1_600_000,
+            percentChange: 800,
+            direction: "up",
+            partial: true,
           });
 
-          // Closed partial cycle also returns incomplete_history.
+          // Closed partial cycle still returns incomplete_history, and the new 0% cycle after it
+          // reports incomplete_previous_cycle rather than comparing against an incomplete baseline.
           const partialClosedCycle = enriched.cycles.find(
             (cycle) => cycle.windowId === "partial-win" && cycle.closedAt !== null,
           );
@@ -450,6 +473,17 @@ describe("quotaEfficiencyAttribution", () => {
           assert.deepStrictEqual(partialClosedCycle?.tokenEfficiency, {
             kind: "unavailable",
             reason: "incomplete_history",
+          });
+          const partialOpenCycle = enriched.cycles.find(
+            (cycle) => cycle.windowId === "partial-win" && cycle.closedAt === null,
+          );
+          assert.deepStrictEqual(partialOpenCycle?.tokenEfficiency, {
+            kind: "unavailable",
+            reason: "below_min_percent",
+          });
+          assert.deepStrictEqual(partialOpenCycle?.comparison, {
+            kind: "not_comparable",
+            reason: "incomplete_previous_cycle",
           });
         } finally {
           yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));
@@ -1155,6 +1189,937 @@ describe("quotaEfficiencyAttribution", () => {
           assert.deepStrictEqual(findEff("provider:cursor-nokey", "totalPercentUsed"), {
             kind: "unavailable",
             reason: "tokens_missing",
+          });
+        } finally {
+          yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));
+        }
+      }),
+  );
+
+  it.effect(
+    "suppresses phantom rolling 0% cycles non-destructively and enforces cycle comparison isolation",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-quota-phantom-zero-")),
+        );
+        try {
+          yield* TestClock.setTime(Date.parse("2026-12-10T11:30:00Z"));
+          const agSessions = NodePath.join(home, "ag-main");
+          const codexSessions = NodePath.join(home, "codex-seq", "sessions", "2026", "12", "10");
+          yield* Effect.promise(() => NodeFSP.mkdir(agSessions, { recursive: true }));
+          yield* Effect.promise(() => NodeFSP.mkdir(codexSessions, { recursive: true }));
+
+          // Codex transcript tokens for closed C1 [00:00, 05:00) and closed C2 [05:00, 10:00)
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(codexSessions, "seq.jsonl"),
+              writeCodexLine({
+                timestamp: "2026-12-10T02:00:00Z",
+                model: "gpt-5.4",
+                turnId: "c1",
+                totalTokens: 1_000_000,
+              }) +
+                writeCodexLine({
+                  timestamp: "2026-12-10T07:00:00Z",
+                  model: "gpt-5.4",
+                  turnId: "c2",
+                  totalTokens: 3_000_000,
+                }),
+              "utf8",
+            ),
+          );
+
+          // Codex zero-baseline comparison: 2M tokens in live window after completed 0% cycle.
+          const codexZeroSessions = NodePath.join(
+            home,
+            "codex-zero",
+            "sessions",
+            "2026",
+            "12",
+            "10",
+          );
+          yield* Effect.promise(() => NodeFSP.mkdir(codexZeroSessions, { recursive: true }));
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(codexZeroSessions, "zero.jsonl"),
+              writeCodexLine({
+                timestamp: "2026-12-10T10:30:00Z",
+                model: "gpt-5.4",
+                turnId: "z-live",
+                totalTokens: 2_000_000,
+              }),
+              "utf8",
+            ),
+          );
+
+          const agId = ProviderInstanceId.make("ag-main");
+          const agLegacyId = ProviderInstanceId.make("ag-legacy");
+          const codexSeqId = ProviderInstanceId.make("codex-seq");
+          const codexZeroId = ProviderInstanceId.make("codex-zero");
+          const settings: Partial<ServerSettingsContract> = {
+            providerInstances: {
+              [agId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                usageAccess: "allowed",
+              },
+              [agLegacyId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                usageAccess: "allowed",
+                environment: [
+                  {
+                    name: "ANTIGRAVITY_DATA_DIR",
+                    value: NodePath.join(home, "ag-legacy"),
+                    sensitive: false,
+                  },
+                ],
+              },
+              [codexSeqId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                usageAccess: "allowed",
+                environment: [
+                  {
+                    name: "CODEX_HOME",
+                    value: NodePath.join(home, "codex-seq"),
+                    sensitive: false,
+                  },
+                ],
+              },
+              [codexZeroId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                usageAccess: "allowed",
+                environment: [
+                  {
+                    name: "CODEX_HOME",
+                    value: NodePath.join(home, "codex-zero"),
+                    sensitive: false,
+                  },
+                ],
+              },
+            },
+          };
+
+          const layer = buildAttributionLayer({ home, prefix: "state", settings });
+          const context = yield* Layer.build(layer);
+          const usage = yield* UsageService.make.pipe(Effect.provideContext(context));
+          const usageQuotaHistory = Context.get(
+            context,
+            UsageQuotaHistoryService.UsageQuotaHistoryService,
+          );
+          const serverSettings = Context.get(context, ServerSettings.ServerSettingsService);
+          const sql = Context.get(context, SqlClient.SqlClient);
+
+          // Simulate Antigravity 5h idle rolling resetAt = now + 5h advancing across 6 hourly polls.
+          for (let h = 1; h <= 6; h++) {
+            const observedIso = `2026-12-10T0${h}:00:00Z`;
+            const resetIso = `2026-12-10T0${h + 5}:00:00Z`
+              .replace("T010", "T10")
+              .replace("T011", "T11");
+            yield* usageQuotaHistory.recordProviderSnapshot(
+              makeProvider({
+                instanceId: "ag-main",
+                driver: "antigravity",
+                checkedAt: observedIso,
+                email: "ag@example.com",
+                windows: [
+                  {
+                    id: "gemini-5h",
+                    kind: "session",
+                    label: "Gemini 5-hour",
+                    usedPercent: 0,
+                    resetsAt: resetIso,
+                    windowDurationMins: 300,
+                  },
+                ],
+              }),
+              { nowMs: Date.parse(observedIso) },
+            );
+          }
+
+          // First spend transitions 0% -> 4% before resetAt arrives: MUST stay in the SAME cycle.
+          yield* usageQuotaHistory.recordProviderSnapshot(
+            makeProvider({
+              instanceId: "ag-main",
+              driver: "antigravity",
+              checkedAt: "2026-12-10T06:15:00Z",
+              email: "ag@example.com",
+              windows: [
+                {
+                  id: "gemini-5h",
+                  kind: "session",
+                  label: "Gemini 5-hour",
+                  usedPercent: 4,
+                  resetsAt: "2026-12-10T11:15:00Z",
+                  windowDurationMins: 300,
+                },
+              ],
+            }),
+            { nowMs: Date.parse("2026-12-10T06:15:00Z") },
+          );
+
+          const agHistory = yield* usageQuotaHistory.getHistory({
+            scopeTargetKey: "provider:ag-main",
+          });
+          assert.strictEqual(agHistory.cycles.length, 1);
+          assert.isNull(agHistory.cycles[0]?.closedAt);
+          assert.strictEqual(agHistory.cycles[0]?.peakUsedPercent, 4);
+
+          // Seed historical phantom 0% rows AND a real completed 0% cycle directly in SQLite.
+          yield* sql`
+            INSERT INTO usage_account_epochs (scope_target_key, epoch_id, identity_fingerprint, last_auth_status, updated_at)
+            VALUES ('provider:ag-legacy', 'epoch-legacy', '{"email":"legacy@example.com","workspaceId":null,"credentialFingerprint":null}', 'authenticated', '2026-12-10T11:00:00.000Z')
+          `;
+          yield* sql`
+            INSERT INTO usage_quota_cycles (
+              source_kind, scope_target_key, account_scope_key, driver, window_id, window_kind, window_label,
+              resets_at, window_duration_mins, started_at, closed_at, peak_used_percent, last_used_percent,
+              last_observed_at, sample_count, completeness
+            ) VALUES
+              ('provider', 'provider:ag-legacy', 'epoch-legacy', 'antigravity', 'gemini-5h', 'session', 'Gemini 5-hour',
+               '2026-12-10T06:00:00.000Z', 300, '2026-12-10T01:00:00.000Z', '2026-12-10T01:15:00.000Z', 0, 0,
+               '2026-12-10T01:10:00.000Z', 2, 'partial'),
+              ('provider', 'provider:ag-legacy', 'epoch-legacy', 'antigravity', 'gemini-5h', 'session', 'Gemini 5-hour',
+               '2026-12-10T07:00:00.000Z', 300, '2026-12-10T02:00:00.000Z', '2026-12-10T07:05:00.000Z', 0, 0,
+               '2026-12-10T07:00:00.000Z', 4, 'complete')
+          `;
+
+          const legacyFiltered = yield* readUsageQuotaHistoryWithEfficiency(
+            { scopeTargetKey: "provider:ag-legacy", includeTokenEfficiency: true },
+            {
+              usageQuotaHistory,
+              usage,
+              providerRegistry: {
+                getProviders: Effect.succeed([
+                  makeProvider({
+                    instanceId: "ag-legacy",
+                    driver: "antigravity",
+                    checkedAt: "2026-12-10T11:25:00Z",
+                    email: "legacy@example.com",
+                    windows: [
+                      {
+                        id: "gemini-5h",
+                        kind: "session",
+                        label: "Gemini 5-hour",
+                        usedPercent: 10,
+                        resetsAt: "2026-12-10T12:00:00Z",
+                        windowDurationMins: 300,
+                      },
+                    ],
+                  }),
+                ]),
+              },
+              usageLimitSources: { current: Effect.succeed([]) },
+              serverSettings,
+            },
+          );
+          // Phantom closed row hidden non-destructively while SQLite rows stay untouched.
+          assert.strictEqual(legacyFiltered.cycles.length, 1);
+          assert.strictEqual(legacyFiltered.cycles[0]?.completeness, "complete");
+          const rawLegacyCount = yield* sql<{ readonly cnt: number }>`
+            SELECT COUNT(*) AS cnt FROM usage_quota_cycles WHERE scope_target_key = 'provider:ag-legacy'
+          `;
+          assert.strictEqual(rawLegacyCount[0]?.cnt, 2);
+
+          // Valid estimate (200k tokens/1%) compared against completed 0% baseline yields below_min_percent, never +X vs 0.
+          yield* sql`
+            INSERT INTO usage_account_epochs (scope_target_key, epoch_id, identity_fingerprint, last_auth_status, updated_at)
+            VALUES ('provider:codex-zero', 'epoch-zero', '{"email":"zero@example.com","workspaceId":null,"credentialFingerprint":null}', 'authenticated', '2026-12-10T11:00:00.000Z')
+          `;
+          yield* sql`
+            INSERT INTO usage_quota_cycles (
+              source_kind, scope_target_key, account_scope_key, driver, window_id, window_kind, window_label,
+              resets_at, window_duration_mins, started_at, closed_at, peak_used_percent, last_used_percent,
+              last_observed_at, sample_count, completeness
+            ) VALUES (
+              'provider', 'provider:codex-zero', 'epoch-zero', 'codex', 'primary', 'session', '5h',
+              '2026-12-10T07:00:00.000Z', 300, '2026-12-10T02:00:00.000Z', '2026-12-10T07:05:00.000Z', 0, 0,
+              '2026-12-10T07:00:00.000Z', 3, 'complete'
+            )
+          `;
+          const zeroBaselineRes = yield* readUsageQuotaHistoryWithEfficiency(
+            { scopeTargetKey: "provider:codex-zero", includeTokenEfficiency: true },
+            {
+              usageQuotaHistory,
+              usage,
+              providerRegistry: {
+                getProviders: Effect.succeed([
+                  makeProvider({
+                    instanceId: "codex-zero",
+                    driver: "codex",
+                    checkedAt: "2026-12-10T11:25:00Z",
+                    email: "zero@example.com",
+                    windows: [
+                      {
+                        id: "primary",
+                        kind: "session",
+                        label: "5h",
+                        usedPercent: 10,
+                        resetsAt: "2026-12-10T12:00:00Z",
+                        windowDurationMins: 300,
+                      },
+                    ],
+                  }),
+                ]),
+              },
+              usageLimitSources: { current: Effect.succeed([]) },
+              serverSettings,
+            },
+          );
+          assert.strictEqual(
+            zeroBaselineRes.windowEfficiencies?.[0]?.tokenEfficiency.kind,
+            "estimate",
+          );
+          assert.deepStrictEqual(zeroBaselineRes.windowEfficiencies?.[0]?.comparison, {
+            kind: "not_comparable",
+            reason: "below_min_percent",
+          });
+
+          // Sequential closed cycles C1 -> C2 across sinceTime + epoch rotation C3 isolation.
+          const codexSeqSteps = [
+            { at: "2026-12-10T00:05:00Z", reset: "2026-12-10T05:00:00Z", used: 10 },
+            { at: "2026-12-10T04:55:00Z", reset: "2026-12-10T05:00:00Z", used: 10 },
+            { at: "2026-12-10T05:05:00Z", reset: "2026-12-10T10:00:00Z", used: 15 },
+            { at: "2026-12-10T09:55:00Z", reset: "2026-12-10T10:00:00Z", used: 15 },
+            { at: "2026-12-10T10:05:00Z", reset: "2026-12-10T15:00:00Z", used: 5 },
+          ];
+          for (const step of codexSeqSteps) {
+            yield* usageQuotaHistory.recordProviderSnapshot(
+              makeProvider({
+                instanceId: "codex-seq",
+                driver: "codex",
+                checkedAt: step.at,
+                email: "one@example.com",
+                windows: [
+                  {
+                    id: "primary",
+                    kind: "session",
+                    label: "5h",
+                    usedPercent: step.used,
+                    resetsAt: step.reset,
+                    windowDurationMins: 300,
+                  },
+                ],
+              }),
+              { nowMs: Date.parse(step.at) },
+            );
+          }
+
+          // Filter sinceTime after C1 closed; C2 MUST still compare against C1 (100k -> 200k => +100k / +100%).
+          const sinceFiltered = yield* readUsageQuotaHistoryWithEfficiency(
+            {
+              scopeTargetKey: "provider:codex-seq",
+              sinceTime: "2026-12-10T05:00:00Z",
+              includeTokenEfficiency: true,
+            },
+            {
+              usageQuotaHistory,
+              usage,
+              providerRegistry: { getProviders: Effect.succeed([]) },
+              usageLimitSources: { current: Effect.succeed([]) },
+              serverSettings,
+            },
+          );
+          const closedC2 = sinceFiltered.cycles.find(
+            (cycle) => cycle.resetsAt === "2026-12-10T10:00:00.000Z" && cycle.closedAt !== null,
+          );
+          assert.deepStrictEqual(closedC2?.tokenEfficiency, {
+            kind: "estimate",
+            tokensPerPercent: 200_000,
+            tokens: 3_000_000,
+            percentUsed: 15,
+            windowStart: "2026-12-10T05:00:00.000Z",
+            windowEnd: "2026-12-10T10:00:00.000Z",
+          });
+          assert.deepStrictEqual(closedC2?.comparison, {
+            kind: "comparison",
+            currentTokensPerPercent: 200_000,
+            previousTokensPerPercent: 100_000,
+            absoluteChange: 100_000,
+            percentChange: 100,
+            direction: "up",
+            partial: false,
+          });
+
+          // Account switch MUST NOT compare against the old account's cycle.
+          yield* usageQuotaHistory.recordAuthTransition({
+            scopeTargetKey: "provider:codex-seq",
+            event: "onSignedIn",
+            occurredAt: "2026-12-10T10:30:00Z",
+            identity: { email: "two@example.com" },
+          });
+          yield* usageQuotaHistory.recordProviderSnapshot(
+            makeProvider({
+              instanceId: "codex-seq",
+              driver: "codex",
+              checkedAt: "2026-12-10T11:00:00Z",
+              email: "two@example.com",
+              windows: [
+                {
+                  id: "primary",
+                  kind: "session",
+                  label: "5h",
+                  usedPercent: 10,
+                  resetsAt: "2026-12-10T15:00:00Z",
+                  windowDurationMins: 300,
+                },
+              ],
+            }),
+            { nowMs: Date.parse("2026-12-10T11:00:00Z") },
+          );
+          const afterSwitch = yield* readUsageQuotaHistoryWithEfficiency(
+            {
+              scopeTargetKey: "provider:codex-seq",
+              sinceTime: "2026-12-10T10:25:00Z",
+              includeTokenEfficiency: true,
+            },
+            {
+              usageQuotaHistory,
+              usage,
+              providerRegistry: { getProviders: Effect.succeed([]) },
+              usageLimitSources: { current: Effect.succeed([]) },
+              serverSettings,
+            },
+          );
+          assert.deepStrictEqual(afterSwitch.cycles[0]?.comparison, {
+            kind: "not_comparable",
+            reason: "no_previous_cycle",
+          });
+        } finally {
+          yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));
+        }
+      }),
+  );
+
+  it.effect(
+    "computes per-model quota efficiencies from real snapshots and disk transcripts without splitting mixed intervals",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-quota-model-disk-")),
+        );
+        try {
+          yield* TestClock.setTime(Date.parse("2026-12-10T10:00:00Z"));
+          const claudeDir = NodePath.join(home, "claude-disk", "projects", "proj-a");
+          const codexApiDir = NodePath.join(home, "codex-api", "sessions", "2026", "12", "10");
+          yield* Effect.promise(() => NodeFSP.mkdir(claudeDir, { recursive: true }));
+          yield* Effect.promise(() => NodeFSP.mkdir(codexApiDir, { recursive: true }));
+
+          // Interval 1 [06:00Z, 06:10Z): +2 pp, 1_900_000 sonnet + 100_000 opus (95% sonnet => pure >=90%).
+          // Interval 2 [06:10Z, 06:20Z): +4 pp, 1_000_000 sonnet + 1_000_000 opus (50/50 => mixed, never split).
+          const claudeLines =
+            writeClaudeLine({
+              id: "c-i1-sonnet",
+              timestamp: "2026-12-10T06:02:00Z",
+              model: "claude-sonnet-4-5",
+              inputTokens: 1_500_000,
+              outputTokens: 400_000,
+            }) +
+            writeClaudeLine({
+              id: "c-i1-opus",
+              timestamp: "2026-12-10T06:05:00Z",
+              model: "claude-opus-4-6",
+              inputTokens: 80_000,
+              outputTokens: 20_000,
+            }) +
+            writeClaudeLine({
+              id: "c-i2-sonnet",
+              timestamp: "2026-12-10T06:12:00Z",
+              model: "claude-sonnet-4-5",
+              inputTokens: 800_000,
+              outputTokens: 200_000,
+            }) +
+            writeClaudeLine({
+              id: "c-i2-opus",
+              timestamp: "2026-12-10T06:14:00Z",
+              model: "claude-opus-4-6",
+              inputTokens: 800_000,
+              outputTokens: 200_000,
+            });
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(claudeDir, "session.jsonl"), claudeLines, "utf8"),
+          );
+
+          // Separate Codex instance with no quota windows -> model reports no_quota_pool.
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(codexApiDir, "api.jsonl"),
+              writeCodexLine({
+                timestamp: "2026-12-10T08:00:00Z",
+                model: "o3-pro-byok",
+                turnId: "byok-1",
+                totalTokens: 500_000,
+              }),
+              "utf8",
+            ),
+          );
+
+          const claudeId = ProviderInstanceId.make("claude-disk");
+          const codexApiId = ProviderInstanceId.make("codex-api");
+          const settings: Partial<ServerSettingsContract> = {
+            providerInstances: {
+              [claudeId]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: true,
+                usageAccess: "allowed",
+                environment: [
+                  {
+                    name: "CLAUDE_CONFIG_DIR",
+                    value: NodePath.join(home, "claude-disk"),
+                    sensitive: false,
+                  },
+                ],
+              },
+              [codexApiId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                usageAccess: "allowed",
+                environment: [
+                  {
+                    name: "CODEX_HOME",
+                    value: NodePath.join(home, "codex-api"),
+                    sensitive: false,
+                  },
+                ],
+              },
+            },
+          };
+
+          const layer = buildAttributionLayer({ home, prefix: "state", settings });
+          const context = yield* Layer.build(layer);
+          const usage = yield* UsageService.make.pipe(Effect.provideContext(context));
+          const usageQuotaHistory = Context.get(
+            context,
+            UsageQuotaHistoryService.UsageQuotaHistoryService,
+          );
+          const serverSettings = Context.get(context, ServerSettings.ServerSettingsService);
+
+          const claudePoll = (checkedAt: string, used5h: number, usedWeekly: number) =>
+            makeProvider({
+              instanceId: "claude-disk",
+              driver: "claudeAgent",
+              checkedAt,
+              email: "claude@example.com",
+              windows: [
+                {
+                  id: "five_hour",
+                  kind: "session",
+                  label: "5-hour session",
+                  usedPercent: used5h,
+                  resetsAt: "2026-12-10T11:00:00Z",
+                  windowDurationMins: 300,
+                },
+                {
+                  id: "seven_day",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: usedWeekly,
+                  resetsAt: "2026-12-17T06:00:00Z",
+                  windowDurationMins: 10_080,
+                },
+                {
+                  id: "seven_day_sonnet",
+                  kind: "weekly",
+                  label: "Weekly Sonnet",
+                  usedPercent: usedWeekly,
+                  resetsAt: "2026-12-17T06:00:00Z",
+                  windowDurationMins: 10_080,
+                },
+              ],
+            });
+
+          yield* usageQuotaHistory.recordProviderSnapshot(
+            claudePoll("2026-12-10T06:00:00Z", 0, 0),
+            { nowMs: Date.parse("2026-12-10T06:00:00Z") },
+          );
+          yield* usageQuotaHistory.recordProviderSnapshot(
+            claudePoll("2026-12-10T06:10:00Z", 2, 1),
+            { nowMs: Date.parse("2026-12-10T06:10:00Z") },
+          );
+          const latestClaude = claudePoll("2026-12-10T06:20:00Z", 6, 3);
+          yield* usageQuotaHistory.recordProviderSnapshot(latestClaude, {
+            nowMs: Date.parse("2026-12-10T06:20:00Z"),
+          });
+
+          const res = yield* readUsageQuotaHistoryWithEfficiency(
+            {
+              sinceTime: "2026-12-10T05:00:00Z",
+              untilTime: "2026-12-10T10:00:00Z",
+              includeSnapshots: false,
+              includeTokenEfficiency: true,
+              includeModelEfficiencies: true,
+            },
+            {
+              usageQuotaHistory,
+              usage,
+              providerRegistry: { getProviders: Effect.succeed([latestClaude]) },
+              usageLimitSources: { current: Effect.succeed([]) },
+              serverSettings,
+            },
+          );
+
+          // Did not request includeSnapshots -> keep snapshots array empty in response payload.
+          assert.deepStrictEqual(res.snapshots, []);
+
+          const sonnet = res.modelEfficiencies?.find(
+            (entry) => entry.provider === "claude" && entry.model === "claude-sonnet-4-5",
+          );
+          assert.strictEqual(sonnet?.primary.windowId, "five_hour");
+          assert.deepStrictEqual(sonnet?.primary.tokenEfficiency, {
+            kind: "estimate",
+            tokensPerPercent: 950_000,
+            tokens: 1_900_000,
+            percentUsed: 2,
+            pureIntervals: 1,
+            totalIntervals: 2,
+          });
+          assert.strictEqual(sonnet?.primary.poolEfficiency?.kind, "estimate");
+          assert.isTrue((sonnet?.otherWindows.length ?? 0) >= 2);
+
+          // Opus shared Interval 1 at 5% and Interval 2 at 50% -> MUST emit mixed_usage, never split.
+          const opus = res.modelEfficiencies?.find(
+            (entry) => entry.provider === "claude" && entry.model === "claude-opus-4-6",
+          );
+          assert.strictEqual(opus?.primary.windowId, "five_hour");
+          assert.deepStrictEqual(opus?.primary.tokenEfficiency, {
+            kind: "unavailable",
+            reason: "mixed_usage",
+          });
+
+          // BYOK Codex model without quota pools emits no_quota_pool.
+          const byok = res.modelEfficiencies?.find(
+            (entry) => entry.provider === "codex" && entry.model === "o3-pro-byok",
+          );
+          assert.deepStrictEqual(byok?.primary.tokenEfficiency, {
+            kind: "unavailable",
+            reason: "no_quota_pool",
+          });
+        } finally {
+          yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));
+        }
+      }),
+  );
+
+  it.effect(
+    "ranks Antigravity 5h shortest pool first, isolates OpenCode Go vs BYOK and Pi, and supports Period compare",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-quota-ag-oc-models-")),
+        );
+        try {
+          yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00Z"));
+          const agId = ProviderInstanceId.make("ag-pro");
+          const ocId = ProviderInstanceId.make("opencode-go");
+          const piId = ProviderInstanceId.make("pi-main");
+          const settings: Partial<ServerSettingsContract> = {
+            providerInstances: {
+              [agId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                usageAccess: "allowed",
+              },
+              [ocId]: {
+                driver: ProviderDriverKind.make("opencode"),
+                enabled: true,
+                usageAccess: "allowed",
+              },
+              [piId]: {
+                driver: ProviderDriverKind.make("pi"),
+                enabled: true,
+                usageAccess: "allowed",
+              },
+            },
+          };
+
+          const layer = buildAttributionLayer({ home, prefix: "state", settings });
+          const context = yield* Layer.build(layer);
+          const usageQuotaHistory = Context.get(
+            context,
+            UsageQuotaHistoryService.UsageQuotaHistoryService,
+          );
+          const serverSettings = Context.get(context, ServerSettings.ServerSettingsService);
+
+          const agPoll = (checkedAt: string, used5h: number, usedWeekly: number) =>
+            makeProvider({
+              instanceId: "ag-pro",
+              driver: "antigravity",
+              checkedAt,
+              email: "ag-pro@example.com",
+              windows: [
+                {
+                  id: "gemini-weekly",
+                  kind: "weekly",
+                  label: "Gemini Weekly",
+                  usedPercent: usedWeekly,
+                  resetsAt: "2026-12-17T00:00:00Z",
+                  windowDurationMins: 10_080,
+                },
+                {
+                  id: "gemini-5h",
+                  kind: "session",
+                  label: "Antigravity Gemini · 5-hour",
+                  usedPercent: used5h,
+                  resetsAt: "2026-12-10T12:00:00Z",
+                  windowDurationMins: 300,
+                },
+              ],
+            });
+
+          const ocPoll = (checkedAt: string, used5h: number) =>
+            makeProvider({
+              instanceId: "opencode-go",
+              driver: "opencode",
+              checkedAt,
+              email: "oc@example.com",
+              windows: [
+                {
+                  id: "go_5h",
+                  kind: "session",
+                  label: "OpenCode Go 5h",
+                  usedPercent: used5h,
+                  resetsAt: "2026-12-10T12:00:00Z",
+                  windowDurationMins: 300,
+                },
+              ],
+            });
+
+          // Period B [07:00Z, 09:00Z) and Period A [09:00Z, 12:00Z)
+          for (const [at, g5, gw, o5] of [
+            ["2026-12-10T07:00:00Z", 0, 0, 0],
+            ["2026-12-10T08:00:00Z", 2, 1, 2],
+            ["2026-12-10T09:00:00Z", 2, 1, 2],
+            ["2026-12-10T10:00:00Z", 4, 2, 2],
+            ["2026-12-10T11:00:00Z", 7, 3, 2],
+          ] as const) {
+            yield* usageQuotaHistory.recordProviderSnapshot(agPoll(at, g5, gw), {
+              nowMs: Date.parse(at),
+            });
+            yield* usageQuotaHistory.recordProviderSnapshot(ocPoll(at, o5), {
+              nowMs: Date.parse(at),
+            });
+          }
+
+          const latestAg = agPoll("2026-12-10T11:00:00Z", 7, 3);
+          const latestOc = ocPoll("2026-12-10T11:00:00Z", 2);
+
+          const sharedRecords: ReadonlyArray<UsageService.UsageAttributedRecord> = [
+            // Period B: 1M gemini-2.5-pro in [07:00, 08:00) (+2pp -> 500k / 1%)
+            {
+              provider: "antigravity",
+              sourceDir: "/ag",
+              timestampMs: Date.parse("2026-12-10T07:30:00Z"),
+              model: "gemini-2.5-pro",
+              tokens: 1_000_000,
+              instanceIds: [agId],
+            },
+            // Period A: [09:00, 10:00) (+2pp) exact 90% dominance; [10:00, 11:00) (+3pp) 50/50 mixed
+            {
+              provider: "antigravity",
+              sourceDir: "/ag",
+              timestampMs: Date.parse("2026-12-10T09:10:00Z"),
+              model: "gemini-2.5-pro",
+              tokens: 1_800_000,
+              instanceIds: [agId],
+            },
+            {
+              provider: "antigravity",
+              sourceDir: "/ag",
+              timestampMs: Date.parse("2026-12-10T09:20:00Z"),
+              model: "gemini-2.5-flash",
+              tokens: 200_000,
+              instanceIds: [agId],
+            },
+            {
+              provider: "antigravity",
+              sourceDir: "/ag",
+              timestampMs: Date.parse("2026-12-10T10:10:00Z"),
+              model: "gemini-2.5-pro",
+              tokens: 900_000,
+              instanceIds: [agId],
+            },
+            {
+              provider: "antigravity",
+              sourceDir: "/ag",
+              timestampMs: Date.parse("2026-12-10T10:20:00Z"),
+              model: "gemini-2.5-flash",
+              tokens: 900_000,
+              instanceIds: [agId],
+            },
+            // OpenCode Go vs BYOK + Pi non-quota provider
+            {
+              provider: "opencode",
+              sourceDir: "/oc",
+              timestampMs: Date.parse("2026-12-10T07:30:00Z"),
+              model: "opencode-go/glm-5",
+              rateModel: "opencode_go/glm-5",
+              tokens: 800_000,
+              instanceIds: [ocId],
+            },
+            {
+              provider: "opencode",
+              sourceDir: "/oc",
+              timestampMs: Date.parse("2026-12-10T07:45:00Z"),
+              model: "anthropic/claude-sonnet-4-6",
+              tokens: 600_000,
+              instanceIds: [ocId],
+            },
+            {
+              provider: "pi",
+              sourceDir: "/pi",
+              timestampMs: Date.parse("2026-12-10T07:50:00Z"),
+              model: "claude-sonnet-4-6",
+              tokens: 300_000,
+              instanceIds: [piId],
+            },
+          ];
+
+          const mockUsage = {
+            queryTokenAttribution: () =>
+              Effect.succeed({
+                records: sharedRecords,
+                sources: [
+                  {
+                    provider: "antigravity" as const,
+                    dir: "/ag",
+                    status: "ok" as const,
+                    scannedFiles: 1,
+                    malformedRecords: [],
+                    refreshing: false,
+                    instanceIds: [agId],
+                  },
+                  {
+                    provider: "opencode" as const,
+                    dir: "/oc",
+                    status: "ok" as const,
+                    scannedFiles: 1,
+                    malformedRecords: [],
+                    refreshing: false,
+                    instanceIds: [ocId],
+                  },
+                  {
+                    provider: "pi" as const,
+                    dir: "/pi",
+                    status: "ok" as const,
+                    scannedFiles: 1,
+                    malformedRecords: [],
+                    refreshing: false,
+                    instanceIds: [piId],
+                  },
+                ],
+                dirsByInstanceId: new Map([
+                  [agId, ["/ag"]],
+                  [ocId, ["/oc"]],
+                  [piId, ["/pi"]],
+                ]),
+              }),
+          };
+
+          const deps = {
+            usageQuotaHistory,
+            usage: mockUsage,
+            providerRegistry: { getProviders: Effect.succeed([latestAg, latestOc]) },
+            usageLimitSources: { current: Effect.succeed([]) },
+            serverSettings,
+          };
+
+          const periodB = yield* readUsageQuotaHistoryWithEfficiency(
+            {
+              sinceTime: "2026-12-10T07:00:00Z",
+              untilTime: "2026-12-10T09:00:00Z",
+              includeTokenEfficiency: true,
+              includeModelEfficiencies: true,
+            },
+            deps,
+          );
+          const periodA = yield* readUsageQuotaHistoryWithEfficiency(
+            {
+              sinceTime: "2026-12-10T09:00:00Z",
+              untilTime: "2026-12-10T12:00:00Z",
+              includeTokenEfficiency: true,
+              includeModelEfficiencies: true,
+            },
+            deps,
+          );
+
+          const proA = periodA.modelEfficiencies?.find(
+            (e) => e.provider === "antigravity" && e.model === "gemini-2.5-pro",
+          );
+          const proB = periodB.modelEfficiencies?.find(
+            (e) => e.provider === "antigravity" && e.model === "gemini-2.5-pro",
+          );
+          // Sorted shortest pool first (gemini-5h 300m before gemini-weekly 10080m).
+          assert.strictEqual(proA?.primary.windowId, "gemini-5h");
+          assert.strictEqual(proA?.otherWindows[0]?.windowId, "gemini-weekly");
+          assert.deepStrictEqual(proA?.primary.tokenEfficiency, {
+            kind: "estimate",
+            tokensPerPercent: 900_000,
+            tokens: 1_800_000,
+            percentUsed: 2,
+            pureIntervals: 1,
+            totalIntervals: 2,
+          });
+          assert.deepStrictEqual(proB?.primary.tokenEfficiency, {
+            kind: "estimate",
+            tokensPerPercent: 500_000,
+            tokens: 1_000_000,
+            percentUsed: 2,
+            pureIntervals: 1,
+            totalIntervals: 1,
+          });
+
+          const modelPeriodComparison = compareQuotaTokenEfficiency(
+            proA?.primary.tokenEfficiency,
+            proB?.primary.tokenEfficiency,
+          );
+          assert.deepStrictEqual(modelPeriodComparison, {
+            kind: "comparison",
+            currentTokensPerPercent: 900_000,
+            previousTokensPerPercent: 500_000,
+            absoluteChange: 400_000,
+            percentChange: 80,
+            direction: "up",
+            partial: false,
+          });
+
+          const flashA = periodA.modelEfficiencies?.find(
+            (e) => e.provider === "antigravity" && e.model === "gemini-2.5-flash",
+          );
+          assert.deepStrictEqual(flashA?.primary.tokenEfficiency, {
+            kind: "unavailable",
+            reason: "mixed_usage",
+          });
+
+          const ocGo = periodB.modelEfficiencies?.find(
+            (e) => e.provider === "opencode" && e.model === "opencode-go/glm-5",
+          );
+          assert.strictEqual(ocGo?.primary.windowId, "go_5h");
+          assert.deepStrictEqual(ocGo?.primary.tokenEfficiency, {
+            kind: "estimate",
+            tokensPerPercent: 400_000,
+            tokens: 800_000,
+            percentUsed: 2,
+            pureIntervals: 1,
+            totalIntervals: 1,
+          });
+
+          const ocByok = periodB.modelEfficiencies?.find(
+            (e) => e.provider === "opencode" && e.model === "anthropic/claude-sonnet-4-6",
+          );
+          assert.deepStrictEqual(ocByok?.primary.tokenEfficiency, {
+            kind: "unavailable",
+            reason: "no_quota_pool",
+          });
+
+          const piModel = periodB.modelEfficiencies?.find(
+            (e) => e.provider === "pi" && e.model === "claude-sonnet-4-6",
+          );
+          assert.deepStrictEqual(piModel?.primary.tokenEfficiency, {
+            kind: "unavailable",
+            reason: "no_quota_pool",
           });
         } finally {
           yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));

@@ -391,6 +391,7 @@
     ]
   ],
   "042b498c58dc4402": "Vault",
+  "042bd08661b97b0a": "Variation des jetons enregistrés par T3 par pourcentage de quota par rapport au cycle précédent. Cela peut refléter un changement de répartition d’usage ou une utilisation hors T3 et ne prouve pas un changement de capacité du fournisseur.",
   "042daad18931b56a": "Lister les questions en attente",
   "0433d09e488ada99": ["Connectez-vous d’abord à ", ["environment"], "."],
   "0437621fc311ddec": "Vérifications",
@@ -524,6 +525,7 @@
   "0611af5c77d01f62": "Dans ce dépôt",
   "06159fe223ae0433": "Ignorer les blocs de code",
   "061db4286660c980": "Cet appareil est hors ligne",
+  "061e2963811f5120": "Cycle précédent incomplet",
   "062584d739230c90": [
     "L’agent de cette machine ne peut pas lire « ",
     ["title"],
@@ -764,6 +766,17 @@
   "095a31bac63ac346": "Impossible de mettre à jour la pull request du fil",
   "095abb3f0fdaa0a3": "Choisissez le son joué au début de la capture.",
   "095fd3460c161958": "Il ne figure plus sur votre compte T3 Connect.",
+  "0966626cf07b8762": [
+    "Intervalles purs : ",
+    ["pure"],
+    " / ",
+    ["total"],
+    " (",
+    ["tokens"],
+    " sur ",
+    ["percent"],
+    " %)"
+  ],
   "09699211838572a5": "Connexion requise",
   "096b3d102dab8453": ["Ouvrir ", ["path"], " dans Code"],
   "096c369a6b22480b": "Trier",
@@ -3352,6 +3365,11 @@
   "2851d4a61427a90d": "Vous n’avez plus de tunnels (ils nous coûtent de l’argent).",
   "2852779774344558": "Environnement choisi (indisponible)",
   "2853fd05d87932f7": "Pour les titres des fils et les autres textes générés. La gestion de versions a son propre paramètre. Les générateurs de texte des Fournisseurs apparaissent aussi ici.",
+  "285f6f1d83134561": [
+    "Tendance du taux de jetons sur les cycles terminés sur ",
+    ["count"],
+    " cycles"
+  ],
   "2860d54cde04d33f": "Import des cookies",
   "28632790712fbbcc": "Vérification de la fermeture du navigateur.",
   "286aeaf4c29719a2": ["Le backend local de l’app desktop ", ["id"], " n’est pas encore prêt."],
@@ -3597,6 +3615,7 @@
   "2b382086196fdd96": "Distribution par défaut",
   "2b3e2ac45686413a": "Zone de saisie : changer d’hôte",
   "2b42c1091a72572f": "La pièce jointe du brouillon risque de ne pas être conservée",
+  "2b43db88f05beddf": "À propos de cette comparaison d’efficacité",
   "2b54c039e43778f1": "Idée",
   "2b55951478b71805": "Retour aux pull requests",
   "2b5c4e27ca21aaec": [
@@ -3708,6 +3727,7 @@
     ["host"],
     " dans un nouvel onglet. Connectez-vous avec votre compte, puis revenez ici."
   ],
+  "2cfbe25dd7a04d08": "OpenCode Go",
   "2d026c2e19cc1dfc": "Le hub d’appareils n’a pas pu démarrer.",
   "2d06ff26e89863c0": "Réinitialiser le zoom par défaut du navigateur à la valeur par défaut",
   "2d16a9e7dc76fa4f": "Méthode de fusion par défaut des pull requests",
@@ -5717,6 +5737,14 @@
   "3f8d665962f5a2a4": "Non ajouté",
   "3f9563182b529c14": "Impossible de signer la preuve DPoP.",
   "3f9d4ab9bd078285": "Inclut le texte et les contrôles quand l’app les rend disponibles.",
+  "3fa4e282c2151860": [
+    "Écart d’efficacité en jetons : ",
+    ["delta"],
+    ", ",
+    ["current"],
+    " vs ",
+    ["previous"]
+  ],
   "3fa51936e068fcb4": "Identique sur toutes les machines",
   "3fa8f2db539948b2": "Chargement",
   "3faf4beb96e42f0d": [
@@ -5730,6 +5758,7 @@
   "3fbd7249c987df12": "Effort",
   "3fc130f1e8170073": "En mode Appui long, un double appui rapide quitte aussi l’app.",
   "3fc4fa1f4a620f24": "Copier l’image",
+  "3fc95ccbd0575f0c": [["current"], " vs ", ["previous"]],
   "3fd00c81db91d7e3": ["Supprimer le filtre ", ["number"]],
   "3fe27700a1fd0ab1": "Référence (USD)",
   "3fe420ed9b5bdb75": "Exécuter maintenant",
@@ -7111,6 +7140,7 @@
     }
   ],
   "4e75e24839ff0af8": ["Retirer ", ["name"], " du projet"],
+  "4e79589bcc6ca741": "Tendance des cycles terminés",
   "4e7ae2fa84e3341d": "Sidecar",
   "4e7cdd98c9610cee": "Supprimer",
   "4e847c438e6e8535": "Cette feuille est vide.",
@@ -7721,6 +7751,7 @@
       }
     ]
   ],
+  "546db65ea9ee2749": "0 jeton / 1 %",
   "54749e4dbf685fcb": "Reconnexion…",
   "547d15c444d601ac": "Le script a été enregistré, mais cette connexion ne peut plus modifier les raccourcis clavier.",
   "547f96861c267f10": "Fichier lu",
@@ -8272,6 +8303,7 @@
   "5a8eb023f363e0d8": "Connectez un environnement pour gérer les tâches planifiées.",
   "5a9071da109c45cb": "Ce fichier de thème n’est pas un JSON valide.",
   "5a91caa9e89d9378": "Définitions",
+  "5a9f8c8f20cd603d": "Utilisation mixte",
   "5aa542d96a0586e4": "Patientez une minute. T3 Code réessaie tout seul.",
   "5aaf480417b0d0a1": "Processus",
   "5ab46cb99970414f": "Sortie du terminal capturée",
@@ -8536,6 +8568,7 @@
   "5e351fc3c9f2c301": "Afficher/masquer l’éditeur de thème",
   "5e38f7b8074332c7": ["Supprimer l’option ", ["number"]],
   "5e392fe6184a9cfd": [["percent"], " % utilisé"],
+  "5e3a7a4e09cf900a": "Historique insuffisant",
   "5e3be85aabbe71d4": "Éditeur de thème : afficher/masquer",
   "5e3c7c602e902d63": "Lire un message en file d’attente",
   "5e4f65d543e41b85": "Supprimer le groupe et ses conditions",
@@ -9476,6 +9509,7 @@
   "690ededdfdb226e2": "Trier",
   "6914a3bab90407f8": "Supprimer le modèle de synchronisation des mots",
   "69154433587763c0": "Aucune action correspondante.",
+  "691f36a4eb86b005": "Aucun cycle précédent à comparer",
   "692428608f5bf02f": [
     [
       "count",
@@ -10317,6 +10351,7 @@
   "705c9ba0d67d6903": "Trace",
   "705d2c620bd5c963": "Fil supprimé, mais la navigation a échoué",
   "70637b2572ccdabd": "Autorisations limitées",
+  "7068eef828e4b715": "Comment les estimations par fenêtre du fournisseur sont calculées",
   "706a381ab54273c1": "Aucune connexion dans l’app proposée. Suivez la documentation du fournisseur pour terminer la configuration.",
   "706cecbec562025a": "Approuvée, avant les derniers commits",
   "707019ccc7785f68": "Chargement des refs...",
@@ -11050,6 +11085,7 @@
   ],
   "77a5a402f217da4b": "Autorisations",
   "77aaf74150206a69": "Impossible de lire la réponse de la visionneuse Office.",
+  "77accead6361f3be": [["sign"], ["value"], " M jetons / 1 %"],
   "77af5578e04f5d57": "Clics dans les enregistrements",
   "77b5f98f1f9a4ca7": "Suivant",
   "77b6d6c4da179db9": "Intervalle de fetch Git en secondes",
@@ -11771,6 +11807,7 @@
   "7e8476e7306acabe": "Autoriser ce projet à exécuter ses commandes de worktree ?",
   "7e8a1d4610743a59": "Réinitialiser l’espace de travail par défaut à la valeur par défaut",
   "7e9bfc5116140d9e": "Utiliser sans projet",
+  "7e9c394e1b93ff07": "Fenêtre ou portée de compte différente",
   "7ea2b2ddea55aa92": "Options affichées dans la zone de saisie",
   "7ea4418c69b344ce": "Options",
   "7eaa841d81fefcf1": "Arrêter l’enregistrement du navigateur d’aperçu",
@@ -12699,6 +12736,7 @@
       }
     ]
   ],
+  "8919960e8c656c48": [["window"], " : ", ["tokens"], " sur ", ["percent"], " % utilisés"],
   "891e0ec4c7b45484": "Thème VS Code",
   "891e6a0042a5823d": ["Impossible de récupérer l’espace sur ", ["environment"]],
   "8921ee0652f70d38": "Agrandir l’éditeur de thème",
@@ -12825,6 +12863,7 @@
   "8ab8ef3dc5c9ccbe": "Seules ces modifications seront enregistrées. Nous conserverons une sauvegarde.",
   "8abb35a2b7c99f0a": "Étapes jusqu’ici",
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
+  "8ac08efbd865dd41": "Détails d’efficacité des jetons du modèle",
   "8ac3744ac74d19db": "Cet environnement accepte les jetons d’appairage à usage unique. Les liens d’appairage peuvent ouvrir cette page directement, ou vous pouvez coller le jeton ici.",
   "8ac7383058617d75": "Disponible",
   "8acdb96ca18744ad": "Traduire en anglais",
@@ -12873,6 +12912,16 @@
   "8b479a8cc85ec5d8": "Rechercher des fils",
   "8b47a54db7cec7b7": ["Accès à l'utilisation pour ", ["provider"]],
   "8b47fb7d2c864432": "Vérifier votre connexion",
+  "8b48d36a8b18e470": [
+    "Écart d’efficacité en jetons : ",
+    ["delta"],
+    " (",
+    ["percent"],
+    "), ",
+    ["current"],
+    " vs ",
+    ["previous"]
+  ],
   "8b4eec0d51aba17c": "Autoriser les modifications des mainteneurs",
   "8b56e0605e19e3dc": "Exécution planifiée",
   "8b66f7a0e87bdd36": "Ajuster à la largeur",
@@ -15319,6 +15368,7 @@
   "a7476472bdebf44b": "Minutes",
   "a7480b33edca5a5a": "La configuration du fournisseur est en lecture seule.",
   "a749074814609067": "Télécharger le modèle",
+  "a74b3ca25d651857": "Claude / GPT",
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "a74ff7b09cc64019": [
     [
@@ -15834,6 +15884,7 @@
     ", puis sélectionnez Actualiser."
   ],
   "ac2b8c939e6cb51b": "Ouvrir dans le navigateur",
+  "ac2ea9ec81dde37a": "Jusqu’ici",
   "ac3fff08b014545c": "Prenez le contrôle pour répondre.",
   "ac497701853768ee": [["provider"], " est désactivé."],
   "ac6056a72d92d747": "La commande est obligatoire.",
@@ -16480,6 +16531,7 @@
   "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
   "b262e505f1757e67": ["Installer ", ["name"]],
   "b2675ee5ea01ae82": "Erreur de lecture IndexedDB inconnue",
+  "b26cc5a1a1b2c07f": "Jetons / 1 %",
   "b288326dbc315f0e": ["Sur ", ["labels"]],
   "b29c533ced7a7884": "Tokens traités par jour et par fournisseur",
   "b29e1856c4aab31f": "Cette machine",
@@ -16643,6 +16695,7 @@
     ]
   ],
   "b3ef59c48894e675": ["Que peut faire ", ["app"], " ?"],
+  "b3f11f03195b5d6b": "Hebdomadaire",
   "b3f6e86612461e0c": [
     "Les listes ",
     ["first"],
@@ -16914,6 +16967,7 @@
   "b6e27ab2537ef874": "En créer un",
   "b6ed2aab885b4c44": "transparent transparence opaque menus boîtes de dialogue zone de saisie",
   "b6edb2d330721604": "Bloquées par moi",
+  "b6eec830efaae495": "Aucun pool de quota",
   "b6ef047cb7b6c0dd": "moniteur",
   "b6fe0eff47b6e3ff": "Masqué dans le sélecteur",
   "b700919b0b439148": "En ligne",
@@ -18152,6 +18206,7 @@
   ],
   "c5b11890aa7f406f": "Sur quoi travaille-t-on ?",
   "c5b1b4324df9fc99": "Tester la capture et continuer",
+  "c5b5ccad855d93a0": "Jusqu’ici vs cycle complet précédent",
   "c5c5c5ea46bb3f8d": "Ajoutez ce raccourci à votre configuration Hyprland, puis enregistrez. Changez les touches si nécessaire.",
   "c5d0ed9208bcdd3f": [
     [
@@ -20466,6 +20521,7 @@
     },
     "."
   ],
+  "dcd56cb8b2a3dd75": "5 h",
   "dcd6d2153897f9d9": "Message de l’utilisateur",
   "dce129cd3f56619c": [["provider"], " n’est pas authentifié"],
   "dce85eef4a49db6c": ["Xcode et le simulateur iOS sont disponibles sur ", ["host"], "."],
@@ -22845,6 +22901,7 @@
   "f7dd19c838cedc00": "Fenêtre ouverte",
   "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
   "f7f02a74c7e47854": "dictionnaire du projet",
+  "f7f155f240e140e9": [["sign"], ["value"], " k jetons / 1 %"],
   "f7f2709e6c390635": "Impossible de changer de machine",
   "f7f865090f468286": "L’API Presse-papiers n’est pas disponible pour copier le lien.",
   "f7fa423b8e364a86": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
@@ -22874,6 +22931,7 @@
   "f812675493d85e09": "Chargement des personnes",
   "f81a46ae2bdf1781": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "f81f2c8c3965f135": "Couleur de l’icône",
+  "f81ff09cfd61f32f": "Gemini",
   "f820aa6f07a35735": "Fournisseurs de secrets",
   "f821e2d5a7b9f13b": "La connexion vocale s’est fermée. Veuillez enregistrer à nouveau.",
   "f82a455291991916": "Impossible d’ouvrir le fichier",
@@ -23123,6 +23181,7 @@
   "fb1d8135d08e1d84": "Aucune activité sur les deux périodes.",
   "fb1f841ad601c319": "0 économisé",
   "fb297f2e39e7f83f": "Connecté ou déjà disponible localement dans chaque environnement sélectionné.",
+  "fb326a87b6023a93": "Non comparable : référence indisponible",
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -23279,6 +23338,7 @@
   "fcec2af28d2309e2": [["count"], " en cours"],
   "fcf990eb937638a9": "Initialiser les sous-modules",
   "fd0a7c2b18ce228b": "Not started",
+  "fd0a96546748577b": ["Non comparable : ", ["reason"]],
   "fd10d26cf062a1f3": "Créer un lien",
   "fd11d7e665ca9690": "Échecs",
   "fd16edb8e14be650": "Délai dépassé pour la demande d’association T3 Chat du relais.",
@@ -23444,6 +23504,7 @@
     "."
   ],
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour l’aperçu.",
+  "ff044c90fec93a9d": "Non comparable",
   "ff097ebd905d7fb3": [["bytes"], " de pics cumulés des processus"],
   "ff0d4c73e81f7e0e": "Dépôt créé",
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],

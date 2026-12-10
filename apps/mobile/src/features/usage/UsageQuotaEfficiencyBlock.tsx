@@ -4,10 +4,13 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   type QuotaTokenEfficiency,
+  type QuotaTokenEfficiencyComparison,
   type UsageQuotaHistory,
 } from "@t3tools/contracts";
 import {
+  QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL,
   QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
+  formatQuotaTokenEfficiencyComparisonDisplay,
   formatQuotaTokenEfficiencyDisplay,
 } from "@t3tools/shared/usageLimitsCopy";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -139,7 +142,10 @@ export function useDriverQuotaHistories(
   }, [entries]);
 }
 
-function EfficiencyValueText(props: { readonly efficiency: QuotaTokenEfficiency }) {
+function EfficiencyValueText(props: {
+  readonly efficiency: QuotaTokenEfficiency;
+  readonly soFar?: boolean;
+}) {
   const m = useMessages();
   const locale = useFormattingLocale();
   const display = formatQuotaTokenEfficiencyDisplay(props.efficiency, locale, m);
@@ -148,6 +154,7 @@ function EfficiencyValueText(props: { readonly efficiency: QuotaTokenEfficiency 
     return (
       <Text className="text-xs text-foreground-muted">
         <Text className="font-t3-medium text-foreground">{display.label}</Text>
+        {props.soFar ? ` · ${m(QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL)}` : null}
         {": "}
         <Text className="font-t3-medium tabular-nums text-foreground">{display.valueText}</Text>
       </Text>
@@ -161,8 +168,11 @@ function EfficiencyValueText(props: { readonly efficiency: QuotaTokenEfficiency 
   );
 }
 
-/** Compact single-line token efficiency row used inside completed Cycle history rows. */
-export function UsageQuotaEfficiencyRow(props: { readonly efficiency: QuotaTokenEfficiency }) {
+/** Compact single-line token efficiency row used inside Cycle history rows. */
+export function UsageQuotaEfficiencyRow(props: {
+  readonly efficiency: QuotaTokenEfficiency;
+  readonly soFar?: boolean;
+}) {
   return (
     <View className="flex-row items-center gap-1.5">
       <SymbolView
@@ -173,8 +183,113 @@ export function UsageQuotaEfficiencyRow(props: { readonly efficiency: QuotaToken
         }
       />
       <View className="min-w-0 flex-1">
-        <EfficiencyValueText efficiency={props.efficiency} />
+        <EfficiencyValueText efficiency={props.efficiency} soFar={props.soFar} />
       </View>
+    </View>
+  );
+}
+
+/**
+ * Estimate change against the previous completed cycle: both values, the absolute and % change
+ * with an arrow icon and sign, or the reason the two are not comparable. The inline info toggle
+ * explains what the change can and cannot mean.
+ */
+export function UsageQuotaComparisonRow(props: {
+  readonly comparison: QuotaTokenEfficiencyComparison;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const [showExplanation, setShowExplanation] = useState(false);
+  const display = formatQuotaTokenEfficiencyComparisonDisplay(props.comparison, locale, m);
+
+  const infoButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`About this estimate comparison`}
+      accessibilityState={{ expanded: showExplanation }}
+      hitSlop={10}
+      onPress={() => setShowExplanation((value) => !value)}
+      className="size-7 items-center justify-center rounded-full active:opacity-60"
+    >
+      <SymbolView
+        name="info.circle"
+        size={14}
+        tintColorClassName={showExplanation ? "accent-icon" : "accent-icon-muted"}
+      />
+    </Pressable>
+  );
+
+  const explanationBox = showExplanation ? (
+    <View className="rounded-xl bg-subtle px-3 py-2">
+      <Text className="text-xs text-foreground-muted">{display.tooltip}</Text>
+    </View>
+  ) : null;
+
+  if (display.kind === "not_comparable") {
+    const reasonText =
+      props.comparison.kind === "not_comparable" && props.comparison.reason === "no_previous_cycle"
+        ? display.reasonText
+        : gt`Not comparable: ${{ reason: display.reasonText }}`;
+    return (
+      <View className="gap-1.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <SymbolView name="slash.circle" size={12} tintColorClassName="accent-icon-muted" />
+            <Text className="min-w-0 flex-1 text-xs text-foreground-muted">{reasonText}</Text>
+          </View>
+          {infoButton}
+        </View>
+        {explanationBox}
+      </View>
+    );
+  }
+
+  const changeText =
+    display.percentText !== null
+      ? `${display.deltaText} (${display.percentText})`
+      : display.deltaText;
+  const sidesText = gt`${{ current: display.currentText }} vs ${{ previous: display.previousText }}`;
+  const accessibilityLabel =
+    display.direction === "up"
+      ? gt`Estimate increased by ${{ change: changeText }}, ${{ values: sidesText }}`
+      : display.direction === "down"
+        ? gt`Estimate decreased by ${{ change: changeText }}, ${{ values: sidesText }}`
+        : gt`Estimate unchanged, ${{ values: sidesText }}`;
+
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row items-center justify-between gap-2">
+        <View
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel={accessibilityLabel}
+          className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 gap-y-1"
+        >
+          <View className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5">
+            <SymbolView
+              name={
+                display.direction === "up"
+                  ? "arrow.up"
+                  : display.direction === "down"
+                    ? "arrow.down"
+                    : "minus"
+              }
+              size={10}
+              tintColorClassName="accent-icon"
+            />
+            <Text className="text-xs font-t3-medium tabular-nums text-foreground" numberOfLines={1}>
+              {changeText}
+            </Text>
+          </View>
+          <Text className="text-xs tabular-nums text-foreground-muted">{sidesText}</Text>
+          {display.scopeLabel !== null ? (
+            <Text className="text-xs text-foreground-tertiary">{display.scopeLabel}</Text>
+          ) : null}
+        </View>
+        {infoButton}
+      </View>
+      {explanationBox}
     </View>
   );
 }
@@ -292,6 +407,9 @@ export function UsageWindowEfficiencySection(props: {
           {infoButton}
         </View>
         {explanationBox}
+        {single.comparison !== undefined ? (
+          <UsageQuotaComparisonRow comparison={single.comparison} />
+        ) : null}
       </View>
     );
   }
@@ -309,13 +427,18 @@ export function UsageWindowEfficiencySection(props: {
       </View>
       <View className="gap-1">
         {props.entries.map((entry) => (
-          <View key={entry.key} className="flex-row items-baseline justify-between gap-2">
-            <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
-              {entry.accountLabel}
-            </Text>
-            <View className="shrink-0">
-              <EfficiencyValueText efficiency={entry.efficiency} />
+          <View key={entry.key} className="gap-1">
+            <View className="flex-row items-baseline justify-between gap-2">
+              <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
+                {entry.accountLabel}
+              </Text>
+              <View className="shrink-0">
+                <EfficiencyValueText efficiency={entry.efficiency} />
+              </View>
             </View>
+            {entry.comparison !== undefined ? (
+              <UsageQuotaComparisonRow comparison={entry.comparison} />
+            ) : null}
           </View>
         ))}
       </View>

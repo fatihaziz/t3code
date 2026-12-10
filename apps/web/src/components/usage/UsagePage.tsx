@@ -30,6 +30,8 @@ import {
   computeComparisonWindows,
   computeMetricDelta,
   formatUsageDayInTimeZone,
+  localDayEndMs,
+  localDayStartMs,
   shiftUsageDay,
   type UsageComparisonBaselineMode,
   type UsageComparisonTodayMode,
@@ -66,6 +68,7 @@ import {
   useUsage,
   useUsageComparison,
   useUsageQuotaHistory,
+  type EnvironmentQuotaHistoryStatus,
   type EnvironmentUsageStatus,
   type ExcludedComparisonEnvironment,
 } from "../../state/usage";
@@ -112,6 +115,11 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import {
+  ModelEfficiencyCell,
+  ModelEfficiencyComparisonCell,
+  ProviderWindowEfficiencyLines,
+} from "./UsageQuotaEfficiencyDisplay";
+import {
   SpeedPremium,
   UsageModelDialog,
   type UsageModelComparisonContext,
@@ -152,6 +160,23 @@ function isUsageWindowDays(value: number): value is UsagePagePreferences["window
 }
 
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
+
+function quotaHistoryTimeBounds(summaryWindow: UsageSummaryInput): {
+  readonly sinceTime: string;
+  readonly untilTime: string;
+} {
+  if (summaryWindow.sinceTime !== undefined && summaryWindow.untilTime !== undefined) {
+    return { sinceTime: summaryWindow.sinceTime, untilTime: summaryWindow.untilTime };
+  }
+  return {
+    sinceTime: new Date(
+      localDayStartMs(summaryWindow.sinceDay, summaryWindow.timeZone),
+    ).toISOString(),
+    untilTime: new Date(
+      localDayEndMs(summaryWindow.untilDay, summaryWindow.timeZone),
+    ).toISOString(),
+  };
+}
 
 function usageLoading(
   showingKept: boolean,
@@ -413,11 +438,6 @@ export function UsagePage() {
     hiddenProviders,
     comparing && comparePreset === "today" && todayMode === "elapsed",
   );
-  const quotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
-    includeSnapshots: false,
-    includeTokenEfficiency: true,
-    enabled: showingLimits,
-  });
   const retentionDays = useAtomValue(
     usageRetentionDaysAtom(
       selectedEnvironmentIds === null ? "" : environmentIdsKey(selectedEnvironmentIds),
@@ -448,6 +468,39 @@ export function UsagePage() {
       ? comparisonWindows!.current.input
       : (comparisonUsage.shown?.windowA ?? comparisonWindows?.current.input ?? window)
     : (singleUsage.shown?.window ?? window);
+  const showingTokens = metric === "tokens";
+  const tokenBoundsA = showingTokens ? quotaHistoryTimeBounds(shownWindow) : null;
+  const quotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
+    includeSnapshots: false,
+    includeTokenEfficiency: true,
+    includeModelEfficiencies: showingTokens,
+    sinceTime: tokenBoundsA?.sinceTime,
+    untilTime: tokenBoundsA?.untilTime,
+    enabled: showingLimits || showingTokens,
+  });
+  const tokenWindowB =
+    showingTokens && comparing && !isTooEarly && comparisonWindows !== null
+      ? (comparisonUsage.shown?.windowB ?? comparisonWindows.baseline.input)
+      : null;
+  const tokenBoundsB = tokenWindowB ? quotaHistoryTimeBounds(tokenWindowB) : null;
+  const quotaHistoryB = useUsageQuotaHistory(selectedEnvironmentIds, {
+    includeSnapshots: false,
+    includeTokenEfficiency: true,
+    includeModelEfficiencies: true,
+    sinceTime: tokenBoundsB?.sinceTime,
+    untilTime: tokenBoundsB?.untilTime,
+    enabled: showingTokens && comparing && !isTooEarly && tokenBoundsB !== null,
+  });
+  const comparableIds =
+    comparing && !isTooEarly ? (comparisonUsage.shown?.comparableIds ?? null) : null;
+  const overviewQuotaHistoryA =
+    comparableIds === null
+      ? quotaHistory.byEnvironment
+      : new Map([...quotaHistory.byEnvironment.entries()].filter(([id]) => comparableIds.has(id)));
+  const overviewQuotaHistoryB =
+    comparableIds === null
+      ? quotaHistoryB.byEnvironment
+      : new Map([...quotaHistoryB.byEnvironment.entries()].filter(([id]) => comparableIds.has(id)));
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = comparing
@@ -615,9 +668,13 @@ export function UsagePage() {
       );
       refreshingRef.current = true;
       setIsRefreshing(true);
-      const refreshes = [
+      const refreshes: Array<Promise<unknown>> = [
         comparisonUsage.refresh(freshWindows.current.input, freshWindows.baseline.input),
       ];
+      if (showingTokens) {
+        refreshes.push(quotaHistory.refresh());
+        if (!isTooEarly) refreshes.push(quotaHistoryB.refresh());
+      }
       if (comparePreset === "today" && todayMode === "elapsed") {
         const freshFullYesterday = computeComparisonWindows(
           { preset: "today", todayMode: "full" },
@@ -643,7 +700,11 @@ export function UsagePage() {
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
-    void singleUsage.refresh(nextWindow).finally(() => {
+    const singleRefreshes: Array<Promise<unknown>> = [singleUsage.refresh(nextWindow)];
+    if (showingTokens) {
+      singleRefreshes.push(quotaHistory.refresh());
+    }
+    void Promise.all(singleRefreshes).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
     });
@@ -879,6 +940,10 @@ export function UsagePage() {
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
                 selectedEnvironments={selectedEnvironments}
+                quotaHistoryByEnvironment={overviewQuotaHistoryA}
+                quotaHistoryPending={quotaHistory.isPending}
+                quotaHistoryBByEnvironment={overviewQuotaHistoryB}
+                quotaHistoryBPending={quotaHistoryB.isPending}
                 hiddenProviders={hiddenProviders}
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
@@ -1046,6 +1111,10 @@ function UsageOverview({
   showingKept,
   metric,
   selectedEnvironments,
+  quotaHistoryByEnvironment,
+  quotaHistoryPending,
+  quotaHistoryBByEnvironment,
+  quotaHistoryBPending,
   hiddenProviders,
   refreshingUsage,
   showChatGptSharing,
@@ -1076,6 +1145,10 @@ function UsageOverview({
   readonly showingKept: boolean;
   readonly metric: "tokens" | "cost";
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+  readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly quotaHistoryPending: boolean;
+  readonly quotaHistoryBByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+  readonly quotaHistoryBPending: boolean;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
@@ -1595,6 +1668,12 @@ function UsageOverview({
                         )}`
                       : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: currentProviderCostUnpriced ? gt`Unpriced` : formatUsd(totals?.costUsd ?? 0, locale) }}`}
                 </p>
+                {metric === "tokens" && !awaitingData ? (
+                  <ProviderWindowEfficiencyLines
+                    provider={provider}
+                    quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+                  />
+                ) : null}
               </div>
             );
           })}
@@ -1841,15 +1920,23 @@ function UsageOverview({
                     <th className="py-2 pl-4 font-normal">
                       <T>Baseline</T>
                     </th>
-                    <th className="py-2 pr-2 pl-4 font-normal">
+                    <th className={cn("py-2 pl-4 font-normal", metric !== "tokens" && "pr-2")}>
                       <T>Delta</T>
                     </th>
+                    {metric === "tokens" ? (
+                      <th className="py-2 pr-2 pl-4 font-normal">
+                        <T>Tokens / 1%</T>
+                      </th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
                   {compareModels.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-muted-foreground">
+                      <td
+                        colSpan={metric === "tokens" ? 8 : 7}
+                        className="py-6 text-center text-muted-foreground"
+                      >
                         <T>No activity in either window.</T>
                       </td>
                     </tr>
@@ -1946,7 +2033,9 @@ function UsageOverview({
                               formatTokens(base?.totalTokens ?? 0, locale)
                             )}
                           </td>
-                          <td className={cn("py-2.5 pr-2 pl-4", rowFigures)}>
+                          <td
+                            className={cn("py-2.5 pl-4", metric !== "tokens" && "pr-2", rowFigures)}
+                          >
                             {!baselineReady ? (
                               <Skeleton className="ms-auto h-4 w-14" />
                             ) : (
@@ -1972,6 +2061,20 @@ function UsageOverview({
                               </span>
                             )}
                           </td>
+                          {metric === "tokens" ? (
+                            <td className={cn("py-2.5 pr-2 pl-4 text-right", rowFigures)}>
+                              <ModelEfficiencyComparisonCell
+                                provider={entry.provider}
+                                model={entry.model}
+                                quotaHistoryA={quotaHistoryByEnvironment}
+                                quotaHistoryB={quotaHistoryBByEnvironment}
+                                pendingA={quotaHistoryPending}
+                                pendingB={quotaHistoryBPending}
+                                baselineReady={baselineReady}
+                                baselineUnavailable={baselineUnavailable}
+                              />
+                            </td>
+                          ) : null}
                         </tr>
                       );
                     })
@@ -1980,89 +2083,111 @@ function UsageOverview({
               </table>
             </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-right text-xs text-muted-foreground">
-                  <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-                  <th className="w-full py-2 text-left font-normal">
-                    <T>Model</T>
-                  </th>
-                  <th className="py-2 pl-6 font-normal">
-                    <T>Cost</T>
-                  </th>
-                  <th className="hidden py-2 pl-6 font-normal sm:table-cell">
-                    <T context="column heading, percentage share">Share</T>
-                  </th>
-                  <th className="py-2 pr-2 pl-6 font-normal">
-                    <T>Tokens</T>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {breakdownModels.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-6 text-center text-muted-foreground">
-                      <T>No activity in this window.</T>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-right text-xs text-muted-foreground">
+                    <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
+                    <th className="w-full py-2 text-left font-normal">
+                      <T>Model</T>
+                    </th>
+                    <th className="py-2 pl-6 font-normal">
+                      <T>Cost</T>
+                    </th>
+                    <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+                      <T context="column heading, percentage share">Share</T>
+                    </th>
+                    <th className={cn("py-2 pl-6 font-normal", metric !== "tokens" && "pr-2")}>
+                      <T>Tokens</T>
+                    </th>
+                    {metric === "tokens" ? (
+                      <th className="py-2 pr-2 pl-6 font-normal">
+                        <T>Tokens / 1%</T>
+                      </th>
+                    ) : null}
                   </tr>
-                ) : (
-                  breakdownModels.map((model, index) => {
-                    const key = `${model.provider}:${model.model}`;
-                    const value = metric === "tokens" ? model.totalTokens : model.costUsd;
-                    const hasBar = value > 0 && breakdownPeak > 0;
-                    const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
-                    const rowFigures = figureClass(loadingProviders.has(model.provider));
-                    return (
-                      <tr
-                        key={key}
-                        className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
+                </thead>
+                <tbody>
+                  {breakdownModels.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={metric === "tokens" ? 6 : 5}
+                        className="py-6 text-center text-muted-foreground"
                       >
-                        <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                        <td className="py-2.5 text-left whitespace-normal">
-                          <button
-                            type="button"
-                            onClick={() => onSelectModel(key)}
-                            className={cn(
-                              "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
-                              !hasBar && "py-1",
+                        <T>No activity in this window.</T>
+                      </td>
+                    </tr>
+                  ) : (
+                    breakdownModels.map((model, index) => {
+                      const key = `${model.provider}:${model.model}`;
+                      const value = metric === "tokens" ? model.totalTokens : model.costUsd;
+                      const hasBar = value > 0 && breakdownPeak > 0;
+                      const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
+                      const rowFigures = figureClass(loadingProviders.has(model.provider));
+                      return (
+                        <tr
+                          key={key}
+                          className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
+                        >
+                          <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
+                          <td className="py-2.5 text-left whitespace-normal">
+                            <button
+                              type="button"
+                              onClick={() => onSelectModel(key)}
+                              className={cn(
+                                "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
+                                !hasBar && "py-1",
+                              )}
+                            >
+                              <ProviderMark provider={model.provider} className="size-3.5" />
+                              {model.model}
+                            </button>
+                            {hasBar ? (
+                              <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
+                                    backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
+                                  }}
+                                />
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
+                            {isModelCostUnknown(model) ? (
+                              <span className="text-muted-foreground">
+                                <T>Unpriced</T>
+                              </span>
+                            ) : (
+                              formatUsd(model.costUsd, locale)
                             )}
+                          </td>
+                          <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
+                            {share === null ? "" : formatPercent(share, undefined, locale)}
+                          </td>
+                          <td
+                            className={cn("py-2.5 pl-6", metric !== "tokens" && "pr-2", rowFigures)}
                           >
-                            <ProviderMark provider={model.provider} className="size-3.5" />
-                            {model.model}
-                          </button>
-                          {hasBar ? (
-                            <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                  backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
-                                }}
+                            {formatTokens(model.totalTokens, locale)}
+                          </td>
+                          {metric === "tokens" ? (
+                            <td className={cn("py-2.5 pr-2 pl-6 text-right", rowFigures)}>
+                              <ModelEfficiencyCell
+                                provider={model.provider}
+                                model={model.model}
+                                quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+                                isPending={quotaHistoryPending}
                               />
-                            </div>
+                            </td>
                           ) : null}
-                        </td>
-                        <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                          {isModelCostUnknown(model) ? (
-                            <span className="text-muted-foreground">
-                              <T>Unpriced</T>
-                            </span>
-                          ) : (
-                            formatUsd(model.costUsd, locale)
-                          )}
-                        </td>
-                        <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                          {share === null ? "" : formatPercent(share, undefined, locale)}
-                        </td>
-                        <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
-                          {formatTokens(model.totalTokens, locale)}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           )
         ) : comparison ? (
           <div

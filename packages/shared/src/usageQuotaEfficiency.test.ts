@@ -2,16 +2,28 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, type UsageQuotaHistory } from "@t3tools/contracts";
 
 import {
+  compareQuotaTokenEfficiency,
+  computeModelQuotaTokenEfficiency,
   computeQuotaTokenEfficiency,
   doesQuotaWindowMatchModel,
   formatQuotaTokensPerPercent,
+  QUOTA_MODEL_PURITY_THRESHOLD,
   resolveQuotaWindowBounds,
+  selectModelTokenEfficiency,
+  selectProviderWindowEfficiencies,
   selectWindowTokenEfficiencies,
 } from "./usageQuotaEfficiency.ts";
 import {
+  formatQuotaEfficiencyAbsoluteDelta,
+  formatQuotaModelTokenEfficiencyDisplay,
+  formatQuotaTokenEfficiencyComparisonDisplay,
   formatQuotaTokenEfficiencyDisplay,
+  formatQuotaTokenEfficiencyNotComparableReason,
   formatQuotaTokenEfficiencyUnavailableReason,
+  QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP,
   QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL,
+  QUOTA_TOKEN_EFFICIENCY_PARTIAL_COMPARE_LABEL,
+  QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL,
   QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
   QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL,
 } from "./usageLimitsCopy.ts";
@@ -348,5 +360,361 @@ describe("usageQuotaEfficiency", () => {
       kind: "unavailable",
       reason: "usage_outside_t3",
     });
+  });
+
+  it("compares current vs previous cycle estimates with strict isolation and antisymmetry", () => {
+    const estimateA = {
+      kind: "estimate" as const,
+      tokensPerPercent: 1_800_000,
+      tokens: 18_000_000,
+      percentUsed: 10,
+      windowStart: "2026-12-10T05:00:00.000Z",
+      windowEnd: "2026-12-10T09:00:00.000Z",
+    };
+    const estimateB = {
+      kind: "estimate" as const,
+      tokensPerPercent: 1_400_000,
+      tokens: 28_000_000,
+      percentUsed: 20,
+      windowStart: "2026-12-10T00:00:00.000Z",
+      windowEnd: "2026-12-10T05:00:00.000Z",
+    };
+
+    const forward = compareQuotaTokenEfficiency(estimateA, estimateB, {
+      partial: true,
+      currentContext: {
+        scopeTargetKey: "provider:ag-1",
+        accountScopeKey: "epoch-1",
+        driver: "antigravity",
+        windowId: "gemini-5h",
+      },
+      previousContext: {
+        scopeTargetKey: "provider:ag-1",
+        accountScopeKey: "epoch-1",
+        driver: "antigravity",
+        windowId: "gemini-5h",
+      },
+      previousClosed: true,
+      previousCompleteness: "complete",
+    });
+    const reverse = compareQuotaTokenEfficiency(estimateB, estimateA, {
+      partial: true,
+      currentContext: {
+        scopeTargetKey: "provider:ag-1",
+        accountScopeKey: "epoch-1",
+        driver: "antigravity",
+        windowId: "gemini-5h",
+      },
+      previousContext: {
+        scopeTargetKey: "provider:ag-1",
+        accountScopeKey: "epoch-1",
+        driver: "antigravity",
+        windowId: "gemini-5h",
+      },
+      previousClosed: true,
+      previousCompleteness: "complete",
+    });
+    expect(forward).toEqual({
+      kind: "comparison",
+      currentTokensPerPercent: 1_800_000,
+      previousTokensPerPercent: 1_400_000,
+      absoluteChange: 400_000,
+      percentChange: ((1_800_000 - 1_400_000) / 1_400_000) * 100,
+      direction: "up",
+      partial: true,
+    });
+    if (forward.kind === "comparison" && reverse.kind === "comparison") {
+      expect(forward.absoluteChange).toBe(-reverse.absoluteChange);
+      expect(reverse.direction).toBe("down");
+    }
+
+    const display = formatQuotaTokenEfficiencyComparisonDisplay(forward);
+    expect(display).toEqual({
+      kind: "comparison",
+      direction: "up",
+      deltaText: "+0.4M tokens / 1%",
+      percentText: "+28.6%",
+      currentText: "~1.8M tokens / 1%",
+      previousText: "~1.4M tokens / 1%",
+      partial: true,
+      scopeLabel: QUOTA_TOKEN_EFFICIENCY_PARTIAL_COMPARE_LABEL,
+      tooltip: QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP,
+    });
+    expect(QUOTA_TOKEN_EFFICIENCY_COMPARISON_TOOLTIP).not.toContain("—");
+    expect(QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL.length).toBeGreaterThan(0);
+    expect(formatQuotaEfficiencyAbsoluteDelta(-1_200_000)).toBe("-1.2M tokens / 1%");
+    expect(formatQuotaEfficiencyAbsoluteDelta(-50_000)).toBe("-50K tokens / 1%");
+
+    expect(
+      compareQuotaTokenEfficiency(estimateA, estimateB, {
+        currentContext: {
+          scopeTargetKey: "provider:ag-1",
+          accountScopeKey: "epoch-2",
+          windowId: "gemini-5h",
+        },
+        previousContext: {
+          scopeTargetKey: "provider:ag-1",
+          accountScopeKey: "epoch-1",
+          windowId: "gemini-5h",
+        },
+        previousClosed: true,
+        previousCompleteness: "complete",
+      }),
+    ).toEqual({ kind: "not_comparable", reason: "account_mismatch" });
+
+    expect(
+      compareQuotaTokenEfficiency(estimateA, estimateB, {
+        currentContext: { scopeTargetKey: "provider:ag-1", windowId: "gemini-5h" },
+        previousContext: { scopeTargetKey: "provider:ag-1", windowId: "gemini-weekly" },
+      }),
+    ).toEqual({ kind: "not_comparable", reason: "scope_mismatch" });
+
+    expect(compareQuotaTokenEfficiency(estimateA, null)).toEqual({
+      kind: "not_comparable",
+      reason: "no_previous_cycle",
+    });
+    expect(
+      compareQuotaTokenEfficiency(estimateA, estimateB, {
+        previousClosed: true,
+        previousCompleteness: "partial",
+      }),
+    ).toEqual({
+      kind: "not_comparable",
+      reason: "incomplete_previous_cycle",
+    });
+    expect(
+      compareQuotaTokenEfficiency(estimateA, { kind: "unavailable", reason: "below_min_percent" }),
+    ).toEqual({
+      kind: "not_comparable",
+      reason: "below_min_percent",
+    });
+    const uncompDisplay = formatQuotaTokenEfficiencyComparisonDisplay({
+      kind: "not_comparable",
+      reason: "below_min_percent",
+    });
+    expect(uncompDisplay.kind).toBe("not_comparable");
+    if (uncompDisplay.kind === "not_comparable") {
+      expect(uncompDisplay.reasonText).toBe(
+        formatQuotaTokenEfficiencyNotComparableReason("below_min_percent"),
+      );
+      expect(uncompDisplay.tooltip).not.toContain("—");
+    }
+  });
+
+  it("attributes per-model efficiency only on pure >=90% snapshot intervals without splitting", () => {
+    expect(QUOTA_MODEL_PURITY_THRESHOLD).toBe(0.9);
+    const t0 = Date.parse("2026-12-10T06:00:00Z");
+    const t1 = Date.parse("2026-12-10T06:10:00Z");
+    const t2 = Date.parse("2026-12-10T06:20:00Z");
+    const t3 = Date.parse("2026-12-10T06:30:00Z");
+    const resetAtMs = Date.parse("2026-12-10T11:00:00Z");
+
+    const snapshots = [
+      {
+        cycleId: 1,
+        accountScopeKey: "epoch-1",
+        observedAtMs: t0,
+        usedPercent: 0,
+        resetsAtMs: resetAtMs,
+      },
+      // Interval 1 [t0, t1): +2pp, 900k gemini-2.5-pro + 100k gemini-2.5-flash => exact 90% pure!
+      {
+        cycleId: 1,
+        accountScopeKey: "epoch-1",
+        observedAtMs: t1,
+        usedPercent: 2,
+        resetsAtMs: resetAtMs,
+      },
+      // Interval 2 [t1, t2): +4pp, 50/50 split => mixed, MUST be excluded (no 50% splitting!).
+      {
+        cycleId: 1,
+        accountScopeKey: "epoch-1",
+        observedAtMs: t2,
+        usedPercent: 6,
+        resetsAtMs: resetAtMs,
+      },
+      // Cross-cycle jump -> cycleId 2, MUST be skipped even if delta positive.
+      {
+        cycleId: 2,
+        accountScopeKey: "epoch-1",
+        observedAtMs: t3,
+        usedPercent: 10,
+        resetsAtMs: resetAtMs + 5 * 3_600_000,
+      },
+    ];
+    const records = [
+      {
+        provider: "antigravity" as const,
+        timestampMs: t0 + 1_000,
+        model: "gemini-2.5-pro",
+        tokens: 900_000,
+      },
+      {
+        provider: "antigravity" as const,
+        timestampMs: t0 + 2_000,
+        model: "gemini-2.5-flash",
+        tokens: 100_000,
+      },
+      {
+        provider: "antigravity" as const,
+        timestampMs: t1 + 1_000,
+        model: "gemini-2.5-pro",
+        tokens: 500_000,
+      },
+      {
+        provider: "antigravity" as const,
+        timestampMs: t1 + 2_000,
+        model: "gemini-2.5-flash",
+        tokens: 500_000,
+      },
+    ];
+    const scope = {
+      driver: "antigravity",
+      provider: "antigravity" as const,
+      windowId: "gemini-5h",
+    };
+
+    // Pro has interval 1 (exact 90%, +2pp, 900k tokens) => 450k tokens / 1%; interval 2 excluded.
+    const proEff = computeModelQuotaTokenEfficiency({
+      scope,
+      model: "gemini-2.5-pro",
+      snapshots,
+      records,
+    });
+    expect(proEff).toEqual({
+      kind: "estimate",
+      tokensPerPercent: 450_000,
+      tokens: 900_000,
+      percentUsed: 2,
+      pureIntervals: 1,
+      totalIntervals: 2,
+    });
+    expect(formatQuotaModelTokenEfficiencyDisplay(proEff)).toEqual({
+      kind: "estimate",
+      label: "Estimated",
+      valueText: "~0.5M tokens / 1%",
+      text: "Estimated: ~0.5M tokens / 1%",
+      tooltip: QUOTA_TOKEN_EFFICIENCY_TOOLTIP,
+    });
+
+    // Flash never achieved >=90% purity => mixed_usage (never divided by 2pp or 4pp!).
+    const flashEff = computeModelQuotaTokenEfficiency({
+      scope,
+      model: "gemini-2.5-flash",
+      snapshots,
+      records,
+    });
+    expect(flashEff).toEqual({ kind: "unavailable", reason: "mixed_usage" });
+    expect(formatQuotaModelTokenEfficiencyDisplay(flashEff).kind).toBe("unavailable");
+
+    // Non-quota model => no_quota_pool
+    expect(
+      computeModelQuotaTokenEfficiency({
+        scope,
+        model: "anthropic/claude-sonnet-4-6",
+        snapshots: [],
+        records: [],
+        hasQuotaPool: false,
+      }),
+    ).toEqual({ kind: "unavailable", reason: "no_quota_pool" });
+
+    // Pure interval under 1 pp => not_enough_history
+    expect(
+      computeModelQuotaTokenEfficiency({
+        scope,
+        model: "gemini-2.5-pro",
+        snapshots: [
+          { cycleId: 1, accountScopeKey: "epoch-1", observedAtMs: t0, usedPercent: 0 },
+          { cycleId: 1, accountScopeKey: "epoch-1", observedAtMs: t1, usedPercent: 0.5 },
+        ],
+        records: [
+          {
+            provider: "antigravity",
+            timestampMs: t0 + 1_000,
+            model: "gemini-2.5-pro",
+            tokens: 200_000,
+          },
+        ],
+      }),
+    ).toEqual({ kind: "unavailable", reason: "not_enough_history" });
+  });
+
+  it("selects provider window efficiencies and model efficiencies cleanly", () => {
+    const envId = EnvironmentId.make("local");
+    const history: UsageQuotaHistory = {
+      trackingSince: "2026-12-10T00:00:00.000Z",
+      capacityStatus: "unavailable",
+      generatedAt: "2026-12-10T09:00:00.000Z",
+      scopes: [],
+      cycles: [],
+      snapshots: [],
+      windowEfficiencies: [
+        {
+          sourceKind: "provider",
+          scopeTargetKey: "provider:ag-1",
+          accountScopeKey: "epoch-1",
+          driver: "antigravity" as never,
+          windowId: "gemini-5h",
+          windowKind: "session",
+          windowLabel: "Gemini 5h",
+          resetsAt: "2026-12-10T10:00:00.000Z",
+          windowDurationMins: 300,
+          usedPercent: 10,
+          tokenEfficiency: {
+            kind: "estimate",
+            tokensPerPercent: 500_000,
+            tokens: 5_000_000,
+            percentUsed: 10,
+            windowStart: "2026-12-10T05:00:00.000Z",
+            windowEnd: "2026-12-10T09:00:00.000Z",
+          },
+        },
+        {
+          sourceKind: "provider",
+          scopeTargetKey: "provider:codex-1",
+          accountScopeKey: "epoch-2",
+          driver: "codex" as never,
+          windowId: "primary",
+          windowKind: "session",
+          windowLabel: "5h",
+          resetsAt: "2026-12-10T10:00:00.000Z",
+          windowDurationMins: 300,
+          usedPercent: 5,
+          tokenEfficiency: { kind: "unavailable", reason: "usage_outside_t3" },
+        },
+      ],
+      modelEfficiencies: [
+        {
+          provider: "antigravity",
+          model: "gemini-2.5-pro",
+          primary: {
+            scopeTargetKey: "provider:ag-1",
+            accountScopeKey: "epoch-1",
+            driver: "antigravity" as never,
+            windowId: "gemini-5h",
+            windowKind: "session",
+            windowLabel: "Gemini 5h",
+            windowDurationMins: 300,
+            tokenEfficiency: {
+              kind: "estimate",
+              tokensPerPercent: 450_000,
+              tokens: 900_000,
+              percentUsed: 2,
+              pureIntervals: 1,
+              totalIntervals: 1,
+            },
+          },
+          otherWindows: [],
+        },
+      ],
+    };
+    const byEnv = new Map([[envId, { history }]]);
+    const agWindows = selectProviderWindowEfficiencies("antigravity", byEnv);
+    expect(agWindows).toHaveLength(1);
+    expect(agWindows[0]?.entry.windowId).toBe("gemini-5h");
+
+    const modelMatches = selectModelTokenEfficiency("antigravity", "gemini-2.5-pro", byEnv);
+    expect(modelMatches).toHaveLength(1);
+    expect(modelMatches[0]?.entry.primary.tokenEfficiency.kind).toBe("estimate");
   });
 });

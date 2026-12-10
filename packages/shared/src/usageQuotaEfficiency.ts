@@ -1,16 +1,23 @@
 // @effect-diagnostics globalDate:off -- Quota window bounds derive exact UTC instants via DateTime/Date.parse from ISO strings and numeric timestamps.
 import type {
   EnvironmentId,
+  QuotaModelTokenEfficiency,
   QuotaTokenEfficiency,
+  QuotaTokenEfficiencyComparison,
+  QuotaTokenEfficiencyNotComparableReason,
   QuotaTokenEfficiencyUnavailableReason,
   UsageProviderKind,
   UsageQuotaCycleCompleteness,
   UsageQuotaHistory,
+  UsageQuotaModelEfficiency,
   UsageQuotaWindowEfficiency,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { usageProviderForDriver } from "./usageFormat.ts";
+
 export const QUOTA_MIN_PERCENT_USED = 1;
+export const QUOTA_MODEL_PURITY_THRESHOLD = 0.9;
 const QUOTA_MILLION_TOKENS = 1_000_000;
 const QUOTA_THOUSAND_TOKENS = 1_000;
 const QUOTA_MILLION_UNIT_THRESHOLD = 100_000; // 0.1M tokens per 1%
@@ -90,12 +97,52 @@ export interface QuotaEfficiencyTargetLookup {
   readonly windowId: string;
 }
 
+export interface QuotaEfficiencyComparisonContext {
+  readonly scopeTargetKey: string;
+  readonly accountScopeKey?: string | null | undefined;
+  readonly driver?: string | undefined;
+  readonly windowId: string;
+}
+
+export interface CompareQuotaTokenEfficiencyOptions {
+  readonly partial?: boolean | undefined;
+  readonly currentContext?: QuotaEfficiencyComparisonContext | undefined;
+  readonly previousContext?: QuotaEfficiencyComparisonContext | undefined;
+  readonly previousClosed?: boolean | undefined;
+  readonly previousCompleteness?: UsageQuotaCycleCompleteness | undefined;
+}
+
+export interface QuotaSnapshotIntervalSample {
+  readonly cycleId: number;
+  readonly accountScopeKey: string;
+  readonly observedAtMs: number;
+  readonly usedPercent: number;
+  readonly resetsAtMs?: number | null | undefined;
+}
+
+export interface ComputeModelQuotaTokenEfficiencyInput {
+  readonly scope: QuotaWindowScope;
+  readonly model: string;
+  readonly snapshots: ReadonlyArray<QuotaSnapshotIntervalSample>;
+  readonly records: ReadonlyArray<QuotaTokenRecordInput>;
+  readonly sinceMs?: number | undefined;
+  readonly untilMs?: number | undefined;
+  readonly hasQuotaPool?: boolean | undefined;
+  readonly accountMismatch?: boolean | undefined;
+  readonly tokenRecordsMissing?: boolean | undefined;
+}
+
 export interface ResolvedQuotaTargetEfficiency {
   readonly environmentId: EnvironmentId;
   readonly scopeTargetKey: string;
   readonly accountLabel: string;
   readonly windowId: string;
   readonly entry: UsageQuotaWindowEfficiency;
+}
+
+export interface ResolvedQuotaModelEfficiency {
+  readonly environmentId: EnvironmentId;
+  readonly entry: UsageQuotaModelEfficiency;
 }
 
 function parseIsoEpochMs(iso: string | null | undefined): number | null {
@@ -413,4 +460,294 @@ export function selectWindowTokenEfficiencies(
     });
   }
   return resolved;
+}
+
+/**
+ * Compares the current token-per-1% efficiency estimate against a previous completed cycle's
+ * estimate (or another period's model estimate). Enforces scope/account isolation and exact
+ * antisymmetric deltas (`compare(a, b).absoluteChange === -compare(b, a).absoluteChange`).
+ */
+export function compareQuotaTokenEfficiency(
+  current: QuotaTokenEfficiency | QuotaModelTokenEfficiency | null | undefined,
+  previous: QuotaTokenEfficiency | QuotaModelTokenEfficiency | null | undefined,
+  options?: CompareQuotaTokenEfficiencyOptions,
+): QuotaTokenEfficiencyComparison {
+  const currentCtx = options?.currentContext;
+  const previousCtx = options?.previousContext;
+  if (currentCtx !== undefined && previousCtx !== undefined) {
+    if (
+      currentCtx.scopeTargetKey !== previousCtx.scopeTargetKey ||
+      currentCtx.windowId !== previousCtx.windowId ||
+      (currentCtx.driver !== undefined &&
+        previousCtx.driver !== undefined &&
+        currentCtx.driver !== previousCtx.driver)
+    ) {
+      return { kind: "not_comparable", reason: "scope_mismatch" };
+    }
+    if (
+      currentCtx.accountScopeKey != null &&
+      previousCtx.accountScopeKey != null &&
+      currentCtx.accountScopeKey !== previousCtx.accountScopeKey
+    ) {
+      return { kind: "not_comparable", reason: "account_mismatch" };
+    }
+  }
+
+  if (previous === null || previous === undefined) {
+    return { kind: "not_comparable", reason: "no_previous_cycle" };
+  }
+  if (
+    options?.previousClosed === false ||
+    (options?.previousCompleteness !== undefined && options.previousCompleteness !== "complete")
+  ) {
+    return { kind: "not_comparable", reason: "incomplete_previous_cycle" };
+  }
+  if (current === null || current === undefined) {
+    return { kind: "not_comparable", reason: "tokens_missing" };
+  }
+  if (current.kind === "unavailable") {
+    return {
+      kind: "not_comparable",
+      reason: current.reason satisfies QuotaTokenEfficiencyNotComparableReason,
+    };
+  }
+  if (previous.kind === "unavailable") {
+    const mappedReason: QuotaTokenEfficiencyNotComparableReason =
+      previous.reason === "incomplete_history" ? "incomplete_previous_cycle" : previous.reason;
+    return { kind: "not_comparable", reason: mappedReason };
+  }
+  if (
+    !Number.isFinite(current.tokensPerPercent) ||
+    current.tokensPerPercent <= 0 ||
+    !Number.isFinite(previous.tokensPerPercent) ||
+    previous.tokensPerPercent <= 0
+  ) {
+    return { kind: "not_comparable", reason: "tokens_missing" };
+  }
+
+  const absoluteChange = current.tokensPerPercent - previous.tokensPerPercent;
+  const rawPct =
+    ((current.tokensPerPercent - previous.tokensPerPercent) / previous.tokensPerPercent) * 100;
+  const percentChange = Number.isFinite(rawPct) ? rawPct : null;
+  const direction = absoluteChange > 0 ? "up" : absoluteChange < 0 ? "down" : "flat";
+
+  return {
+    kind: "comparison",
+    currentTokensPerPercent: current.tokensPerPercent,
+    previousTokensPerPercent: previous.tokensPerPercent,
+    absoluteChange,
+    percentChange,
+    direction,
+    partial: options?.partial === true,
+  };
+}
+
+/**
+ * Pure per-model token efficiency attribution using consecutive rising quota snapshots.
+ * Includes an interval `[t0, t1)` only when `model` accounts for `>= 90%` of T3-recorded pool
+ * tokens in that interval (`modelTokens * 10 >= poolTokens * 9`). Never proportionally splits a
+ * shared pool's percentage delta across models.
+ */
+export function computeModelQuotaTokenEfficiency(
+  input: ComputeModelQuotaTokenEfficiencyInput,
+): QuotaModelTokenEfficiency {
+  if (input.hasQuotaPool === false) {
+    return { kind: "unavailable", reason: "no_quota_pool" };
+  }
+  if (input.accountMismatch === true) {
+    return { kind: "unavailable", reason: "account_mismatch" };
+  }
+  if (input.tokenRecordsMissing === true) {
+    return { kind: "unavailable", reason: "tokens_missing" };
+  }
+
+  const targetModel = input.model.trim();
+  if (targetModel.length === 0) {
+    return { kind: "unavailable", reason: "not_enough_history" };
+  }
+  const sinceMs =
+    input.sinceMs !== undefined && Number.isFinite(input.sinceMs) ? input.sinceMs : -Infinity;
+  const untilMs =
+    input.untilMs !== undefined && Number.isFinite(input.untilMs) ? input.untilMs : Infinity;
+  if (untilMs <= sinceMs) {
+    return { kind: "unavailable", reason: "not_enough_history" };
+  }
+
+  const validSnapshots = input.snapshots
+    .filter(
+      (snap) =>
+        Number.isFinite(snap.observedAtMs) &&
+        Number.isFinite(snap.usedPercent) &&
+        snap.observedAtMs >= sinceMs &&
+        snap.observedAtMs <= untilMs,
+    )
+    .sort((a, b) => a.observedAtMs - b.observedAtMs || a.cycleId - b.cycleId);
+
+  if (validSnapshots.length < 2) {
+    return { kind: "unavailable", reason: "not_enough_history" };
+  }
+
+  const poolRecords = input.records
+    .filter(
+      (record) =>
+        Number.isFinite(record.timestampMs) &&
+        record.timestampMs >= sinceMs &&
+        record.timestampMs < untilMs &&
+        doesQuotaWindowMatchModel(input.scope, record.provider, record.model, record.rateModel),
+    )
+    .sort((a, b) => a.timestampMs - b.timestampMs);
+
+  let recordIdx = 0;
+  let pureTokens = 0;
+  let purePp = 0;
+  let pureIntervals = 0;
+  let totalIntervals = 0;
+  let sawMixedInterval = false;
+  let sawUnknownInterval = false;
+
+  for (let i = 0; i < validSnapshots.length - 1; i++) {
+    const prev = validSnapshots[i]!;
+    const next = validSnapshots[i + 1]!;
+    if (next.observedAtMs <= prev.observedAtMs) continue;
+    if (next.cycleId !== prev.cycleId || next.accountScopeKey !== prev.accountScopeKey) continue;
+    if (
+      prev.usedPercent > 0 &&
+      prev.resetsAtMs != null &&
+      next.resetsAtMs != null &&
+      Math.abs(next.resetsAtMs - prev.resetsAtMs) > 5 * MINUTE_MS
+    ) {
+      continue;
+    }
+
+    const prevPct = Math.min(100, Math.max(0, prev.usedPercent));
+    const nextPct = Math.min(100, Math.max(0, next.usedPercent));
+    const deltaPp = nextPct - prevPct;
+    if (deltaPp <= 0) continue;
+
+    while (
+      recordIdx < poolRecords.length &&
+      poolRecords[recordIdx]!.timestampMs < prev.observedAtMs
+    ) {
+      recordIdx += 1;
+    }
+
+    let j = recordIdx;
+    let poolTokens = 0;
+    let modelTokens = 0;
+    let intervalUnknown = false;
+
+    while (j < poolRecords.length && poolRecords[j]!.timestampMs < next.observedAtMs) {
+      const record = poolRecords[j]!;
+      j += 1;
+      if (
+        record.tokensUnknown === true ||
+        typeof record.tokens !== "number" ||
+        !Number.isFinite(record.tokens) ||
+        record.tokens < 0
+      ) {
+        intervalUnknown = true;
+        continue;
+      }
+      poolTokens += record.tokens;
+      if (record.model.trim() === targetModel) {
+        modelTokens += record.tokens;
+      }
+    }
+    recordIdx = j;
+
+    if (intervalUnknown) {
+      sawUnknownInterval = true;
+      continue;
+    }
+    if (modelTokens <= 0 || poolTokens <= 0) continue;
+
+    totalIntervals += 1;
+    // Exact >= 90% dominance check (`modelTokens / poolTokens >= 0.9`) without float rounding drift.
+    if (modelTokens * 10 >= poolTokens * 9) {
+      pureIntervals += 1;
+      pureTokens += modelTokens;
+      purePp += deltaPp;
+    } else {
+      sawMixedInterval = true;
+    }
+  }
+
+  if (purePp >= QUOTA_MIN_PERCENT_USED && pureTokens > 0) {
+    const tokensPerPercent = pureTokens / purePp;
+    if (Number.isFinite(tokensPerPercent) && tokensPerPercent > 0) {
+      return {
+        kind: "estimate",
+        tokensPerPercent,
+        tokens: pureTokens,
+        percentUsed: purePp,
+        pureIntervals,
+        totalIntervals,
+      };
+    }
+  }
+
+  if (sawMixedInterval) {
+    return { kind: "unavailable", reason: "mixed_usage" };
+  }
+  if (sawUnknownInterval) {
+    return { kind: "unavailable", reason: "tokens_missing" };
+  }
+  return { kind: "unavailable", reason: "not_enough_history" };
+}
+
+/**
+ * Selects all live quota window efficiencies belonging to `provider` from loaded per-environment
+ * `UsageQuotaHistory` payloads, isolating distinct accounts and pools.
+ */
+export function selectProviderWindowEfficiencies(
+  provider: UsageProviderKind,
+  quotaHistoryByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    { readonly history: UsageQuotaHistory | null }
+  >,
+): ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly entry: UsageQuotaWindowEfficiency;
+}> {
+  const results: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly entry: UsageQuotaWindowEfficiency;
+  }> = [];
+  const seen = new Set<string>();
+  for (const [environmentId, state] of quotaHistoryByEnvironment) {
+    const windows = state.history?.windowEfficiencies ?? [];
+    for (const entry of windows) {
+      if (usageProviderForDriver(entry.driver) !== provider) continue;
+      const key = `${environmentId}\0${entry.scopeTargetKey}\0${entry.windowId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push({ environmentId, entry });
+    }
+  }
+  return results;
+}
+
+/**
+ * Resolves per-model token efficiencies matching `(provider, model)` across loaded environments.
+ */
+export function selectModelTokenEfficiency(
+  provider: UsageProviderKind,
+  model: string,
+  quotaHistoryByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    { readonly history: UsageQuotaHistory | null }
+  >,
+): ReadonlyArray<ResolvedQuotaModelEfficiency> {
+  const targetModel = model.trim();
+  const matches: ResolvedQuotaModelEfficiency[] = [];
+  for (const [environmentId, state] of quotaHistoryByEnvironment) {
+    const entries = state.history?.modelEfficiencies ?? [];
+    const match = entries.find(
+      (entry) => entry.provider === provider && entry.model.trim() === targetModel,
+    );
+    if (match !== undefined) {
+      matches.push({ environmentId, entry: match });
+    }
+  }
+  return matches;
 }

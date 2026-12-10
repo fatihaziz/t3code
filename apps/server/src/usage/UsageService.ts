@@ -2751,6 +2751,7 @@ export const make = Effect.gen(function* () {
     });
 
     const crossFileSessions = sharedSessions(filesByDir.flat());
+    const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
     const toAttributed = (
@@ -2759,11 +2760,16 @@ export const make = Effect.gen(function* () {
       instanceIds: ReadonlyArray<ProviderInstanceId>,
     ): UsageAttributedRecord => {
       const tokens = totalTokens(record.totals);
-      const rateModel = record.rateModel ?? rateModelResolver(record.provider, record.model);
+      const aliasedModel = modelAliases.get(record.model);
+      const model = aliasedModel ?? record.model;
+      const rateModel =
+        aliasedModel !== undefined
+          ? model
+          : (record.rateModel ?? rateModelResolver(record.provider, model));
       return {
         provider: record.provider,
         timestampMs: record.timestampMs,
-        model: record.model,
+        model,
         ...(rateModel === undefined ? {} : { rateModel }),
         tokens,
         ...(tokens <= 0 ? { tokensUnknown: true } : {}),

@@ -425,3 +425,373 @@ it("renders deliberate loading and Unavailable states without 0 or Infinity, and
   expect(screen.container.textContent).not.toMatch(/0M tokens|0K tokens|Infinity|NaN|\u2014/);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 });
+
+it("renders open-cycle So far estimate, card + cycle comparisons, comparison tooltip, and completed-cycle sparkline", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-desk");
+  const claudeId = ProviderInstanceId.make("claude-main");
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeClaudeProvider({
+              instanceId: "claude-main",
+              email: "user@example.com",
+              displayName: "Claude",
+              sessionUsedPercent: 50,
+              weeklyUsedPercent: 20,
+              resetsAt5h: "2026-08-15T15:00:00.000Z",
+              duration5h: 300,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+  const history: UsageQuotaHistory = {
+    trackingSince: "2026-08-01T00:00:00.000Z",
+    capacityStatus: "unavailable",
+    generatedAt: new Date(NOW_MS).toISOString(),
+    scopes: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        epochId: "epoch-1",
+        identityFingerprint: null,
+        lastAuthStatus: "authenticated",
+        trackingSince: "2026-08-01T00:00:00.000Z",
+        lastObservedAt: "2026-08-15T11:55:00.000Z",
+        capacityStatus: "unavailable",
+      },
+    ],
+    windowEfficiencies: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        usedPercent: 50,
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_800_000,
+          tokens: 90_000_000,
+          percentUsed: 50,
+          windowStart: "2026-08-15T10:00:00.000Z",
+          windowEnd: "2026-08-15T12:00:00.000Z",
+        },
+      },
+    ],
+    cycles: [
+      {
+        id: 3,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T10:00:00.000Z",
+        closedAt: null,
+        peakUsedPercent: 50,
+        lastUsedPercent: 50,
+        lastObservedAt: "2026-08-15T11:55:00.000Z",
+        sampleCount: 3,
+        completeness: "partial",
+        msBeforeReset: 3 * 3_600_000,
+        observationBadgeKind: "lastObserved",
+        observationLabel: "Last observed: 50% (5m ago)",
+        capacityStatus: "unavailable",
+      },
+      {
+        id: 2,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T10:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T05:00:00.000Z",
+        closedAt: "2026-08-15T10:00:00.000Z",
+        peakUsedPercent: 50,
+        lastUsedPercent: 50,
+        lastObservedAt: "2026-08-15T09:50:00.000Z",
+        sampleCount: 4,
+        completeness: "complete",
+        msBeforeReset: 10 * 60_000,
+        observationBadgeKind: "atReset",
+        observationLabel: "At reset",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_200_000,
+          tokens: 60_000_000,
+          percentUsed: 50,
+          windowStart: "2026-08-15T05:00:00.000Z",
+          windowEnd: "2026-08-15T10:00:00.000Z",
+        },
+      },
+      {
+        id: 1,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T05:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T00:00:00.000Z",
+        closedAt: "2026-08-15T05:00:00.000Z",
+        peakUsedPercent: 40,
+        lastUsedPercent: 40,
+        lastObservedAt: "2026-08-15T04:50:00.000Z",
+        sampleCount: 4,
+        completeness: "complete",
+        msBeforeReset: 10 * 60_000,
+        observationBadgeKind: "atReset",
+        observationLabel: "At reset",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 900_000,
+          tokens: 36_000_000,
+          percentUsed: 40,
+          windowStart: "2026-08-15T00:00:00.000Z",
+          windowEnd: "2026-08-15T05:00:00.000Z",
+        },
+      },
+    ],
+    snapshots: [],
+  };
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={new Map([[envId, makeHistoryStatus(envId, "Desk", history)]])}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("~1.8M tokens / 1%").first()).toBeVisible();
+  await expect.element(screen.getByText("So far").first()).toBeVisible();
+  await expect.element(screen.getByText("+0.6M tokens / 1%").first()).toBeVisible();
+  await expect.element(screen.getByText("(+50%)").first()).toBeVisible();
+  await expect.element(screen.getByText("So far vs previous full cycle").first()).toBeVisible();
+
+  await screen.getByRole("button", { name: "About this efficiency comparison" }).first().click();
+  await expect
+    .element(
+      page.getByText(
+        "Change in tokens recorded by T3 per quota percent compared to the previous cycle. It may reflect changes in usage mix or outside-T3 usage and is not proof the provider changed capacity.",
+      ),
+    )
+    .toBeVisible();
+
+  await screen
+    .getByRole("button", { name: /Cycle history/ })
+    .first()
+    .click();
+
+  await expect.element(screen.getByText("Completed cycle trend")).toBeVisible();
+  expect(
+    screen.container.querySelectorAll('[data-slot="cycle-efficiency-sparkline"] polyline').length,
+  ).toBe(1);
+  await expect.element(screen.getByText("+0.3M tokens / 1%")).toBeVisible();
+  await expect.element(screen.getByText("(+33.3%)")).toBeVisible();
+  await expect.element(screen.getByText("No previous cycle to compare")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Incomplete cycle history");
+  expect(screen.container.textContent).not.toMatch(/Infinity|NaN|\u2014/);
+});
+
+it("keeps completeness badge and estimate reason consistent and suppresses bogus pp/efficiency deltas against 0% baselines", async () => {
+  await page.viewport(720, 800);
+  const envId = EnvironmentId.make("env-desk");
+  const claudeId = ProviderInstanceId.make("claude-main");
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeClaudeProvider({
+              instanceId: "claude-main",
+              email: "user@example.com",
+              displayName: "Claude",
+              sessionUsedPercent: 5.3,
+              weeklyUsedPercent: 20,
+              resetsAt5h: "2026-08-15T15:00:00.000Z",
+              duration5h: 300,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+  const history: UsageQuotaHistory = {
+    trackingSince: "2026-08-01T00:00:00.000Z",
+    capacityStatus: "unavailable",
+    generatedAt: new Date(NOW_MS).toISOString(),
+    scopes: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        epochId: "epoch-1",
+        identityFingerprint: null,
+        lastAuthStatus: "authenticated",
+        trackingSince: "2026-08-01T00:00:00.000Z",
+        lastObservedAt: "2026-08-15T11:55:00.000Z",
+        capacityStatus: "unavailable",
+      },
+    ],
+    windowEfficiencies: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        usedPercent: 5.3,
+        tokenEfficiency: {
+          kind: "unavailable",
+          reason: "incomplete_history",
+        },
+      },
+    ],
+    cycles: [
+      {
+        id: 3,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T10:00:00.000Z",
+        closedAt: null,
+        peakUsedPercent: 5.3,
+        lastUsedPercent: 5.3,
+        lastObservedAt: "2026-08-15T11:55:00.000Z",
+        sampleCount: 3,
+        completeness: "complete",
+        msBeforeReset: 3 * 3_600_000,
+        observationBadgeKind: "lastObserved",
+        observationLabel: "Last observed: 5.3% (5m ago)",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_000_000,
+          tokens: 5_300_000,
+          percentUsed: 5.3,
+          windowStart: "2026-08-15T10:00:00.000Z",
+          windowEnd: "2026-08-15T12:00:00.000Z",
+        },
+      },
+      {
+        id: 2,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T10:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T05:00:00.000Z",
+        closedAt: "2026-08-15T10:00:00.000Z",
+        peakUsedPercent: 0,
+        lastUsedPercent: 0,
+        lastObservedAt: "2026-08-15T09:50:00.000Z",
+        sampleCount: 2,
+        completeness: "complete",
+        msBeforeReset: 10 * 60_000,
+        observationBadgeKind: "atReset",
+        observationLabel: "At reset",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "unavailable",
+          reason: "below_min_percent",
+        },
+      },
+      {
+        id: 1,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T05:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T00:00:00.000Z",
+        closedAt: "2026-08-15T05:00:00.000Z",
+        peakUsedPercent: 18,
+        lastUsedPercent: 18,
+        lastObservedAt: "2026-08-15T04:50:00.000Z",
+        sampleCount: 4,
+        completeness: "complete",
+        msBeforeReset: 10 * 60_000,
+        observationBadgeKind: "atReset",
+        observationLabel: "At reset",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "unavailable",
+          reason: "incomplete_history",
+        },
+      },
+    ],
+    snapshots: [],
+  };
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={new Map([[envId, makeHistoryStatus(envId, "Desk", history)]])}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await screen
+    .getByRole("button", { name: /Cycle history/ })
+    .first()
+    .click();
+
+  await expect.element(screen.getByText("~1M tokens / 1%")).toBeVisible();
+  await expect
+    .element(screen.getByText("Not comparable: Less than 1% used (too noisy)"))
+    .toBeVisible();
+  await expect.element(screen.getByText("Partial")).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/\+5\.3\s*pp/);
+  expect(screen.container.textContent).not.toMatch(/Infinity|NaN|\u2014/);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});

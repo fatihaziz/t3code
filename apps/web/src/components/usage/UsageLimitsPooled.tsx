@@ -16,13 +16,15 @@ import {
 import type {
   EnvironmentId,
   QuotaTokenEfficiency,
-  QuotaTokenEfficiencyUnavailableReason,
+  QuotaTokenEfficiencyComparison,
   ServerProviderUsageWindow,
   UsageDay,
   UsageQuotaCycle,
+  UsageQuotaHistory,
+  UsageQuotaWindowEfficiency,
 } from "@t3tools/contracts";
 import { computeMetricDelta, formatUsageDayInTimeZone } from "@t3tools/shared/usageCompare";
-import { formatDayShort, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatDayShort } from "@t3tools/shared/usageFormat";
 import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -30,12 +32,8 @@ import {
   AlertTriangleIcon,
   ArrowUpRightIcon,
   ChevronDownIcon,
-  CircleSlashIcon,
-  CoinsIcon,
   ExternalLinkIcon,
   HistoryIcon,
-  InfoIcon,
-  LoaderCircleIcon,
   TicketIcon,
 } from "lucide-react";
 import {
@@ -63,21 +61,28 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { OpenAI } from "../Icons";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Skeleton } from "../ui/skeleton";
 import { UsageDeltaBadge } from "./UsageCompareBar";
+import {
+  CycleEfficiencySparkline,
+  QuotaTokenEfficiencyComparisonReadout,
+  QuotaTokenEfficiencyReadout,
+  WindowTokenEfficiencyLoading,
+  formatCompactPercent,
+} from "./UsageQuotaEfficiencyDisplay";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import {
-  QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatDuration,
-  formatQuotaTokenEfficiencyDisplay,
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
-import { selectWindowTokenEfficiencies } from "@t3tools/shared/usageQuotaEfficiency";
+import {
+  compareQuotaTokenEfficiency,
+  selectWindowTokenEfficiencies,
+} from "@t3tools/shared/usageQuotaEfficiency";
 
 function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -667,18 +672,16 @@ interface QuotaScopeTarget {
 
 interface AccountCycleSeries {
   readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly scopeTargetKey: string;
+  readonly windowId: string;
   readonly accountLabel: string;
   readonly environmentLabel: string;
   readonly accountScopeKey: string | null;
   readonly trackingSince: string | null;
   readonly hasPriorEpochs: boolean;
   readonly cycles: readonly UsageQuotaCycle[];
-}
-
-function formatCompactPercent(value: number): string {
-  const clamped = Math.max(0, Math.min(100, value));
-  if (Number.isInteger(clamped)) return String(clamped);
-  return clamped.toFixed(1).replace(/\.0$/, "");
+  readonly liveWindowEfficiency: UsageQuotaWindowEfficiency | null;
 }
 
 function resolveMemberQuotaTargets(
@@ -782,14 +785,27 @@ function resolveAccountCycleSeries(
         : matchingCycles.filter((cycle) => cycle.accountScopeKey === activeEpoch);
     const hasPriorEpochs =
       activeEpoch !== null && matchingCycles.some((cycle) => cycle.accountScopeKey !== activeEpoch);
+    const liveWindowEfficiency =
+      history.windowEfficiencies?.find(
+        (item) =>
+          item.scopeTargetKey === target.scopeTargetKey &&
+          item.windowId === target.windowId &&
+          (activeEpoch === null ||
+            item.accountScopeKey === null ||
+            item.accountScopeKey === activeEpoch),
+      ) ?? null;
     series.push({
       key: `${target.environmentId}:${target.scopeTargetKey}:${activeEpoch ?? "none"}:${target.windowId}`,
+      environmentId: target.environmentId,
+      scopeTargetKey: target.scopeTargetKey,
+      windowId: target.windowId,
       accountLabel: target.accountLabel,
       environmentLabel: target.environmentLabel,
       accountScopeKey: activeEpoch,
       trackingSince: scopeInfo?.trackingSince ?? null,
       hasPriorEpochs,
       cycles: activeCycles,
+      liveWindowEfficiency,
     });
   }
   return series;
@@ -797,12 +813,6 @@ function resolveAccountCycleSeries(
 
 function getClientTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-}
-
-function isWarningUnavailableReason(reason: QuotaTokenEfficiencyUnavailableReason): boolean {
-  return (
-    reason === "usage_outside_t3" || reason === "account_mismatch" || reason === "tokens_missing"
-  );
 }
 
 function fallbackWindowEfficiency(
@@ -830,115 +840,118 @@ function fallbackWindowEfficiency(
   return { kind: "unavailable", reason: "tokens_missing" };
 }
 
-function QuotaTokenEfficiencyReadout({
-  efficiency,
-  accountLabel,
-  environmentLabel,
-}: {
-  readonly efficiency: QuotaTokenEfficiency;
-  readonly accountLabel?: string | undefined;
-  readonly environmentLabel?: string | undefined;
-}) {
-  const gt = useGT();
-  const locale = useLocale();
-  const m = useMessages();
-  const display = formatQuotaTokenEfficiencyDisplay(efficiency, locale, m);
+function resolveWindowCardComparison(
+  match: ReturnType<typeof selectWindowTokenEfficiencies>[number],
+  history: UsageQuotaHistory | null,
+): QuotaTokenEfficiencyComparison | null {
+  const rawComparison =
+    match.entry.comparison ??
+    (() => {
+      const activeEpoch =
+        history?.scopes.find((scope) => scope.scopeTargetKey === match.scopeTargetKey)?.epochId ??
+        match.entry.accountScopeKey;
+      const prevCycle = history?.cycles.find(
+        (cycle) =>
+          cycle.scopeTargetKey === match.scopeTargetKey &&
+          cycle.windowId === match.windowId &&
+          cycle.closedAt !== null &&
+          (activeEpoch === null || cycle.accountScopeKey === activeEpoch),
+      );
+      if (prevCycle === undefined && match.entry.tokenEfficiency.kind === "unavailable") {
+        return null;
+      }
+      return compareQuotaTokenEfficiency(
+        match.entry.tokenEfficiency,
+        prevCycle?.tokenEfficiency ?? null,
+        {
+          partial: true,
+          currentContext: {
+            scopeTargetKey: match.entry.scopeTargetKey,
+            ...(activeEpoch == null ? {} : { accountScopeKey: activeEpoch }),
+            driver: match.entry.driver,
+            windowId: match.entry.windowId,
+          },
+          ...(prevCycle === undefined
+            ? {}
+            : {
+                previousContext: {
+                  scopeTargetKey: prevCycle.scopeTargetKey,
+                  accountScopeKey: prevCycle.accountScopeKey,
+                  driver: prevCycle.driver,
+                  windowId: prevCycle.windowId,
+                },
+                previousClosed: prevCycle.closedAt !== null,
+                previousCompleteness: prevCycle.completeness,
+              }),
+        },
+      );
+    })();
+  if (rawComparison === null) return null;
+  if (
+    match.entry.tokenEfficiency.kind === "unavailable" &&
+    rawComparison.kind === "not_comparable" &&
+    (rawComparison.reason === match.entry.tokenEfficiency.reason ||
+      rawComparison.reason === "no_previous_cycle")
+  ) {
+    return null;
+  }
+  return rawComparison;
+}
 
+function resolveCycleEfficiency(
+  cycle: UsageQuotaCycle,
+  liveWindowEfficiency: UsageQuotaWindowEfficiency | null,
+): QuotaTokenEfficiency | null {
+  if (cycle.closedAt === null) {
+    const candidate = cycle.tokenEfficiency ?? liveWindowEfficiency?.tokenEfficiency ?? null;
+    if (candidate === null) return null;
+    if (candidate.kind === "unavailable" && candidate.reason === "incomplete_history") {
+      return { kind: "unavailable", reason: "tokens_missing" };
+    }
+    return candidate;
+  }
   return (
-    <div
-      data-slot="quota-efficiency-readout"
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-    >
-      {accountLabel ? (
-        <span className="font-medium text-foreground">
-          {accountLabel}
-          {environmentLabel ? ` · ${environmentLabel}` : ""}
-        </span>
-      ) : null}
-      {display.kind === "estimate" && efficiency.kind === "estimate" ? (
-        <>
-          <CoinsIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <Badge variant="secondary" size="sm">
-            {display.label}
-          </Badge>
-          <span className="font-medium text-foreground tabular-nums">{display.valueText}</span>
-        </>
-      ) : (
-        <>
-          {efficiency.kind === "unavailable" && isWarningUnavailableReason(efficiency.reason) ? (
-            <AlertTriangleIcon className="size-3.5 shrink-0 text-warning-foreground" aria-hidden />
-          ) : (
-            <CircleSlashIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          )}
-          <Badge
-            variant={
-              efficiency.kind === "unavailable" && isWarningUnavailableReason(efficiency.reason)
-                ? "warning"
-                : "outline"
-            }
-            size="sm"
-          >
-            {display.label}
-          </Badge>
-          {display.kind === "unavailable" ? (
-            <span className="text-muted-foreground">{display.reasonText}</span>
-          ) : null}
-        </>
-      )}
-      <Popover>
-        <PopoverTrigger
-          openOnHover
-          render={<Button size="icon-micro" variant="ghost-muted" />}
-          aria-label={gt`How this estimate is calculated`}
-        >
-          <InfoIcon aria-hidden />
-        </PopoverTrigger>
-        <PopoverPopup side="top" padding="compact" tooltipStyle>
-          <div className="max-w-xs space-y-1 text-xs">
-            <p className="text-foreground">{display.tooltip}</p>
-            {efficiency.kind === "estimate" ? (
-              <p className="text-muted-foreground tabular-nums">
-                {gt`Recorded in window: ${{ tokens: formatTokens(efficiency.tokens, locale) }} across ${{ percent: formatCompactPercent(efficiency.percentUsed) }}% used`}
-              </p>
-            ) : display.kind === "unavailable" ? (
-              <p className="text-muted-foreground">{display.reasonText}</p>
-            ) : null}
-          </div>
-        </PopoverPopup>
-      </Popover>
-    </div>
+    cycle.tokenEfficiency ?? {
+      kind: "unavailable",
+      reason: cycle.completeness !== "complete" ? "incomplete_history" : "tokens_missing",
+    }
   );
 }
 
-function WindowTokenEfficiencyLoading({
-  accountLabel,
-  environmentLabel,
-}: {
-  readonly accountLabel?: string | undefined;
-  readonly environmentLabel?: string | undefined;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  return (
-    <div
-      data-slot="quota-efficiency-loading"
-      role="status"
-      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-    >
-      {accountLabel ? (
-        <span className="font-medium text-foreground">
-          {accountLabel}
-          {environmentLabel ? ` · ${environmentLabel}` : ""}
-        </span>
-      ) : null}
-      <LoaderCircleIcon className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
-      <Badge variant="outline" size="sm">
-        {m(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}
-      </Badge>
-      <Skeleton className="h-3.5 w-24" />
-      <span>{gt`Calculating token rate…`}</span>
-    </div>
-  );
+function resolveCycleComparison(
+  cycle: UsageQuotaCycle,
+  prevClosedCycle: UsageQuotaCycle | undefined,
+  cycleEfficiency: QuotaTokenEfficiency | null,
+): QuotaTokenEfficiencyComparison | null {
+  if (cycle.comparison !== undefined) {
+    return cycle.comparison;
+  }
+  if (cycleEfficiency === null) return null;
+  if (cycleEfficiency.kind === "unavailable" && prevClosedCycle === undefined) {
+    return null;
+  }
+  const prevEfficiency = prevClosedCycle ? resolveCycleEfficiency(prevClosedCycle, null) : null;
+  return compareQuotaTokenEfficiency(cycleEfficiency, prevEfficiency, {
+    partial: cycle.closedAt === null,
+    currentContext: {
+      scopeTargetKey: cycle.scopeTargetKey,
+      accountScopeKey: cycle.accountScopeKey,
+      driver: cycle.driver,
+      windowId: cycle.windowId,
+    },
+    ...(prevClosedCycle === undefined
+      ? {}
+      : {
+          previousContext: {
+            scopeTargetKey: prevClosedCycle.scopeTargetKey,
+            accountScopeKey: prevClosedCycle.accountScopeKey,
+            driver: prevClosedCycle.driver,
+            windowId: prevClosedCycle.windowId,
+          },
+          previousClosed: prevClosedCycle.closedAt !== null,
+          previousCompleteness: prevClosedCycle.completeness,
+        }),
+  });
 }
 
 function WindowTokenEfficiencySection({
@@ -974,11 +987,24 @@ function WindowTokenEfficiencySection({
     const target = uniqueTargets[0]!;
     const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
     const match = resolvedByKey.get(key);
+    const history = quotaHistoryByEnvironment.get(target.environmentId)?.history ?? null;
     const pending = quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true;
+    const cardComparison = match ? resolveWindowCardComparison(match, history) : null;
     return (
-      <div data-slot="quota-efficiency" className="border-t border-border/40 pt-2.5 md:col-span-2">
+      <div
+        data-slot="quota-efficiency"
+        className="flex flex-col gap-1 border-t border-border/40 pt-2.5 md:col-span-2"
+      >
         {match ? (
-          <QuotaTokenEfficiencyReadout efficiency={match.entry.tokenEfficiency} />
+          <>
+            <QuotaTokenEfficiencyReadout
+              efficiency={match.entry.tokenEfficiency}
+              isSoFar={match.entry.tokenEfficiency.kind === "estimate"}
+            />
+            {cardComparison ? (
+              <QuotaTokenEfficiencyComparisonReadout comparison={cardComparison} />
+            ) : null}
+          </>
         ) : pending ? (
           <WindowTokenEfficiencyLoading />
         ) : (
@@ -996,16 +1022,23 @@ function WindowTokenEfficiencySection({
       {uniqueTargets.map((target) => {
         const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
         const match = resolvedByKey.get(key);
+        const history = quotaHistoryByEnvironment.get(target.environmentId)?.history ?? null;
         const pending = quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true;
         const environmentLabel = distinctEnvs ? target.environmentLabel : undefined;
         if (!match && !isTrackedWindow) return null;
+        const cardComparison = match ? resolveWindowCardComparison(match, history) : null;
         return match ? (
-          <QuotaTokenEfficiencyReadout
-            key={key}
-            efficiency={match.entry.tokenEfficiency}
-            accountLabel={target.accountLabel}
-            environmentLabel={environmentLabel}
-          />
+          <div key={key} className="flex flex-col gap-1">
+            <QuotaTokenEfficiencyReadout
+              efficiency={match.entry.tokenEfficiency}
+              accountLabel={target.accountLabel}
+              environmentLabel={environmentLabel}
+              isSoFar={match.entry.tokenEfficiency.kind === "estimate"}
+            />
+            {cardComparison ? (
+              <QuotaTokenEfficiencyComparisonReadout comparison={cardComparison} />
+            ) : null}
+          </div>
         ) : pending ? (
           <WindowTokenEfficiencyLoading
             key={key}
@@ -1117,14 +1150,20 @@ function CycleHistoryDisclosure({
                       </p>
                     ) : null}
 
+                    <CycleEfficiencySparkline cycles={entry.cycles} />
+
                     <div className="flex flex-col gap-1.5">
                       {entry.cycles.map((cycle, index) => {
-                        const prevCycle = entry.cycles[index + 1];
+                        const prevClosedCycle = entry.cycles
+                          .slice(index + 1)
+                          .find((candidate) => candidate.closedAt !== null);
                         const ppDelta =
-                          prevCycle !== undefined
+                          prevClosedCycle !== undefined &&
+                          prevClosedCycle.completeness === "complete" &&
+                          prevClosedCycle.lastUsedPercent >= 1
                             ? computeMetricDelta(
                                 cycle.lastUsedPercent,
-                                prevCycle.lastUsedPercent,
+                                prevClosedCycle.lastUsedPercent,
                                 "percent",
                               )
                             : null;
@@ -1166,17 +1205,29 @@ function CycleHistoryDisclosure({
                                   return gt`Last observed: ${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% (${{ age }})`;
                                 })();
 
-                        const cycleEfficiency: QuotaTokenEfficiency | null =
-                          cycle.tokenEfficiency ??
-                          (cycle.closedAt !== null
-                            ? {
-                                kind: "unavailable",
-                                reason:
-                                  cycle.completeness !== "complete"
-                                    ? "incomplete_history"
-                                    : "tokens_missing",
-                              }
-                            : null);
+                        const cycleEfficiency = resolveCycleEfficiency(
+                          cycle,
+                          entry.liveWindowEfficiency,
+                        );
+                        const cycleComparison = resolveCycleComparison(
+                          cycle,
+                          prevClosedCycle,
+                          cycleEfficiency,
+                        );
+                        const showCycleComparison =
+                          cycleComparison !== null &&
+                          !(
+                            cycleEfficiency?.kind === "unavailable" &&
+                            cycleComparison.kind === "not_comparable" &&
+                            (cycleComparison.reason === cycleEfficiency.reason ||
+                              (cycleComparison.reason === "no_previous_cycle" &&
+                                prevClosedCycle === undefined))
+                          );
+                        const isClosedIncomplete =
+                          cycle.closedAt !== null &&
+                          (cycle.completeness !== "complete" ||
+                            (cycleEfficiency?.kind === "unavailable" &&
+                              cycleEfficiency.reason === "incomplete_history"));
 
                         return (
                           <div
@@ -1191,14 +1242,23 @@ function CycleHistoryDisclosure({
                                 <Badge variant="outline" size="sm">
                                   {cycle.closedAt === null ? gt`Open` : gt`Closed`}
                                 </Badge>
-                                <Badge
-                                  variant={
-                                    cycle.completeness === "complete" ? "secondary" : "warning"
-                                  }
-                                  size="sm"
-                                >
-                                  {cycle.completeness === "complete" ? gt`Complete` : gt`Partial`}
-                                </Badge>
+                                {cycle.closedAt === null ? (
+                                  <Badge
+                                    variant={
+                                      cycle.completeness === "complete" ? "outline" : "warning"
+                                    }
+                                    size="sm"
+                                  >
+                                    {cycle.completeness === "complete" ? gt`So far` : gt`Partial`}
+                                  </Badge>
+                                ) : (
+                                  <Badge
+                                    variant={isClosedIncomplete ? "warning" : "secondary"}
+                                    size="sm"
+                                  >
+                                    {isClosedIncomplete ? gt`Partial` : gt`Complete`}
+                                  </Badge>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 tabular-nums">
@@ -1233,8 +1293,18 @@ function CycleHistoryDisclosure({
                               </div>
                             </div>
                             {cycleEfficiency !== null ? (
-                              <div className="border-t border-border/40 pt-1.5">
-                                <QuotaTokenEfficiencyReadout efficiency={cycleEfficiency} />
+                              <div className="flex flex-col gap-1 border-t border-border/40 pt-1.5">
+                                <QuotaTokenEfficiencyReadout
+                                  efficiency={cycleEfficiency}
+                                  isSoFar={
+                                    cycle.closedAt === null && cycleEfficiency.kind === "estimate"
+                                  }
+                                />
+                                {showCycleComparison ? (
+                                  <QuotaTokenEfficiencyComparisonReadout
+                                    comparison={cycleComparison}
+                                  />
+                                ) : null}
                               </div>
                             ) : null}
                           </div>
