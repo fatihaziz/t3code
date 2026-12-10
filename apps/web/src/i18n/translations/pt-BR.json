@@ -1979,6 +1979,7 @@
       }
     ]
   ],
+  "185be770699aa368": "Como esta estimativa é calculada",
   "18600b36873c0a35": "Início do T3 Code",
   "1860144bdea16f13": "A listagem de ambientes do relay atingiu o tempo limite.",
   "186789c94ac9930b": "Uso: período: 7 dias",
@@ -2478,6 +2479,7 @@
   "1e1c10648a3a7ecb": "Este documento rich text tem conteúdo demais para pré-visualizar.",
   "1e2bc318e2c6a87e": "O que aconteceu",
   "1e3375e17e0b0704": "Exigida",
+  "1e341c8655c57475": "Uso provável fora do T3",
   "1e3cfab852f4e9e7": "Capítulo",
   "1e4799a24780496c": "Copiar link do prompt",
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " em execução"],
@@ -3754,6 +3756,7 @@
   "2dabec80d98ce6b2": ["Dividir terminal horizontalmente (", ["shortcut"], ")"],
   "2daed4667c7dad3b": "workspace padrão modo rascunho local worktree",
   "2dbbedc82a1e6f3b": "A transcrição de voz foi cancelada.",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M tokens / 1%"],
   "2dbf8e827eb27536": "Filtrar repositórios",
   "2dc7537ebf8980d5": "O host recusou. Verifique se você tem acesso de gravação ao repositório de origem e se o branch não mudou desde que esta página carregou.",
   "2dc9aa6d357cd5bd": "Remover mensagem da fila",
@@ -8501,6 +8504,7 @@
   "5edb5dd2581f34f0": "Registro do servidor cancelado",
   "5ede12d8455e7071": "Trabalho anterior",
   "5ee0a4ddf93a60c6": "Manter",
+  "5ee4a81f7c41905e": "Tokens registrados pelo T3 nesta janela divididos pelo percentual de cota usado. Exclui o uso fora do T3; não é uma capacidade de cota medida.",
   "5eea4fa67809479c": "A configuração do provedor falhou.",
   "5eeb203080dd342c": "Adicionar comentário à citação",
   "5eec9a47686ed263": "parada",
@@ -9380,6 +9384,7 @@
   "68a71b09cb86bb87": "Esta conexão não pode reiniciar o monitor de recursos.",
   "68a76cecbc1e0b6d": "Adicionar variável",
   "68adbf70a881158a": "Contadores nativos ao vivo do servidor, provedores, terminais, processos do desktop e do próprio monitor.",
+  "68b2042e9949ba8b": "Identidade da conta incompatível",
   "68b22e747355ffc4": ["Clonando ", ["name"]],
   "68bbd009a6d1b2d9": "Parada",
   "68be0490e24fc785": "Aprovar a execução dos workflows",
@@ -10091,6 +10096,7 @@
     "? Pressione"
   ],
   "6e63446be265174c": "Abrir issues",
+  "6e63e9c93499af99": "Histórico de ciclo incompleto",
   "6e72b298ef439944": "Usar login ativo",
   "6e7978865df6e703": "Azul",
   "6e7b13e85e075f50": ["Conectado a ", ["label"]],
@@ -10331,6 +10337,7 @@
     ]
   ],
   "7174ec78d27b54d4": "Mais ações para esta máquina",
+  "717c9319bfcc0983": "Limites da janela desconhecidos",
   "717fd012104018c8": "Arquivado",
   "71891fc6045ccfaf": "Alternar",
   "7189314b73d9fe61": "Não atribuído",
@@ -14106,6 +14113,7 @@
   ],
   "9b58ae686ab3c847": "Nenhum arquivo ou pasta correspondente.",
   "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
+  "9b67559901c633b8": "Estimado",
   "9b69b797e414b981": ["Não foi possível iniciar o login em ", ["agent"], "."],
   "9b71ef8d48c55e91": "Microfone",
   "9b854f5e338441ec": [
@@ -15776,6 +15784,7 @@
   "aca5896600bf173e": "Você está com outro branch em checkout no momento.",
   "acb057fb20f6832a": "Chave de API do Gemini",
   "acb2dde56f6e0bf1": "Ocultar",
+  "acc82eba8fbdd1fc": "Calculando taxa de tokens…",
   "acceecbca182eb36": "Pesquisar checkouts",
   "accf62d0df299c53": "Restaure este prompt no ambiente que recebeu os arquivos dele.",
   "acd0b76e854c9b6a": [
@@ -18855,6 +18864,7 @@
       }
     ]
   ],
+  "ce306676eb9fbcc5": "Menos de 1% usado (muito impreciso)",
   "ce32588b5e8d5eac": [
     [
       "count",
@@ -21660,6 +21670,7 @@
   "ec3eb511c34cda27": "Projeto Expo",
   "ec4a8e73f4673cde": "Dispensar aviso de mudança de branch",
   "ec4bf0bce12d6b9c": "Vinculando...",
+  "ec517783ab3fafdf": ["~", ["value"], "K tokens / 1%"],
   "ec537f9a128255ed": "O snapshot não está mais disponível.",
   "ec53e7669c2028c5": ["Baixando ", ["percent"], "%"],
   "ec5403735cffbcd4": "Não foi possível iniciar a gravação do atalho.",
@@ -23007,6 +23018,7 @@
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
   "fbd974b36e2fc16e": "Escuro",
   "fbda18083a6279a9": "Misto. Digite instruções para aplicar a todos os destinos selecionados.",
+  "fbde368e799eab97": "Registros de tokens indisponíveis",
   "fbe20b092d5576a2": "Configurado",
   "fbe4817d2282af64": ["Abrir no ", ["app"]],
   "fbeef3b406bf39c9": "Mídia indisponível",
@@ -23202,6 +23214,7 @@
   "fdf7427f8ae3ab9f": ["Pesquisar em ", ["project"]],
   "fdfb7966ab932a7c": "Resposta necessária",
   "fe07417ad744e88c": "Acesso dos agentes",
+  "fe07ddac53f30869": ["Registrado na janela: ", ["tokens"], " em ", ["percent"], "% usado"],
   "fe18ba9e7509e759": "O backend do WSL vai parar. As threads e os projetos abertos no WSL ficam seguros dentro da distro, mas ficam indisponíveis no T3 Code até você reativar o WSL.",
   "fe1dd442722d35a9": "Não foi possível ler o estado do vínculo com o T3 Connect.",
   "fe1fbe68bd6d5208": "reinicia depois dos servidores",

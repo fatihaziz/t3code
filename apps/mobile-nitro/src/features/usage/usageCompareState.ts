@@ -2,7 +2,10 @@ import {
   USAGE_CONTRACT_VERSION,
   UsageDay,
   type EnvironmentId,
+  type ProviderDriverKind,
+  type QuotaTokenEfficiency,
   type UsageQuotaCycle,
+  type UsageQuotaHistory,
   type UsageSummary,
 } from "@t3tools/contracts";
 import {
@@ -29,6 +32,10 @@ import type {
   LimitPresentations,
   LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
+import {
+  selectWindowTokenEfficiencies,
+  type QuotaEfficiencyTargetLookup,
+} from "@t3tools/shared/usageQuotaEfficiency";
 import { mergeUsage, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 
 import type { UsageChartDay, UsageChartMetric } from "./usageChartData.ts";
@@ -491,6 +498,7 @@ export function collectScopeTargetsForAccount(
       if (!provider.enabled || provider.driver !== account.driver) continue;
       const matchesInstance =
         account.key === `${environmentId}:${provider.instanceId}` ||
+        provider.usageLimits === account.limits ||
         (account.redeem !== null &&
           account.redeem.environmentId === environmentId &&
           "instanceId" in account.redeem.input &&
@@ -808,5 +816,128 @@ export function selectShownComparison(input: {
       baselineLoading: input.baselinePending,
       currentOnlyMerged,
     },
+  };
+}
+
+export interface DriverEnvironmentPair {
+  readonly environmentId: EnvironmentId;
+  readonly driver: ProviderDriverKind;
+}
+
+export function collectDriverEnvironmentPairs(
+  presentations: LimitPresentations,
+  pools: readonly {
+    readonly driver: ProviderDriverKind;
+    readonly windows: readonly LimitPoolWindow[];
+  }[],
+): readonly DriverEnvironmentPair[] {
+  const seen = new Set<string>();
+  const pairs: DriverEnvironmentPair[] = [];
+  for (const pool of pools) {
+    for (const window of pool.windows) {
+      for (const member of window.columns) {
+        if (!member.window) continue;
+        for (const target of collectScopeTargetsForAccount(presentations, member.account)) {
+          const key = `${target.environmentId}\0${pool.driver}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          pairs.push({ environmentId: target.environmentId, driver: pool.driver });
+        }
+      }
+    }
+  }
+  return pairs;
+}
+
+export interface ResolvedPoolEfficiencyEntry {
+  readonly key: string;
+  readonly accountLabel: string;
+  readonly showAccountLabel: boolean;
+  readonly efficiency: QuotaTokenEfficiency;
+}
+
+export function resolvePoolWindowEfficiencies(input: {
+  readonly presentations: LimitPresentations;
+  readonly pool: LimitPoolWindow;
+  readonly quotaHistoryByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    { readonly history: UsageQuotaHistory | null }
+  >;
+  readonly formatAccountLabel: (account: LimitAccount) => string;
+}): readonly ResolvedPoolEfficiencyEntry[] {
+  const lookups: QuotaEfficiencyTargetLookup[] = [];
+  const activeMembers = input.pool.columns.filter((member) => member.window !== null);
+  for (const member of activeMembers) {
+    const baseLabel = input.formatAccountLabel(member.account);
+    const targets = collectScopeTargetsForAccount(input.presentations, member.account);
+    const multiEnv = targets.length > 1;
+    for (const target of targets) {
+      const envLabel = input.presentations.get(target.environmentId)?.entry.target.label;
+      const accountLabel =
+        multiEnv && envLabel !== undefined ? `${baseLabel} (${envLabel})` : baseLabel;
+      for (const scopeTargetKey of target.scopeTargetKeys) {
+        lookups.push({
+          environmentId: target.environmentId,
+          scopeTargetKey,
+          accountLabel,
+          windowId: input.pool.id,
+        });
+      }
+    }
+  }
+  const matched = selectWindowTokenEfficiencies(lookups, input.quotaHistoryByEnvironment);
+  const showAccountLabel = activeMembers.length > 1 || matched.length > 1;
+  return matched.map((item) => ({
+    key: `${item.environmentId}:${item.scopeTargetKey}:${item.windowId}`,
+    accountLabel: item.accountLabel,
+    showAccountLabel,
+    efficiency: item.entry.tokenEfficiency,
+  }));
+}
+
+export function resolveAccountWindowEfficiencies(input: {
+  readonly presentations: LimitPresentations;
+  readonly account: LimitAccount;
+  readonly windowId: string;
+  readonly quotaHistoryByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    { readonly history: UsageQuotaHistory | null }
+  >;
+  readonly formatAccountLabel: (account: LimitAccount) => string;
+}): readonly ResolvedPoolEfficiencyEntry[] {
+  const baseLabel = input.formatAccountLabel(input.account);
+  const targets = collectScopeTargetsForAccount(input.presentations, input.account);
+  const multiEnv = targets.length > 1;
+  const lookups: QuotaEfficiencyTargetLookup[] = [];
+  for (const target of targets) {
+    const envLabel = input.presentations.get(target.environmentId)?.entry.target.label;
+    const accountLabel =
+      multiEnv && envLabel !== undefined ? `${baseLabel} (${envLabel})` : baseLabel;
+    for (const scopeTargetKey of target.scopeTargetKeys) {
+      lookups.push({
+        environmentId: target.environmentId,
+        scopeTargetKey,
+        accountLabel,
+        windowId: input.windowId,
+      });
+    }
+  }
+  const matched = selectWindowTokenEfficiencies(lookups, input.quotaHistoryByEnvironment);
+  return matched.map((item) => ({
+    key: `${item.environmentId}:${item.scopeTargetKey}:${item.windowId}`,
+    accountLabel: item.accountLabel,
+    showAccountLabel: matched.length > 1,
+    efficiency: item.entry.tokenEfficiency,
+  }));
+}
+
+export function resolveCompletedCycleEfficiency(
+  cycle: UsageQuotaCycle,
+): QuotaTokenEfficiency | null {
+  if (cycle.closedAt === null) return null;
+  if (cycle.tokenEfficiency !== undefined) return cycle.tokenEfficiency;
+  return {
+    kind: "unavailable",
+    reason: cycle.completeness === "partial" ? "incomplete_history" : "tokens_missing",
   };
 }

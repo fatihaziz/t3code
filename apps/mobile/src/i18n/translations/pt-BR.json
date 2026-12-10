@@ -14033,5 +14033,19 @@
   "ff3b06aa7846deab": ["Sem alteração: ", ["change"]],
   "65f70f2ff840cc9a": ["Aumento de ", ["change"]],
   "d9bec36c7e925eab": ["Redução de ", ["change"]],
-  "dc1c94f11ed9cf6a": "Referência"
+  "dc1c94f11ed9cf6a": "Referência",
+  "414a679c9b8a3e9f": "Permissão de diagnóstico necessária para a taxa de tokens.",
+  "ca8a58036072c569": "Estimando taxa de tokens…",
+  "2e4bdfb43b1c373f": "Taxa de consumo de tokens",
+  "9b67559901c633b8": "Estimado",
+  "5ee4a81f7c41905e": "Tokens registrados pelo T3 nesta janela divididos pela porcentagem de cota usada. Exclui uso fora do T3; não é uma capacidade de cota medida.",
+  "ce306676eb9fbcc5": "Menos de 1% usado (muito impreciso)",
+  "717c9319bfcc0983": "Limites da janela desconhecidos",
+  "6e63e9c93499af99": "Histórico do ciclo incompleto",
+  "fbde368e799eab97": "Registros de tokens indisponíveis",
+  "68b2042e9949ba8b": "Identidade da conta não corresponde",
+  "1e341c8655c57475": "Provável uso fora do T3",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M tokens / 1%"],
+  "ec517783ab3fafdf": ["~", ["value"], "K tokens / 1%"],
+  "043affa91c3c5e12": "Explicar estimativa de eficiência de tokens"
 }

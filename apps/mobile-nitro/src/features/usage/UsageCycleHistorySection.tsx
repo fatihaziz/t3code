@@ -10,6 +10,7 @@ import type {
   LimitPresentations,
   LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
+import { QUOTA_TOKEN_EFFICIENCY_TOOLTIP } from "@t3tools/shared/usageLimitsCopy";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -21,6 +22,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { UsageDeltaBadge } from "./UsageDeltaBadge.tsx";
+import { UsageQuotaEfficiencyRow } from "./UsageQuotaEfficiencyBlock.tsx";
 import { useNowMinuteMs } from "./UsageLimits.tsx";
 import {
   collectScopeTargetsForAccount,
@@ -28,6 +30,7 @@ import {
   filterAndSortQuotaCycles,
   formatCompactUsedPercent,
   formatCycleRelativeAge,
+  resolveCompletedCycleEfficiency,
 } from "./usageCompareState.ts";
 
 interface HistoryTargetEntry {
@@ -74,7 +77,11 @@ export function UsageCycleHistorySection(props: {
                   ? get(
                       serverEnvironment.usageQuotaHistory({
                         environmentId: target.environmentId,
-                        input: { driver: props.account.driver, includeSnapshots: false },
+                        input: {
+                          driver: props.account.driver,
+                          includeSnapshots: false,
+                          includeTokenEfficiency: true,
+                        },
                       }),
                     )
                   : null,
@@ -204,6 +211,9 @@ export function UsageCycleHistorySection(props: {
                   msg`Provider capacity is not reported and is not inferred from token-to-quota ratios.`,
                 )}
               </Text>
+              <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                {m(QUOTA_TOKEN_EFFICIENCY_TOOLTIP)}
+              </Text>
               {trackingSince ? (
                 <Text fontSize={12} color={theme.tertiary}>
                   {m(msg`Tracking since ${{ date: formatShortDate(trackingSince) }}`)}
@@ -237,6 +247,7 @@ export function UsageCycleHistorySection(props: {
                 const prev = cycles[index + 1];
                 const epochChanged =
                   prev !== undefined && prev.accountScopeKey !== cycle.accountScopeKey;
+                const completedEfficiency = resolveCompletedCycleEfficiency(cycle);
                 const endLabel =
                   cycle.closedAt !== null
                     ? formatShortDate(cycle.closedAt)
@@ -293,6 +304,10 @@ export function UsageCycleHistorySection(props: {
                     <Text fontSize={12} color={theme.muted}>
                       {formatObservation(cycle)}
                     </Text>
+
+                    {completedEfficiency !== null ? (
+                      <UsageQuotaEfficiencyRow efficiency={completedEfficiency} />
+                    ) : null}
 
                     <View
                       layout={{

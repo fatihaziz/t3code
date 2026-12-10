@@ -1,5 +1,7 @@
 import type {
   ProviderConsumeResetCreditInput,
+  QuotaTokenEfficiency,
+  QuotaTokenEfficiencyUnavailableReason,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -17,6 +19,7 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { formatQuotaTokensPerPercent } from "./usageQuotaEfficiency.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -236,4 +239,87 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/** @public */
+export const QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL = msg("Estimated");
+
+/** @public */
+export const QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL = msg("Unavailable");
+
+/** @public */
+export const QUOTA_TOKEN_EFFICIENCY_TOOLTIP = msg(
+  "Tokens recorded by T3 in this window divided by the quota percentage used. Excludes usage outside T3; not a measured quota capacity.",
+);
+
+const QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_REASONS: Readonly<
+  Record<QuotaTokenEfficiencyUnavailableReason, string>
+> = {
+  below_min_percent: msg("Less than 1% used (too noisy)"),
+  window_unknown: msg("Window boundaries unknown"),
+  incomplete_history: msg("Incomplete cycle history"),
+  tokens_missing: msg("Token records unavailable"),
+  account_mismatch: msg("Account identity mismatch"),
+  usage_outside_t3: msg("Usage outside T3 likely"),
+};
+
+/** @public */
+export function formatQuotaTokenEfficiencyUnavailableReason(
+  reason: QuotaTokenEfficiencyUnavailableReason,
+  resolve: M = mFallback,
+): string {
+  return resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_REASONS[reason]);
+}
+
+/** @public */
+export type QuotaTokenEfficiencyDisplay =
+  | {
+      readonly kind: "estimate";
+      readonly label: string;
+      readonly valueText: string;
+      readonly text: string;
+      readonly tooltip: string;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly label: string;
+      readonly reasonText: string;
+      readonly tooltip: string;
+    };
+
+/** @public */
+export function formatQuotaTokenEfficiencyDisplay(
+  efficiency: QuotaTokenEfficiency,
+  locale?: string,
+  resolve: M = mFallback,
+): QuotaTokenEfficiencyDisplay {
+  const tooltip = resolve(QUOTA_TOKEN_EFFICIENCY_TOOLTIP);
+  if (efficiency.kind === "unavailable") {
+    return {
+      kind: "unavailable",
+      label: resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL),
+      reasonText: formatQuotaTokenEfficiencyUnavailableReason(efficiency.reason, resolve),
+      tooltip,
+    };
+  }
+  const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale);
+  if (formatted === null) {
+    return {
+      kind: "unavailable",
+      label: resolve(QUOTA_TOKEN_EFFICIENCY_UNAVAILABLE_LABEL),
+      reasonText: formatQuotaTokenEfficiencyUnavailableReason("tokens_missing", resolve),
+      tooltip,
+    };
+  }
+  const valueText =
+    formatted.unit === "M"
+      ? resolve(msg`~${{ value: formatted.value }}M tokens / 1%`)
+      : resolve(msg`~${{ value: formatted.value }}K tokens / 1%`);
+  return {
+    kind: "estimate",
+    label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),
+    valueText,
+    text: `${resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}: ${valueText}`,
+    tooltip,
+  };
 }

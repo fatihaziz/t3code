@@ -149,6 +149,7 @@ describe("Migration 135_UsageQuotaSnapshots & UsageQuotaHistoryService", () => {
         ],
       );
 
+      yield* runMigrations();
       yield* sql`PRAGMA query_only = ON`;
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

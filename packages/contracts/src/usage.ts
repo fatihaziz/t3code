@@ -213,12 +213,61 @@ export type UsageQuotaObservationBadgeKind = typeof UsageQuotaObservationBadgeKi
 export const UsageQuotaCapacityStatus = Schema.Literal("unavailable");
 export type UsageQuotaCapacityStatus = typeof UsageQuotaCapacityStatus.Type;
 
+export const QuotaTokenEfficiencyUnavailableReason = Schema.Literals([
+  "below_min_percent",
+  "window_unknown",
+  "incomplete_history",
+  "tokens_missing",
+  "account_mismatch",
+  "usage_outside_t3",
+]);
+export type QuotaTokenEfficiencyUnavailableReason =
+  typeof QuotaTokenEfficiencyUnavailableReason.Type;
+
+export const QuotaTokenEfficiencyEstimate = Schema.Struct({
+  kind: Schema.Literal("estimate"),
+  tokensPerPercent: Schema.Finite.check(Schema.isGreaterThan(0)),
+  tokens: Schema.Finite.check(Schema.isGreaterThan(0)),
+  percentUsed: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
+  windowStart: IsoDateTime,
+  windowEnd: IsoDateTime,
+});
+export type QuotaTokenEfficiencyEstimate = typeof QuotaTokenEfficiencyEstimate.Type;
+
+export const QuotaTokenEfficiencyUnavailable = Schema.Struct({
+  kind: Schema.Literal("unavailable"),
+  reason: QuotaTokenEfficiencyUnavailableReason,
+});
+export type QuotaTokenEfficiencyUnavailable = typeof QuotaTokenEfficiencyUnavailable.Type;
+
+export const QuotaTokenEfficiency = Schema.Union([
+  QuotaTokenEfficiencyEstimate,
+  QuotaTokenEfficiencyUnavailable,
+]);
+export type QuotaTokenEfficiency = typeof QuotaTokenEfficiency.Type;
+
+export const UsageQuotaWindowEfficiency = Schema.Struct({
+  sourceKind: UsageQuotaSourceKind,
+  scopeTargetKey: TrimmedNonEmptyString,
+  accountScopeKey: Schema.NullOr(TrimmedNonEmptyString),
+  driver: ProviderDriverKind,
+  windowId: TrimmedNonEmptyString,
+  windowKind: ServerProviderUsageWindow.fields.kind,
+  windowLabel: TrimmedNonEmptyString,
+  resetsAt: Schema.NullOr(IsoDateTime),
+  windowDurationMins: Schema.NullOr(Schema.Number),
+  usedPercent: Schema.Number,
+  tokenEfficiency: QuotaTokenEfficiency,
+});
+export type UsageQuotaWindowEfficiency = typeof UsageQuotaWindowEfficiency.Type;
+
 export const UsageQuotaHistoryInput = Schema.Struct({
   sinceTime: Schema.optional(IsoDateTime),
   untilTime: Schema.optional(IsoDateTime),
   scopeTargetKey: Schema.optional(TrimmedNonEmptyString),
   driver: Schema.optional(ProviderDriverKind),
   includeSnapshots: Schema.optional(Schema.Boolean),
+  includeTokenEfficiency: Schema.optional(Schema.Boolean),
 });
 export type UsageQuotaHistoryInput = typeof UsageQuotaHistoryInput.Type;
 
@@ -263,6 +312,7 @@ export const UsageQuotaCycle = Schema.Struct({
   observationBadgeKind: UsageQuotaObservationBadgeKind,
   observationLabel: TrimmedNonEmptyString,
   capacityStatus: UsageQuotaCapacityStatus,
+  tokenEfficiency: Schema.optional(QuotaTokenEfficiency),
 });
 export type UsageQuotaCycle = typeof UsageQuotaCycle.Type;
 
@@ -286,5 +336,6 @@ export const UsageQuotaHistory = Schema.Struct({
   scopes: ForwardCompatibleArray(UsageQuotaHistoryScope),
   cycles: ForwardCompatibleArray(UsageQuotaCycle),
   snapshots: ForwardCompatibleArray(UsageQuotaSnapshotPoint),
+  windowEfficiencies: Schema.optional(ForwardCompatibleArray(UsageQuotaWindowEfficiency)),
 });
 export type UsageQuotaHistory = typeof UsageQuotaHistory.Type;

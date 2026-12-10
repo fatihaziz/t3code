@@ -396,6 +396,7 @@ export function UsageLimitsSection({
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const fallbackQuotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
     includeSnapshots: false,
+    includeTokenEfficiency: true,
     enabled: quotaHistoryByEnvironment === undefined,
   });
   const resolvedQuotaHistory = quotaHistoryByEnvironment ?? fallbackQuotaHistory.byEnvironment;

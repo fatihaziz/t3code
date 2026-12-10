@@ -1978,6 +1978,7 @@
       }
     ]
   ],
+  "185be770699aa368": "So wird diese Schätzung berechnet",
   "18600b36873c0a35": "T3-Code-Startseite",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
   "186789c94ac9930b": "Nutzung: Zeitraum: 7 Tage",
@@ -2473,6 +2474,7 @@
   "1e1c10648a3a7ecb": "Dieses Rich-Text-Dokument hat zu viel Inhalt für die Vorschau.",
   "1e2bc318e2c6a87e": "Tatsächlich passiert",
   "1e3375e17e0b0704": "Erforderlich",
+  "1e341c8655c57475": "Nutzung außerhalb von T3 wahrscheinlich",
   "1e3cfab852f4e9e7": "Kapitel",
   "1e4799a24780496c": "Prompt-Link kopieren",
   "1e4cf3ff5b623253": [["pending"], " von ", ["total"], " laufen"],
@@ -3745,6 +3747,7 @@
   "2dabec80d98ce6b2": ["Terminal horizontal teilen (", ["shortcut"], ")"],
   "2daed4667c7dad3b": "standard arbeitsbereich modus entwurf lokal worktree",
   "2dbbedc82a1e6f3b": "Die Sprachtranskription wurde abgebrochen.",
+  "2dbcb17b66d1efe8": ["~", ["value"], " Mio. Token / 1 %"],
   "2dbf8e827eb27536": "Repositorys filtern",
   "2dc7537ebf8980d5": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff auf das Quell-Repository hast und der Branch sich seit dem Laden dieser Seite nicht bewegt hat.",
   "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
@@ -8528,6 +8531,7 @@
   "5edb5dd2581f34f0": "Server abgemeldet",
   "5ede12d8455e7071": "Frühere Arbeit",
   "5ee0a4ddf93a60c6": "Behalten",
+  "5ee4a81f7c41905e": "Von T3 in diesem Fenster erfasste Token geteilt durch den genutzten Kontingentprozentsatz. Nutzung außerhalb von T3 ist ausgeschlossen; dies ist keine gemessene Kontingentkapazität.",
   "5eea4fa67809479c": "Anbietereinrichtung fehlgeschlagen.",
   "5eeb203080dd342c": "Kommentar zum Zitat hinzufügen",
   "5eec9a47686ed263": "gestoppt",
@@ -9386,6 +9390,7 @@
   "68a71b09cb86bb87": "Diese Verbindung kann den Ressourcenmonitor nicht neu starten.",
   "68a76cecbc1e0b6d": "Variable hinzufügen",
   "68adbf70a881158a": "Native Live-Zähler für den Server, Anbieter, Terminals, Desktop-Prozesse und den Monitor selbst.",
+  "68b2042e9949ba8b": "Kontoidentität stimmt nicht überein",
   "68b22e747355ffc4": [["name"], " wird geklont"],
   "68bbd009a6d1b2d9": "Gestoppt",
   "68be0490e24fc785": "Ausführung der Workflows genehmigen",
@@ -10122,6 +10127,7 @@
     " antworten? Drück"
   ],
   "6e63446be265174c": "Issues öffnen",
+  "6e63e9c93499af99": "Unvollständiger Zyklusverlauf",
   "6e72b298ef439944": "Aktive Anmeldung verwenden",
   "6e7978865df6e703": "Blau",
   "6e7b13e85e075f50": ["Mit ", ["label"], " verbunden"],
@@ -10361,6 +10367,7 @@
     ]
   ],
   "7174ec78d27b54d4": "Weitere Aktionen für diesen Rechner",
+  "717c9319bfcc0983": "Fenstergrenzen unbekannt",
   "717fd012104018c8": "Archiviert",
   "71891fc6045ccfaf": "Umschalten",
   "7189314b73d9fe61": "Nicht zugewiesen",
@@ -14121,6 +14128,7 @@
   ],
   "9b58ae686ab3c847": "Keine passenden Dateien oder Ordner.",
   "9b670a4e1fb62e4a": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
+  "9b67559901c633b8": "Geschätzt",
   "9b69b797e414b981": ["Anmeldung bei ", ["agent"], " konnte nicht gestartet werden."],
   "9b71ef8d48c55e91": "Mikrofon",
   "9b854f5e338441ec": [
@@ -15781,6 +15789,7 @@
   "aca5896600bf173e": "Du hast gerade einen anderen Branch ausgecheckt.",
   "acb057fb20f6832a": "Gemini-API-Schlüssel",
   "acb2dde56f6e0bf1": "Ausblenden",
+  "acc82eba8fbdd1fc": "Token-Rate wird berechnet…",
   "acceecbca182eb36": "Checkouts durchsuchen",
   "accf62d0df299c53": "Stelle diesen Prompt in der Umgebung wieder her, die seine Dateien erhalten hat.",
   "acd0b76e854c9b6a": [
@@ -18915,6 +18924,7 @@
       }
     ]
   ],
+  "ce306676eb9fbcc5": "Weniger als 1 % genutzt (zu ungenau)",
   "ce32588b5e8d5eac": [
     [
       "count",
@@ -21728,6 +21738,7 @@
   "ec3eb511c34cda27": "Expo-Projekt",
   "ec4a8e73f4673cde": "Hinweis zur Branch-Änderung schließen",
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
+  "ec517783ab3fafdf": ["~", ["value"], " Tsd. Token / 1 %"],
   "ec537f9a128255ed": "Der Snapshot ist nicht mehr verfügbar.",
   "ec53e7669c2028c5": ["Wird heruntergeladen ", ["percent"], " %"],
   "ec5403735cffbcd4": "Aufnahme des Tastenkürzels konnte nicht gestartet werden.",
@@ -23060,6 +23071,7 @@
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
   "fbd974b36e2fc16e": "Dunkel",
   "fbda18083a6279a9": "Gemischt. Gib Anweisungen ein, die für alle ausgewählten Ziele gelten.",
+  "fbde368e799eab97": "Token-Aufzeichnungen nicht verfügbar",
   "fbe20b092d5576a2": "Konfiguriert",
   "fbe4817d2282af64": ["In ", ["app"], " öffnen"],
   "fbeef3b406bf39c9": "Medien nicht verfügbar",
@@ -23258,6 +23270,7 @@
   "fdf7427f8ae3ab9f": ["In ", ["project"], " suchen"],
   "fdfb7966ab932a7c": "Eingabe nötig",
   "fe07417ad744e88c": "Agentenzugriff",
+  "fe07ddac53f30869": ["Im Fenster erfasst: ", ["tokens"], " bei ", ["percent"], " % Verbrauch"],
   "fe18ba9e7509e759": "Das WSL-Backend wird gestoppt. Threads und Projekte, die in WSL geöffnet wurden, bleiben sicher in der Distribution, sind in T3 Code aber nicht verfügbar, bis du WSL erneut aktivierst.",
   "fe1dd442722d35a9": "Der Verknüpfungsstatus von T3 Connect konnte nicht gelesen werden.",
   "fe1fbe68bd6d5208": "Neustart nach den Servern",

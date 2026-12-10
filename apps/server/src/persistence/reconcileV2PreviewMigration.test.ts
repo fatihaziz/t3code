@@ -114,6 +114,8 @@ describe("V2 preview upgrade", () => {
         [133, "StripStoredToolOutputImageBytes"],
         [134, "PendingGuestConnections"],
         [135, "UsageQuotaSnapshots"],
+        [136, "ThreadWorkflowPhase"],
+        [137, "TokenSaverHashOwners"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

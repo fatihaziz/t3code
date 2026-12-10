@@ -415,6 +415,7 @@ export function UsagePage() {
   );
   const quotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
     includeSnapshots: false,
+    includeTokenEfficiency: true,
     enabled: showingLimits,
   });
   const retentionDays = useAtomValue(

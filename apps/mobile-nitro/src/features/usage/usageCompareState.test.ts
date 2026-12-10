@@ -1,12 +1,20 @@
 import {
   EnvironmentId,
   ProviderDriverKind,
+  ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
   UsageDay,
   type UsageQuotaCycle,
+  type UsageQuotaHistory,
   type UsageSummary,
 } from "@t3tools/contracts";
 import { computeComparisonWindows } from "@t3tools/shared/usageCompare";
+import type {
+  LimitAccount,
+  LimitPoolWindow,
+  LimitPresentations,
+} from "@t3tools/shared/usageLimits";
+import { formatQuotaTokenEfficiencyDisplay } from "@t3tools/shared/usageLimitsCopy";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,10 +22,14 @@ import {
   buildComparisonSelectionKey,
   buildCompareTotalsCells,
   buildPairedChartSeries,
+  collectDriverEnvironmentPairs,
   computeCycleUsedDelta,
   evaluateUsageComparison,
   filterAndSortQuotaCycles,
   formatDeltaValueSummary,
+  resolveAccountWindowEfficiencies,
+  resolveCompletedCycleEfficiency,
+  resolvePoolWindowEfficiencies,
   selectShownComparison,
   type ComparisonEnvironmentInput,
 } from "./usageCompareState.ts";
@@ -394,5 +406,255 @@ describe("nitro usageCompareState", () => {
 
     expect(computeCycleUsedDelta(cycles, 0)).toBeNull();
     expect(computeCycleUsedDelta(cycles, 1)?.pp).toBeCloseTo(15);
+  });
+
+  it("collects unique driver-environment pairs and isolates multi-account efficiencies", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const instA = ProviderInstanceId.make("claude-a");
+    const instB = ProviderInstanceId.make("claude-b");
+    const limitsA = {
+      checkedAt: "2026-12-08T10:00:00Z",
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly" as const,
+          label: "Weekly",
+          usedPercent: 40,
+          resetsAt: "2026-12-15T00:00:00Z",
+        },
+      ],
+    };
+    const limitsB = {
+      checkedAt: "2026-12-08T10:00:00Z",
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly" as const,
+          label: "Weekly",
+          usedPercent: 0.4,
+          resetsAt: "2026-12-15T00:00:00Z",
+        },
+      ],
+    };
+
+    const presentations: LimitPresentations = new Map([
+      [
+        env1,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                instanceId: instA,
+                displayName: "Work Claude",
+                enabled: true,
+                installed: true,
+                version: "1.0.0",
+                status: "ready",
+                auth: { status: "authenticated", type: "oauth", label: "Max" },
+                checkedAt: "2026-12-08T10:00:00Z",
+                slashCommands: [],
+                skills: [],
+                models: [],
+                usageLimits: limitsA,
+              },
+              {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                instanceId: instB,
+                displayName: "Personal Claude",
+                enabled: true,
+                installed: true,
+                version: "1.0.0",
+                status: "ready",
+                auth: { status: "authenticated", type: "oauth", label: "Pro" },
+                checkedAt: "2026-12-08T10:00:00Z",
+                slashCommands: [],
+                skills: [],
+                models: [],
+                usageLimits: limitsB,
+              },
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+
+    const accountA: LimitAccount = {
+      key: `${env1}:${instA}`,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Work Claude",
+      email: "work@example.com",
+      plan: "Max",
+      accentColor: undefined,
+      environments: [{ environmentId: env1, label: "Local" }],
+      sourceLabel: null,
+      redeem: { environmentId: env1, input: { instanceId: instA } },
+      limits: limitsA,
+    };
+    const accountB: LimitAccount = {
+      key: `${env1}:${instB}`,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Personal Claude",
+      email: "me@example.com",
+      plan: "Pro",
+      accentColor: undefined,
+      environments: [{ environmentId: env1, label: "Local" }],
+      sourceLabel: null,
+      redeem: { environmentId: env1, input: { instanceId: instB } },
+      limits: limitsB,
+    };
+
+    const poolWindow: LimitPoolWindow = {
+      id: "seven_day",
+      kind: "weekly",
+      label: "Weekly",
+      remainingPercent: 60,
+      usedPercent: 40,
+      pace: "on",
+      paceRemainingPercent: 60,
+      columns: [
+        { account: accountA, window: limitsA.windows[0]!, refillPercent: 0 },
+        { account: accountB, window: limitsB.windows[0]!, refillPercent: 0 },
+      ],
+      members: [
+        { account: accountA, window: limitsA.windows[0]!, refillPercent: 0 },
+        { account: accountB, window: limitsB.windows[0]!, refillPercent: 0 },
+      ],
+      resets: [],
+    };
+
+    expect(
+      collectDriverEnvironmentPairs(presentations, [
+        { driver: ProviderDriverKind.make("claudeAgent"), windows: [poolWindow] },
+      ]),
+    ).toEqual([{ environmentId: env1, driver: ProviderDriverKind.make("claudeAgent") }]);
+
+    const historyEnv1: UsageQuotaHistory = {
+      trackingSince: "2026-12-01T00:00:00Z",
+      capacityStatus: "unavailable",
+      generatedAt: "2026-12-08T10:00:00Z",
+      scopes: [],
+      cycles: [],
+      snapshots: [],
+      windowEfficiencies: [
+        {
+          sourceKind: "provider",
+          scopeTargetKey: `provider:${instA}`,
+          accountScopeKey: "epoch-a",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          windowId: "seven_day",
+          windowKind: "weekly",
+          windowLabel: "Weekly",
+          resetsAt: "2026-12-15T00:00:00Z",
+          windowDurationMins: 10_080,
+          usedPercent: 40,
+          tokenEfficiency: {
+            kind: "estimate",
+            tokensPerPercent: 42_500,
+            tokens: 1_700_000,
+            percentUsed: 40,
+            windowStart: "2026-12-08T00:00:00Z",
+            windowEnd: "2026-12-08T10:00:00Z",
+          },
+        },
+        {
+          sourceKind: "provider",
+          scopeTargetKey: `provider:${instB}`,
+          accountScopeKey: "epoch-b",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          windowId: "seven_day",
+          windowKind: "weekly",
+          windowLabel: "Weekly",
+          resetsAt: "2026-12-15T00:00:00Z",
+          windowDurationMins: 10_080,
+          usedPercent: 0.4,
+          tokenEfficiency: {
+            kind: "unavailable",
+            reason: "below_min_percent",
+          },
+        },
+      ],
+    };
+
+    const quotaHistoryByEnvironment = new Map([[env1, { history: historyEnv1 }]]);
+    const poolEntries = resolvePoolWindowEfficiencies({
+      presentations,
+      pool: poolWindow,
+      quotaHistoryByEnvironment,
+      formatAccountLabel: (acc) => acc.displayName ?? acc.driver,
+    });
+    expect(poolEntries).toHaveLength(2);
+    expect(formatQuotaTokenEfficiencyDisplay(poolEntries[0]!.efficiency, "en-US")).toMatchObject({
+      kind: "estimate",
+      label: "Estimated",
+      valueText: "~42.5K tokens / 1%",
+      text: "Estimated: ~42.5K tokens / 1%",
+    });
+    expect(formatQuotaTokenEfficiencyDisplay(poolEntries[1]!.efficiency, "en-US")).toMatchObject({
+      kind: "unavailable",
+      label: "Unavailable",
+      reasonText: "Less than 1% used (too noisy)",
+    });
+
+    const accountEntries = resolveAccountWindowEfficiencies({
+      presentations,
+      account: accountA,
+      windowId: "seven_day",
+      quotaHistoryByEnvironment,
+      formatAccountLabel: (acc) => acc.displayName ?? acc.driver,
+    });
+    expect(accountEntries).toHaveLength(1);
+    expect(accountEntries[0]?.efficiency.kind).toBe("estimate");
+  });
+
+  it("resolves completed cycle token efficiency cleanly", () => {
+    const activeCycle: UsageQuotaCycle = {
+      id: 1,
+      sourceKind: "provider",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      accountScopeKey: "epoch-a",
+      scopeTargetKey: "provider:claude-main",
+      windowId: "five_hour",
+      windowKind: "session",
+      windowLabel: "5h session",
+      windowDurationMins: 300,
+      startedAt: "2026-12-08T00:00:00.000Z",
+      resetsAt: "2026-12-08T05:00:00.000Z",
+      closedAt: null,
+      lastObservedAt: "2026-12-08T02:00:00.000Z",
+      lastUsedPercent: 30,
+      peakUsedPercent: 30,
+      sampleCount: 4,
+      completeness: "complete",
+      msBeforeReset: 10_800_000,
+      observationBadgeKind: "lastObserved",
+      observationLabel: "Last observed",
+      capacityStatus: "unavailable",
+    };
+
+    expect(resolveCompletedCycleEfficiency(activeCycle)).toBeNull();
+    expect(
+      resolveCompletedCycleEfficiency({
+        ...activeCycle,
+        closedAt: "2026-12-08T05:00:00.000Z",
+        completeness: "complete",
+      }),
+    ).toEqual({ kind: "unavailable", reason: "tokens_missing" });
+    expect(
+      resolveCompletedCycleEfficiency({
+        ...activeCycle,
+        closedAt: "2026-12-08T05:00:00.000Z",
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_800_000,
+          tokens: 54_000_000,
+          percentUsed: 30,
+          windowStart: "2026-12-08T00:00:00.000Z",
+          windowEnd: "2026-12-08T05:00:00.000Z",
+        },
+      }),
+    ).toMatchObject({ kind: "estimate", tokensPerPercent: 1_800_000 });
   });
 });

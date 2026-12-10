@@ -1977,6 +1977,7 @@
       }
     ]
   ],
+  "185be770699aa368": "Cómo se calcula esta estimación",
   "18600b36873c0a35": "Inicio de T3 Code",
   "1860144bdea16f13": "Se agotó el tiempo al listar los entornos del relay.",
   "186789c94ac9930b": "Uso: periodo: 7 días",
@@ -2471,6 +2472,7 @@
   "1e1c10648a3a7ecb": "Este documento de texto enriquecido tiene demasiado contenido para previsualizarlo.",
   "1e2bc318e2c6a87e": "Lo que ocurrió",
   "1e3375e17e0b0704": "Requerida",
+  "1e341c8655c57475": "Uso probable fuera de T3",
   "1e3cfab852f4e9e7": "Capítulo",
   "1e4799a24780496c": "Copiar enlace del prompt",
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " en curso"],
@@ -3743,6 +3745,7 @@
   "2dabec80d98ce6b2": ["Dividir la terminal horizontalmente (", ["shortcut"], ")"],
   "2daed4667c7dad3b": "espacio de trabajo predeterminado modo borrador local worktree",
   "2dbbedc82a1e6f3b": "Se canceló la transcripción de voz.",
+  "2dbcb17b66d1efe8": ["~", ["value"], " M de tokens / 1 %"],
   "2dbf8e827eb27536": "Filtrar repositorios",
   "2dc7537ebf8980d5": "El host lo rechazó. Comprueba que tienes acceso de escritura al repositorio de origen y que la rama no se ha movido desde que se cargó esta página.",
   "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
@@ -8513,6 +8516,7 @@
   "5edb5dd2581f34f0": "Servidor dado de baja",
   "5ede12d8455e7071": "Trabajo anterior",
   "5ee0a4ddf93a60c6": "Conservar",
+  "5ee4a81f7c41905e": "Tokens registrados por T3 en esta ventana divididos por el porcentaje de cuota usado. Excluye el uso fuera de T3; no es una capacidad de cuota medida.",
   "5eea4fa67809479c": "Falló la configuración del proveedor.",
   "5eeb203080dd342c": "Añadir comentario a la cita",
   "5eec9a47686ed263": "detenida",
@@ -9385,6 +9389,7 @@
   "68a71b09cb86bb87": "Esta conexión no puede reiniciar el monitor de recursos.",
   "68a76cecbc1e0b6d": "Añadir variable",
   "68adbf70a881158a": "Contadores nativos en vivo del servidor, los proveedores, las terminales, los procesos de escritorio y el propio monitor.",
+  "68b2042e9949ba8b": "Identidad de cuenta no coincide",
   "68b22e747355ffc4": ["Clonando ", ["name"]],
   "68bbd009a6d1b2d9": "Detenida",
   "68be0490e24fc785": "Aprobar la ejecución de los flujos de trabajo",
@@ -10099,6 +10104,7 @@
     "? Pulsa"
   ],
   "6e63446be265174c": "Abrir issues",
+  "6e63e9c93499af99": "Historial de ciclos incompleto",
   "6e72b298ef439944": "Usar el inicio de sesión activo",
   "6e7978865df6e703": "Azul",
   "6e7b13e85e075f50": ["Conectado a ", ["label"]],
@@ -10339,6 +10345,7 @@
     ]
   ],
   "7174ec78d27b54d4": "Más acciones para esta máquina",
+  "717c9319bfcc0983": "Límites de la ventana desconocidos",
   "717fd012104018c8": "Archivado",
   "71891fc6045ccfaf": "Alternar",
   "7189314b73d9fe61": "Sin asignar",
@@ -14102,6 +14109,7 @@
   ],
   "9b58ae686ab3c847": "No hay archivos ni carpetas que coincidan.",
   "9b670a4e1fb62e4a": "Quita algo de texto o un adjunto y vuelve a pegar.",
+  "9b67559901c633b8": "Estimado",
   "9b69b797e414b981": ["No se pudo iniciar sesión en ", ["agent"], "."],
   "9b71ef8d48c55e91": "Micrófono",
   "9b854f5e338441ec": [
@@ -15763,6 +15771,7 @@
   "aca5896600bf173e": "Ahora mismo tienes otra rama en el checkout.",
   "acb057fb20f6832a": "Clave de API de Gemini",
   "acb2dde56f6e0bf1": "Ocultar",
+  "acc82eba8fbdd1fc": "Calculando tasa de tokens…",
   "acceecbca182eb36": "Buscar checkouts",
   "accf62d0df299c53": "Restaura este prompt en el entorno que recibió sus archivos.",
   "acd0b76e854c9b6a": [
@@ -18854,6 +18863,7 @@
       }
     ]
   ],
+  "ce306676eb9fbcc5": "Menos del 1 % usado (demasiado impreciso)",
   "ce32588b5e8d5eac": [
     [
       "count",
@@ -21644,6 +21654,7 @@
   "ec3eb511c34cda27": "Proyecto de Expo",
   "ec4a8e73f4673cde": "Descartar el aviso de cambio de rama",
   "ec4bf0bce12d6b9c": "Vinculando...",
+  "ec517783ab3fafdf": ["~", ["value"], " K tokens / 1 %"],
   "ec537f9a128255ed": "La instantánea ya no está disponible.",
   "ec53e7669c2028c5": ["Descargando ", ["percent"], "%"],
   "ec5403735cffbcd4": "No se pudo iniciar la grabación del atajo.",
@@ -22987,6 +22998,7 @@
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
   "fbd974b36e2fc16e": "Oscuro",
   "fbda18083a6279a9": "Mixto. Introduce instrucciones para aplicarlas a todos los destinos seleccionados.",
+  "fbde368e799eab97": "Registros de tokens no disponibles",
   "fbe20b092d5576a2": "Configurado",
   "fbe4817d2282af64": ["Abrir en ", ["app"]],
   "fbeef3b406bf39c9": "Contenido multimedia no disponible",
@@ -23182,6 +23194,7 @@
   "fdf7427f8ae3ab9f": ["Buscar en ", ["project"]],
   "fdfb7966ab932a7c": "Se necesita una respuesta",
   "fe07417ad744e88c": "Acceso de los agentes",
+  "fe07ddac53f30869": ["Registrado en la ventana: ", ["tokens"], " con ", ["percent"], " % usado"],
   "fe18ba9e7509e759": "El backend de WSL se detendrá. Los hilos y proyectos abiertos en WSL siguen a salvo dentro de la distro, pero no estarán disponibles en T3 Code hasta que reactives WSL.",
   "fe1dd442722d35a9": "No se pudo leer el estado del vínculo con T3 Connect.",
   "fe1fbe68bd6d5208": "se reinicia después de los servidores",

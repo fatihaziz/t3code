@@ -1964,6 +1964,7 @@
       }
     ]
   ],
+  "185be770699aa368": "Så beräknas denna uppskattning",
   "18600b36873c0a35": "T3 Code start",
   "1860144bdea16f13": "Tidsgränsen nåddes vid listning av reläets miljöer.",
   "186789c94ac9930b": "Användning: period: 7 dagar",
@@ -2465,6 +2466,7 @@
   "1e1c10648a3a7ecb": "Det här RTF-dokumentet har för mycket innehåll för att förhandsvisas.",
   "1e2bc318e2c6a87e": "Vad som hände",
   "1e3375e17e0b0704": "Krävs",
+  "1e341c8655c57475": "Användning utanför T3 trolig",
   "1e3cfab852f4e9e7": "Kapitel",
   "1e4799a24780496c": "Kopiera promptlänk",
   "1e4cf3ff5b623253": [["pending"], " av ", ["total"], " körs"],
@@ -3741,6 +3743,7 @@
   "2dabec80d98ce6b2": ["Dela terminalen horisontellt (", ["shortcut"], ")"],
   "2daed4667c7dad3b": "standard arbetsyta läge utkast lokal worktree",
   "2dbbedc82a1e6f3b": "Rösttranskriberingen avbröts.",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M tokens / 1 %"],
   "2dbf8e827eb27536": "Filtrera repon",
   "2dc7537ebf8980d5": "Värden nekade. Kontrollera att du har skrivåtkomst till källrepot och att grenen inte har flyttats sedan sidan lästes in.",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
@@ -8456,6 +8459,7 @@
   "5edb5dd2581f34f0": "Servern avregistrerades",
   "5ede12d8455e7071": "Tidigare arbete",
   "5ee0a4ddf93a60c6": "Behåll",
+  "5ee4a81f7c41905e": "Tokens som registrerats av T3 i det här fönstret delat med använd procentandel av kvoten. Exkluderar användning utanför T3; inte en uppmätt kvotkapacitet.",
   "5eea4fa67809479c": "Leverantörskonfigurationen misslyckades.",
   "5eeb203080dd342c": "Lägg till kommentar till citatet",
   "5eec9a47686ed263": "stoppad",
@@ -9324,6 +9328,7 @@
   "68a71b09cb86bb87": "Den här anslutningen kan inte starta om resursövervakaren.",
   "68a76cecbc1e0b6d": "Lägg till variabel",
   "68adbf70a881158a": "Aktiva inbyggda räknare för servern, leverantörer, terminaler, skrivbordsprocesser och själva övervakaren.",
+  "68b2042e9949ba8b": "Konto-ID stämmer inte överens",
   "68b22e747355ffc4": ["Klonar ", ["name"]],
   "68bbd009a6d1b2d9": "Stoppad",
   "68be0490e24fc785": "Godkänn att arbetsflöden körs",
@@ -10030,6 +10035,7 @@
     "? Tryck på"
   ],
   "6e63446be265174c": "Öppna ärenden",
+  "6e63e9c93499af99": "Ofullständig cykelhistorik",
   "6e72b298ef439944": "Använd aktiv inloggning",
   "6e7978865df6e703": "Blå",
   "6e7b13e85e075f50": ["Ansluten till ", ["label"]],
@@ -10266,6 +10272,7 @@
     ]
   ],
   "7174ec78d27b54d4": "Fler åtgärder för den här datorn",
+  "717c9319bfcc0983": "Fönstergränser okända",
   "717fd012104018c8": "Arkiverat",
   "71891fc6045ccfaf": "Växla",
   "7189314b73d9fe61": "Ej tilldelat",
@@ -14003,6 +14010,7 @@
   ],
   "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
   "9b670a4e1fb62e4a": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
+  "9b67559901c633b8": "Uppskattat",
   "9b69b797e414b981": ["Det gick inte att starta inloggningen till ", ["agent"], "."],
   "9b71ef8d48c55e91": "Mikrofon",
   "9b854f5e338441ec": [
@@ -15634,6 +15642,7 @@
   "aca5896600bf173e": "Du har en annan gren utcheckad just nu.",
   "acb057fb20f6832a": "Gemini API-nyckel",
   "acb2dde56f6e0bf1": "Dölj",
+  "acc82eba8fbdd1fc": "Beräknar tokenhastighet…",
   "acceecbca182eb36": "Sök utcheckningar",
   "accf62d0df299c53": "Återställ den här prompten i miljön som tog emot dess filer.",
   "acd0b76e854c9b6a": [
@@ -18719,6 +18728,7 @@
       }
     ]
   ],
+  "ce306676eb9fbcc5": "Mindre än 1 % använt (för osäkert)",
   "ce32588b5e8d5eac": [
     [
       "count",
@@ -21510,6 +21520,7 @@
   "ec3eb511c34cda27": "Expo-projekt",
   "ec4a8e73f4673cde": "Stäng meddelandet om grenbyte",
   "ec4bf0bce12d6b9c": "Länkar...",
+  "ec517783ab3fafdf": ["~", ["value"], "K tokens / 1 %"],
   "ec537f9a128255ed": "Ögonblicksbilden är inte längre tillgänglig.",
   "ec53e7669c2028c5": ["Laddar ned ", ["percent"], " %"],
   "ec5403735cffbcd4": "Kunde inte starta inspelning av kortkommando.",
@@ -22835,6 +22846,7 @@
   "fbd8f6c6e68baa18": "Miljön togs bort.",
   "fbd974b36e2fc16e": "Mörkt",
   "fbda18083a6279a9": "Blandat. Ange instruktioner som ska gälla för alla valda mål.",
+  "fbde368e799eab97": "Tokenregister inte tillgängliga",
   "fbe20b092d5576a2": "Konfigurerad",
   "fbe4817d2282af64": ["Öppna i ", ["app"]],
   "fbeef3b406bf39c9": "Media är inte tillgängligt",
@@ -23031,6 +23043,13 @@
   "fdf7427f8ae3ab9f": ["Sök i ", ["project"]],
   "fdfb7966ab932a7c": "Input behövs",
   "fe07417ad744e88c": "Agentåtkomst",
+  "fe07ddac53f30869": [
+    "Registrerat i fönstret: ",
+    ["tokens"],
+    " vid ",
+    ["percent"],
+    " % användning"
+  ],
   "fe18ba9e7509e759": "WSL-backenden stoppas. Trådar och projekt som öppnats mot WSL finns kvar säkert i distributionen, men de är inte tillgängliga i T3 Code förrän du aktiverar WSL igen.",
   "fe1dd442722d35a9": "Kunde inte läsa T3 Connect-länkens status.",
   "fe1fbe68bd6d5208": "startar om efter servrarna",

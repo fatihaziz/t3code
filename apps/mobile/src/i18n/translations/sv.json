@@ -13895,5 +13895,19 @@
   "ff3b06aa7846deab": ["Ingen förändring: ", ["change"]],
   "65f70f2ff840cc9a": ["Ökade med ", ["change"]],
   "d9bec36c7e925eab": ["Minskade med ", ["change"]],
-  "dc1c94f11ed9cf6a": "Baslinje"
+  "dc1c94f11ed9cf6a": "Baslinje",
+  "414a679c9b8a3e9f": "Diagnostikbehörighet krävs för tokenhastighet.",
+  "ca8a58036072c569": "Uppskattar tokenhastighet…",
+  "2e4bdfb43b1c373f": "Tokenförbrukning",
+  "9b67559901c633b8": "Uppskattad",
+  "5ee4a81f7c41905e": "Token som registrerats av T3 i det här fönstret delat med den använda kvotandelen. Exkluderar användning utanför T3; inte en uppmätt kvotkapacitet.",
+  "ce306676eb9fbcc5": "Mindre än 1 % använt (för osäkert)",
+  "717c9319bfcc0983": "Fönstergränser okända",
+  "6e63e9c93499af99": "Ofullständig cykelhistorik",
+  "fbde368e799eab97": "Tokendata inte tillgängliga",
+  "68b2042e9949ba8b": "Konto-ID stämmer inte överens",
+  "1e341c8655c57475": "Användning utanför T3 sannolik",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M token / 1 %"],
+  "ec517783ab3fafdf": ["~", ["value"], "K token / 1 %"],
+  "043affa91c3c5e12": "Förklara uppskattad tokeneffektivitet"
 }
