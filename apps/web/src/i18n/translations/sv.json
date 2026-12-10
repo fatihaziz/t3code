@@ -17573,6 +17573,7 @@
   "c1bca9ffd214ed5b": ["Den här appen får inte läsa länkarna som ", ["label"], " har."],
   "c1bd3baa29cca071": "Fler kontroller för inmatningsfältet",
   "c1bec3cff3496f24": "Terminalen stängdes",
+  "c1becd7146588230": "Första körningen (0 reparationer)",
   "c1c3677a80fb5eba": "ACP-sessionen importerades",
   "c1c52ebba3cc943a": "Nästa matchande sida",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
@@ -20926,6 +20927,7 @@
   "e6923dd37872e51a": "Grå",
   "e692e031f82cd6d3": "Redigerare",
   "e69c3aa0be928f38": "Pris för indata",
+  "e69cf79fcce3bccc": ["Reparationsrunda ", ["round"]],
   "e69e34d4f44d4136": "Inbyggd",
   "e6a04e5b5ea8e710": [
     [

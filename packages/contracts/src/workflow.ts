@@ -245,30 +245,57 @@ export const WorkflowRunsChange = Schema.TaggedStruct("changed", {
 export const WorkflowRunsUpdate = Schema.Union([WorkflowRunsSnapshot, WorkflowRunsChange]);
 export type WorkflowRunsUpdate = typeof WorkflowRunsUpdate.Type;
 
+function isRunsSorted(runs: ReadonlyArray<WorkflowRun>): boolean {
+  for (let i = 1; i < runs.length; i += 1) {
+    if (runs[i - 1]!.startedAt < runs[i]!.startedAt) return false;
+  }
+  return true;
+}
+
+function isQuestionsSorted(questions: ReadonlyArray<WorkflowQuestion>): boolean {
+  for (let i = 1; i < questions.length; i += 1) {
+    if (byQuestionOrder(questions[i - 1]!, questions[i]!) > 0) return false;
+  }
+  return true;
+}
+
 /** The list once `update` is applied, in the order the server lists runs: newest first. */
 export function applyWorkflowRunsUpdate(
   snapshot: WorkflowRunsSnapshot | undefined,
   update: WorkflowRunsUpdate,
 ): WorkflowRunsSnapshot {
   if (!("_tag" in update)) return update;
+  const runsUnchanged = update.runs.length === 0 && update.removed.length === 0;
+  const questionsUnchanged = update.questions.length === 0 && update.closed.length === 0;
+  if (
+    snapshot !== undefined &&
+    runsUnchanged &&
+    questionsUnchanged &&
+    update.unlisted === snapshot.unlisted &&
+    isRunsSorted(snapshot.runs) &&
+    isQuestionsSorted(snapshot.questions)
+  ) {
+    return snapshot;
+  }
   const { unlisted: _, ...base } = snapshot ?? { workflows: [], runs: [], questions: [] };
   // Stable sorts, so entries of the same moment keep the order they were sent in.
-  const runs = merged(base.runs, update.runs, update.removed, (run) => run.runId).sort(
-    (left, right) =>
-      left.startedAt === right.startedAt ? 0 : left.startedAt < right.startedAt ? 1 : -1,
-  );
-  const questions = merged(
-    base.questions,
-    update.questions,
-    update.closed.map(workflowQuestionKey),
-    workflowQuestionKey,
-  ).sort(
-    (left, right) =>
-      // As the server orders them, so a question added later sits where a whole list puts it.
-      byText(left.askedAt, right.askedAt) ||
-      byText(left.runId, right.runId) ||
-      byText(left.name, right.name),
-  );
+  const runs = runsUnchanged
+    ? isRunsSorted(base.runs)
+      ? base.runs
+      : [...base.runs].sort(byRunStartedDesc)
+    : merged(base.runs, update.runs, update.removed, workflowRunKey).sort(byRunStartedDesc);
+  let questions: ReadonlyArray<WorkflowQuestion>;
+  if (questionsUnchanged) {
+    questions = isQuestionsSorted(base.questions)
+      ? base.questions
+      : [...base.questions].sort(byQuestionOrder);
+  } else {
+    const closedKeys =
+      update.closed.length === 0 ? EMPTY_STRING_ARRAY : update.closed.map(workflowQuestionKey);
+    questions = merged(base.questions, update.questions, closedKeys, workflowQuestionKey).sort(
+      byQuestionOrder,
+    );
+  }
   return {
     ...base,
     runs,
@@ -277,11 +304,24 @@ export function applyWorkflowRunsUpdate(
   };
 }
 
+const EMPTY_STRING_ARRAY: ReadonlyArray<string> = [];
+
+const workflowRunKey = (run: WorkflowRun) => run.runId;
+
+const byRunStartedDesc = (left: WorkflowRun, right: WorkflowRun) =>
+  left.startedAt === right.startedAt ? 0 : left.startedAt < right.startedAt ? 1 : -1;
+
+const byQuestionOrder = (left: WorkflowQuestion, right: WorkflowQuestion) =>
+  // As the server orders them, so a question added later sits where a whole list puts it.
+  byText(left.askedAt, right.askedAt) ||
+  byText(left.runId, right.runId) ||
+  byText(left.name, right.name);
+
 const byText = (left: string, right: string) => (left === right ? 0 : left < right ? -1 : 1);
 
 /** What names an open question: one run asks one question of a name at a time. */
 export const workflowQuestionKey = (question: { readonly runId: string; readonly name: string }) =>
-  JSON.stringify([question.runId, question.name]);
+  `${question.runId.length}:${question.runId}:${question.name}`;
 
 /** `held` with `changed` put in place of their earlier versions and `gone` left out. */
 function merged<A>(
@@ -290,16 +330,41 @@ function merged<A>(
   gone: ReadonlyArray<string>,
   key: (entry: A) => string,
 ): Array<A> {
-  const fresh = new Map(changed.map((entry) => [key(entry), entry]));
-  const left = new Set(gone);
-  const kept = held.flatMap((entry) => {
+  const hasChanged = changed.length > 0;
+  const fresh = hasChanged ? new Map<string, A>() : null;
+  if (fresh !== null) {
+    for (let i = 0; i < changed.length; i += 1) {
+      const entry = changed[i]!;
+      fresh.set(key(entry), entry);
+    }
+  }
+  const left = gone.length > 0 ? new Set(gone) : null;
+  const kept: Array<A> = [];
+  for (let i = 0; i < held.length; i += 1) {
+    const entry = held[i]!;
     const id = key(entry);
-    if (left.has(id)) return [];
-    const next = fresh.get(id);
-    fresh.delete(id);
-    return [next ?? entry];
-  });
-  return [...fresh.values(), ...kept];
+    if (left !== null && left.has(id)) continue;
+    if (fresh !== null) {
+      const next = fresh.get(id);
+      if (next !== undefined) {
+        fresh.delete(id);
+        kept.push(next);
+        continue;
+      }
+    }
+    kept.push(entry);
+  }
+  if (fresh === null || fresh.size === 0) {
+    return kept;
+  }
+  const out: Array<A> = [];
+  for (const entry of fresh.values()) {
+    out.push(entry);
+  }
+  for (let i = 0; i < kept.length; i += 1) {
+    out.push(kept[i]!);
+  }
+  return out;
 }
 
 export const WorkflowRunsSubscribeInput = Schema.Struct({

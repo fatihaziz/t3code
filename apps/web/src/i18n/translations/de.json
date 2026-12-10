@@ -17748,6 +17748,7 @@
   "c1bca9ffd214ed5b": ["Diese App darf die Verknüpfungen von ", ["label"], " nicht lesen."],
   "c1bd3baa29cca071": "Weitere Steuerelemente des Eingabefelds",
   "c1bec3cff3496f24": "Terminal geschlossen",
+  "c1becd7146588230": "Erster Durchlauf (0 Reparaturen)",
   "c1c3677a80fb5eba": "ACP-Sitzung importiert",
   "c1c52ebba3cc943a": "Nächste Seite mit Treffer",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
@@ -21141,6 +21142,7 @@
   "e6923dd37872e51a": "Grau",
   "e692e031f82cd6d3": "Editor",
   "e69c3aa0be928f38": "Eingabepreis",
+  "e69cf79fcce3bccc": ["Reparaturrunde ", ["round"]],
   "e69e34d4f44d4136": "Integriert",
   "e6a04e5b5ea8e710": [
     [

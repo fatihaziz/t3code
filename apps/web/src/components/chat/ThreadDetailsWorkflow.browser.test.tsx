@@ -113,7 +113,10 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
 
     await expect.element(page.getByText("BUILD", { exact: true }).first()).toBeVisible();
     await expect.element(page.getByText("Auto on")).toBeVisible();
-    await expect.element(page.getByText("Round 1")).toBeVisible();
+    await expect.element(page.getByText("Round 2")).toBeVisible();
+    expect(
+      document.querySelector('[data-workflow-repair-round="1"][data-workflow-display-round="2"]'),
+    ).not.toBeNull();
     await expect
       .element(page.getByText("Wire ThreadDetailsWorkflow into ThreadDetailsPanel and ChatView"))
       .toBeVisible();
@@ -180,6 +183,8 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     const unavailableCard = page.getByTestId("unavailable-card");
 
     await expect.element(zeroCard.getByText("0 saved")).toBeVisible();
+    await expect.element(zeroCard.getByText("Round 1")).toBeVisible();
+    await expect.element(zeroCard.getByText("Round 0")).not.toBeInTheDocument();
     await expect.element(zeroCard.getByText("Unavailable")).not.toBeInTheDocument();
     expect(
       document.querySelector(
@@ -290,7 +295,7 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     expect(document.querySelector("[data-thread-workflow-status-bar]")).not.toBeNull();
     await expect.element(page.getByText("BUILD")).toBeVisible();
     await expect.element(page.getByText("Auto on")).toBeVisible();
-    await expect.element(page.getByText("Round 1")).toBeVisible();
+    await expect.element(page.getByText("Round 2")).toBeVisible();
     await expect.element(page.getByText("12k saved")).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
@@ -302,6 +307,84 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         ),
       )
       .toBeVisible();
+
+    await screen.unmount();
+  });
+
+  it("never renders Round 0 on initial pass (repairRound=0) and increments to Round 2 on repairRound=1 in both surfaces", async () => {
+    using _style = mountStylesheet();
+    const initialDoneState = makeBuildWorkflowState({
+      stage: "DONE",
+      repairRound: 0,
+      acceptanceChecks: [
+        {
+          id: "W1",
+          description: "Initial pass check 1",
+          required: true,
+          status: "passed",
+          owner: "desktop-ui",
+          evidence: "Passed",
+          verifiedAt: NOW,
+          verifiedByRunId: RunId.make("run-main-42"),
+          verifiedRound: 0,
+        },
+        {
+          id: "W2",
+          description: "Initial pass check 2",
+          required: true,
+          status: "passed",
+          owner: "desktop-ui",
+          evidence: "Passed",
+          verifiedAt: NOW,
+          verifiedByRunId: RunId.make("run-main-42"),
+          verifiedRound: 0,
+        },
+      ],
+    });
+    const repairState = makeBuildWorkflowState({ repairRound: 1 });
+
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
+            <div data-testid="details-initial">
+              <ThreadDetailsWorkflow workflowState={initialDoneState} compact={false} />
+            </div>
+            <div data-testid="bar-initial">
+              <ThreadWorkflowStatusBar workflowState={initialDoneState} />
+            </div>
+            <div data-testid="details-repair">
+              <ThreadDetailsWorkflow workflowState={repairState} compact={false} />
+            </div>
+            <div data-testid="bar-repair">
+              <ThreadWorkflowStatusBar workflowState={repairState} />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    await expect.element(page.getByText("Round 0")).not.toBeInTheDocument();
+
+    for (const id of ["details-initial", "bar-initial"]) {
+      const container = page.getByTestId(id);
+      await expect.element(container.getByText("Round 1")).toBeVisible();
+      expect(
+        document.querySelector(
+          `[data-testid="${id}"] [data-workflow-repair-round="0"][data-workflow-display-round="1"]`,
+        ),
+      ).not.toBeNull();
+    }
+
+    for (const id of ["details-repair", "bar-repair"]) {
+      const container = page.getByTestId(id);
+      await expect.element(container.getByText("Round 2")).toBeVisible();
+      expect(
+        document.querySelector(
+          `[data-testid="${id}"] [data-workflow-repair-round="1"][data-workflow-display-round="2"]`,
+        ),
+      ).not.toBeNull();
+    }
 
     await screen.unmount();
   });

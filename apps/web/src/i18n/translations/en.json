@@ -17469,6 +17469,7 @@
   "c1bca9ffd214ed5b": ["This app may not read the links ", ["label"], " holds."],
   "c1bd3baa29cca071": "More composer controls",
   "c1bec3cff3496f24": "Terminal closed",
+  "c1becd7146588230": "Initial pass (0 repairs)",
   "c1c3677a80fb5eba": "ACP session imported",
   "c1c52ebba3cc943a": "Next matching page",
   "c1c9ebabaa960f8c": "Revert and keep changes",
@@ -20800,6 +20801,7 @@
   "e6923dd37872e51a": "Gray",
   "e692e031f82cd6d3": "Editor",
   "e69c3aa0be928f38": "Input rate",
+  "e69cf79fcce3bccc": ["Repair round ", ["round"]],
   "e69e34d4f44d4136": "Built-in",
   "e6a04e5b5ea8e710": [
     [

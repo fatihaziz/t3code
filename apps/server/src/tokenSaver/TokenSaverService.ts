@@ -22,6 +22,25 @@ import {
   sha256Hex,
 } from "./HeadroomProtocol2.ts";
 
+/**
+ * Minimum UTF-16 code-unit length for `omp-headroom` compression eligibility.
+ * Matches `headroom.rs`'s minimum tool_policy gate (`CHECK(gate IN (2048, 8192))`), where
+ * inputs shorter than 2048 code units return `unchanged` without recording an attempt.
+ */
+export const HEADROOM_MIN_COMPRESS_CHARS = 2048;
+
+const COMPRESS_CONCURRENCY = 4;
+
+export function hasEligibleCiLogs(checks: ReadonlyArray<CiLogCheckEntry>): boolean {
+  for (let i = 0; i < checks.length; i += 1) {
+    const log = checks[i]?.log;
+    if (log !== null && log !== undefined && log.length >= HEADROOM_MIN_COMPRESS_CHARS) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export class TokenSaverHelperError extends Schema.TaggedError<TokenSaverHelperError>()(
   "TokenSaverHelperError",
   {
@@ -153,7 +172,7 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
     ) STRICT`.pipe(Effect.orDie);
 
   const recordHashOwner = (
-    sessionId: string,
+    normalizedSessionId: string,
     hash: string,
     occurrenceId: string,
     originalTokens: number,
@@ -162,14 +181,14 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
     sql`INSERT OR IGNORE INTO token_saver_hash_owners (
         session_id, hash, occurrence_id, original_tokens, created_at
       ) VALUES (
-        ${normalizeHeadroomSessionId(sessionId)},
+        ${normalizedSessionId},
         ${hash},
         ${occurrenceId},
         ${Math.max(0, originalTokens)},
         ${createdAt}
       )`.pipe(Effect.asVoid);
 
-  const findHashOwner = (sessionId: string, hash: string) =>
+  const findHashOwner = (normalizedSessionId: string, hash: string) =>
     sql<{
       readonly session_id: string;
       readonly hash: string;
@@ -177,7 +196,7 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
       readonly original_tokens: number;
     }>`SELECT session_id, hash, occurrence_id, original_tokens
         FROM token_saver_hash_owners
-        WHERE session_id = ${normalizeHeadroomSessionId(sessionId)}
+        WHERE session_id = ${normalizedSessionId}
           AND hash = ${hash}
         LIMIT 1`.pipe(Effect.map((rows) => rows[0]));
 
@@ -200,57 +219,89 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
       };
     }
 
-    const deliveredChecks = [...input.checks];
-    const candidates: CompressedCandidateInfo[] = [];
-
+    const eligibleIndices: Array<number> = [];
     for (let index = 0; index < input.checks.length; index += 1) {
-      const check = input.checks[index];
-      if (!check || check.log === null || check.log.length === 0) {
-        continue;
+      const log = input.checks[index]?.log;
+      if (log !== null && log !== undefined && log.length >= HEADROOM_MIN_COMPRESS_CHARS) {
+        eligibleIndices.push(index);
       }
-      const compressed = yield* Effect.tryPromise({
-        try: () =>
-          client.compress({
-            sessionId: input.sessionId,
-            occurrenceId,
-            tool: "ci_logs",
-            callId: input.callId,
-            part: index,
-            text: check.log!,
-          }),
-        catch: (error) =>
-          new TokenSaverHelperError({
-            message: error instanceof Error ? error.message : String(error),
-          }),
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("TokenSaver compress failed; falling back to original log", {
-            error: error.message,
-            checkName: check.name,
-          }).pipe(Effect.as(null)),
-        ),
-      );
+    }
 
+    if (eligibleIndices.length === 0) {
+      return {
+        checks: input.checks,
+        occurrenceId,
+        ts,
+        candidates: [],
+        confirmed: false,
+        helperAvailable: true,
+      };
+    }
+
+    const normalizedSessionId = normalizeHeadroomSessionId(input.sessionId);
+
+    const compressedEntries = yield* Effect.forEach(
+      eligibleIndices,
+      (index) => {
+        const check = input.checks[index]!;
+        return Effect.tryPromise({
+          try: () =>
+            client.compress({
+              sessionId: normalizedSessionId,
+              occurrenceId,
+              tool: "ci_logs",
+              callId: input.callId,
+              part: index,
+              text: check.log!,
+            }),
+          catch: (error) =>
+            new TokenSaverHelperError({
+              message: error instanceof Error ? error.message : String(error),
+            }),
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("TokenSaver compress failed; falling back to original log", {
+              error: error.message,
+              checkName: check.name,
+            }).pipe(Effect.as(null)),
+          ),
+          Effect.map((compressed) => ({ index, check, compressed })),
+        );
+      },
+      { concurrency: COMPRESS_CONCURRENCY },
+    );
+
+    let deliveredChecks: Array<(typeof input.checks)[number]> | null = null;
+    const candidates: CompressedCandidateInfo[] = [];
+    const candidateTexts: string[] = [];
+
+    for (let i = 0; i < compressedEntries.length; i += 1) {
+      const { index, check, compressed } = compressedEntries[i]!;
       if (compressed === null || compressed.status !== "candidate") {
         continue;
       }
 
+      if (deliveredChecks === null) {
+        deliveredChecks = [...input.checks];
+      }
       deliveredChecks[index] = {
         ...check,
         log: compressed.text,
       };
+      const digest = sha256Hex(compressed.text);
       candidates.push({
         part: index,
-        replacementDigest: sha256Hex(compressed.text),
+        replacementDigest: digest,
         originalTokens: compressed.originalTokens,
         compressedTokens: compressed.compressedTokens,
         hash: compressed.hash,
         lossy: compressed.lossy,
       });
+      candidateTexts.push(compressed.text);
 
       if (compressed.hash !== null && isValidCcrHash(compressed.hash)) {
         yield* recordHashOwner(
-          input.sessionId,
+          normalizedSessionId,
           compressed.hash,
           occurrenceId,
           compressed.originalTokens,
@@ -265,19 +316,37 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
       }
     }
 
+    if (deliveredChecks === null) {
+      return {
+        checks: input.checks,
+        occurrenceId,
+        ts,
+        candidates,
+        confirmed: false,
+        helperAvailable: true,
+      };
+    }
+
     let confirmed = false;
     if (autoConfirm && candidates.length > 0) {
-      // Compute digests from the FINAL delivered checks array at the response boundary.
-      const textParts: HeadroomConfirmPart[] = candidates.flatMap((candidate) => {
+      // Compute digests from the FINAL delivered checks array at the response boundary;
+      // reuse the precomputed SHA-256 when the delivered string is reference-identical.
+      const textParts: HeadroomConfirmPart[] = [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const candidate = candidates[i]!;
         const finalLog = deliveredChecks[candidate.part]?.log;
-        if (typeof finalLog !== "string") return [];
-        return [{ index: candidate.part, replacementDigest: sha256Hex(finalLog) }];
-      });
+        if (typeof finalLog !== "string") continue;
+        textParts.push({
+          index: candidate.part,
+          replacementDigest:
+            finalLog === candidateTexts[i] ? candidate.replacementDigest : sha256Hex(finalLog),
+        });
+      }
 
       const confirmResult = yield* Effect.tryPromise({
         try: () =>
           client.confirm({
-            sessionId: input.sessionId,
+            sessionId: normalizedSessionId,
             results: [{ occurrenceId, ts, textParts }],
             ignoreForeign: false,
           }),
@@ -340,8 +409,10 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
       });
     }
 
+    const normalizedSession = normalizeHeadroomSessionId(input.sessionId);
+
     // CRITICAL: Verify session ownership BEFORE calling `omp-headroom retrieve <hash>`.
-    const ownerRow = yield* findHashOwner(input.sessionId, hash).pipe(
+    const ownerRow = yield* findHashOwner(normalizedSession, hash).pipe(
       Effect.mapError(
         (error) =>
           new TokenSaverRetrieveError({
@@ -397,7 +468,6 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
 
     // Deterministic occurrence + callId + returnedTokens ensures retrieval is charged ONCE
     // per (session, hash) even on reconnect/replay, while triggering Headroom's lossy bypass.
-    const normalizedSession = normalizeHeadroomSessionId(input.sessionId);
     const retrievalOccurrenceId = deterministicUuidV5(`${normalizedSession}:${hash}`);
     const returnedTokens =
       ownerRow.original_tokens > 0
