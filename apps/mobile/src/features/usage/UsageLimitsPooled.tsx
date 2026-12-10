@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type UsageQuotaHistory } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -19,7 +19,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
-import { Fragment, type ReactNode, use, useId, useState } from "react";
+import { Fragment, type ReactNode, use, useId, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -37,7 +37,24 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { UsageCycleHistorySection } from "./UsageCycleHistorySection";
+import {
+  UsageWindowEfficiencySection,
+  useDriverQuotaHistories,
+  type DriverQuotaHistoryState,
+} from "./UsageQuotaEfficiencyBlock";
+import {
+  collectDriverEnvironmentPairs,
+  collectScopeTargetsForAccount,
+  resolveAccountWindowEfficiencies,
+  resolvePoolWindowEfficiencies,
+  type ResolvedPoolEfficiencyEntry,
+} from "./usageCompareState";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
+
+const EMPTY_HISTORY_MAP: ReadonlyMap<
+  EnvironmentId,
+  { readonly history: UsageQuotaHistory | null }
+> = new Map();
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -181,6 +198,9 @@ function PoolWindowCard({
   label,
   description,
   wide,
+  efficiencyEntries,
+  efficiencyHistoryState,
+  hasEfficiencyTargets,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
@@ -189,6 +209,9 @@ function PoolWindowCard({
   readonly label?: string | null;
   readonly description?: string;
   readonly wide: boolean;
+  readonly efficiencyEntries: readonly ResolvedPoolEfficiencyEntry[];
+  readonly efficiencyHistoryState: DriverQuotaHistoryState | undefined;
+  readonly hasEfficiencyTargets: boolean;
 }) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -423,13 +446,23 @@ function PoolWindowCard({
       })}
     </View>
   );
+  const efficiencySection = (
+    <UsageWindowEfficiencySection
+      entries={efficiencyEntries}
+      historyState={efficiencyHistoryState}
+      hasTargets={hasEfficiencyTargets}
+      withTopDivider
+    />
+  );
+
   if (wide) {
     return (
       <View className="flex-row items-center gap-6 rounded-[24px] border-continuous bg-grouped-card p-4">
         <View className="w-44 gap-1">{summary}</View>
-        <View className="min-w-0 flex-1 gap-1">
+        <View className="min-w-0 flex-1 gap-2">
           {bar}
           {inlineLabels ? null : legend}
+          {efficiencySection}
         </View>
       </View>
     );
@@ -439,6 +472,7 @@ function PoolWindowCard({
       {summary}
       {bar}
       {legend}
+      {efficiencySection}
     </View>
   );
 }
@@ -454,15 +488,21 @@ export function UsageLimitsSection({
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
 }) {
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    tabActive,
   );
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const driverPairs = useMemo(
+    () => collectDriverEnvironmentPairs(selected, pools),
+    [selected, pools],
+  );
+  const driverHistoryStates = useDriverQuotaHistories(driverPairs, tabActive);
   const quotaSources = collectDisplayQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -520,6 +560,19 @@ export function UsageLimitsSection({
                   pool.driver === "cursor"
                     ? cursorUsageWindowDetails(window.id, pool, m)
                     : undefined;
+                const driverHistoryState = driverHistoryStates.get(pool.driver);
+                const efficiencyEntries = resolvePoolWindowEfficiencies({
+                  presentations: selected,
+                  pool: window,
+                  quotaHistoryByEnvironment:
+                    driverHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
+                  formatAccountLabel: (acc) => accountName(acc, m),
+                });
+                const hasEfficiencyTargets = window.columns.some(
+                  (member) =>
+                    member.window !== null &&
+                    collectScopeTargetsForAccount(selected, member.account).length > 0,
+                );
                 return (
                   <PoolWindowCard
                     key={`${window.kind}:${window.id}`}
@@ -532,6 +585,9 @@ export function UsageLimitsSection({
                     label={details?.label}
                     description={details?.description}
                     wide={wide}
+                    efficiencyEntries={efficiencyEntries}
+                    efficiencyHistoryState={driverHistoryState}
+                    hasEfficiencyTargets={hasEfficiencyTargets}
                   />
                 );
               })}
@@ -618,6 +674,30 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const accountPairs = useMemo(
+    () =>
+      account && pool
+        ? collectDriverEnvironmentPairs(selected, [{ driver: account.driver, windows: [pool] }])
+        : [],
+    [selected, account, pool],
+  );
+  const driverHistoryStates = useDriverQuotaHistories(accountPairs);
+  const accountHistoryState = account ? driverHistoryStates.get(account.driver) : undefined;
+  const accountEfficiencyEntries = useMemo(
+    () =>
+      account && window
+        ? resolveAccountWindowEfficiencies({
+            presentations: selected,
+            account,
+            windowId,
+            quotaHistoryByEnvironment:
+              accountHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
+            formatAccountLabel: (acc) => accountName(acc, m),
+          })
+        : [],
+    [selected, account, window, windowId, accountHistoryState, m],
+  );
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -692,6 +772,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 </Text>
               ) : null}
+              <UsageWindowEfficiencySection
+                entries={accountEfficiencyEntries}
+                historyState={accountHistoryState}
+                hasTargets={accountPairs.length > 0}
+                withTopDivider
+              />
             </View>
             <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">

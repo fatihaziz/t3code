@@ -39,7 +39,7 @@ const AT_RESET_THRESHOLD_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 const DEFAULT_RETENTION_DAYS = 92;
 
-interface IdentityFields {
+export interface IdentityFields {
   readonly email: string | null;
   readonly workspaceId: string | null;
   readonly credentialFingerprint: string | null;
@@ -115,7 +115,7 @@ function normalizeIso(value: string | null | undefined): string | null {
   return ms === null ? null : formatIsoMs(ms);
 }
 
-function normalizeIdentityFields(input: {
+export function normalizeIdentityFields(input: {
   readonly email?: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly credentialFingerprint?: string | undefined;
@@ -127,7 +127,7 @@ function normalizeIdentityFields(input: {
   };
 }
 
-function serializeIdentityFields(fields: IdentityFields): string | null {
+export function serializeIdentityFields(fields: IdentityFields): string | null {
   if (
     fields.email === null &&
     fields.workspaceId === null &&
@@ -138,7 +138,7 @@ function serializeIdentityFields(fields: IdentityFields): string | null {
   return JSON.stringify(fields);
 }
 
-function identitiesConflict(previousJson: string | null, next: IdentityFields): boolean {
+export function identitiesConflict(previousJson: string | null, next: IdentityFields): boolean {
   if (previousJson === null) return false;
   const parsed = decodeIdentityFields(previousJson);
   if (Option.isNone(parsed)) return false;

@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, UsageQuotaHistory } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -20,7 +20,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -43,11 +43,27 @@ import {
 import { useProviderColors } from "./usageColors.ts";
 import { usageProviderKind } from "./usageProviders.ts";
 import {
+  UsageWindowEfficiencySection,
+  useDriverQuotaHistories,
+  type DriverQuotaHistoryState,
+} from "./UsageQuotaEfficiencyBlock.tsx";
+import {
+  collectDriverEnvironmentPairs,
+  collectScopeTargetsForAccount,
+  resolvePoolWindowEfficiencies,
+  type ResolvedPoolEfficiencyEntry,
+} from "./usageCompareState.ts";
+import {
   environmentIdsKey,
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
+
+const EMPTY_HISTORY_MAP: ReadonlyMap<
+  EnvironmentId,
+  { readonly history: UsageQuotaHistory | null }
+> = new Map();
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -161,6 +177,9 @@ function PoolWindowCard(props: {
   readonly environmentIds: readonly string[] | null;
   readonly label?: string | null;
   readonly description?: string;
+  readonly efficiencyEntries: readonly ResolvedPoolEfficiencyEntry[];
+  readonly efficiencyHistoryState: DriverQuotaHistoryState | undefined;
+  readonly hasEfficiencyTargets: boolean;
 }) {
   const { pool, now } = props;
   const theme = useTheme();
@@ -315,6 +334,12 @@ function PoolWindowCard(props: {
           );
         })}
       </View>
+      <UsageWindowEfficiencySection
+        entries={props.efficiencyEntries}
+        historyState={props.efficiencyHistoryState}
+        hasTargets={props.hasEfficiencyTargets}
+        withTopDivider
+      />
     </View>
   );
 }
@@ -346,6 +371,11 @@ export function UsageLimitsSection(props: {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const selected = selectPresentations(presentations, selectedEnvironmentIds);
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const driverPairs = useMemo(
+    () => collectDriverEnvironmentPairs(selected, pools),
+    [selected, pools],
+  );
+  const driverHistoryStates = useDriverQuotaHistories(driverPairs);
   const quotaSources = collectHttpQuotaSources(selected);
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -416,6 +446,19 @@ export function UsageLimitsSection(props: {
           {displayLimitWindows(pool).map((window) => {
             const details =
               pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+            const driverHistoryState = driverHistoryStates.get(pool.driver);
+            const efficiencyEntries = resolvePoolWindowEfficiencies({
+              presentations: selected,
+              pool: window,
+              quotaHistoryByEnvironment:
+                driverHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
+              formatAccountLabel: (acc) => accountName(acc, m),
+            });
+            const hasEfficiencyTargets = window.columns.some(
+              (member) =>
+                member.window !== null &&
+                collectScopeTargetsForAccount(selected, member.account).length > 0,
+            );
             return (
               <PoolWindowCard
                 key={`${window.kind}:${window.id}`}
@@ -427,6 +470,9 @@ export function UsageLimitsSection(props: {
                 }
                 label={details?.label}
                 description={details?.description}
+                efficiencyEntries={efficiencyEntries}
+                efficiencyHistoryState={driverHistoryState}
+                hasEfficiencyTargets={hasEfficiencyTargets}
               />
             );
           })}

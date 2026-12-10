@@ -282,6 +282,7 @@ export function useUsageQuotaHistory(
     readonly scopeTargetKey?: string;
     readonly driver?: ProviderDriverKind;
     readonly includeSnapshots?: boolean;
+    readonly includeTokenEfficiency?: boolean;
     readonly enabled?: boolean;
   },
 ): UsageQuotaHistoryView {
@@ -290,6 +291,9 @@ export function useUsageQuotaHistory(
     ...(options?.scopeTargetKey !== undefined ? { scopeTargetKey: options.scopeTargetKey } : {}),
     ...(options?.driver !== undefined ? { driver: options.driver } : {}),
     includeSnapshots: options?.includeSnapshots ?? false,
+    ...(options?.includeTokenEfficiency !== undefined
+      ? { includeTokenEfficiency: options.includeTokenEfficiency }
+      : {}),
   });
   const environments = useAtomValue(
     enabled ? quotaHistoryByFilterAtom(filterKey) : EMPTY_QUOTA_HISTORY_ATOM,

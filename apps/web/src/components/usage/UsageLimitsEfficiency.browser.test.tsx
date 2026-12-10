@@ -1,0 +1,427 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  type UsageQuotaHistory,
+} from "@t3tools/contracts";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
+import { UsageLimitsPooled } from "./UsageLimitsPooled";
+
+const NOW_MS = Date.parse("2026-08-15T12:00:00.000Z");
+
+function makeClaudeProvider(options: {
+  readonly instanceId: string;
+  readonly email: string;
+  readonly displayName: string;
+  readonly sessionUsedPercent: number;
+  readonly weeklyUsedPercent: number;
+  readonly resetsAt5h?: string | undefined;
+  readonly duration5h?: number | undefined;
+}): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(options.instanceId),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    displayName: options.displayName,
+    enabled: true,
+    installed: true,
+    version: "2.1.0",
+    status: "ready",
+    auth: { status: "authenticated", email: options.email },
+    checkedAt: new Date(NOW_MS).toISOString(),
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: new Date(NOW_MS).toISOString(),
+      windows: [
+        {
+          id: "session",
+          kind: "session",
+          label: "5h Session",
+          usedPercent: options.sessionUsedPercent,
+          ...(options.duration5h !== undefined ? { windowDurationMins: options.duration5h } : {}),
+          ...(options.resetsAt5h !== undefined ? { resetsAt: options.resetsAt5h } : {}),
+        },
+        {
+          id: "weekly",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: options.weeklyUsedPercent,
+          windowDurationMins: 10_080,
+          resetsAt: "2026-08-20T00:00:00.000Z",
+        },
+      ],
+    },
+  };
+}
+
+function makeHistoryStatus(
+  environmentId: EnvironmentId,
+  label: string,
+  history: UsageQuotaHistory | null,
+  isPending = false,
+): EnvironmentQuotaHistoryStatus {
+  return {
+    environmentId,
+    label,
+    canReadDiagnostics: true,
+    isPending,
+    isConnected: true,
+    error: null,
+    history,
+  };
+}
+
+it("renders Estimated M/K tokens per 1%, explanatory tooltip, and completed cycle efficiency in Cycle history", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-desk");
+  const claudeId = ProviderInstanceId.make("claude-main");
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeClaudeProvider({
+              instanceId: "claude-main",
+              email: "user@example.com",
+              displayName: "Claude",
+              sessionUsedPercent: 50,
+              weeklyUsedPercent: 30,
+              resetsAt5h: "2026-08-15T15:00:00.000Z",
+              duration5h: 300,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+  const history: UsageQuotaHistory = {
+    trackingSince: "2026-08-01T00:00:00.000Z",
+    capacityStatus: "unavailable",
+    generatedAt: new Date(NOW_MS).toISOString(),
+    scopes: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        epochId: "epoch-1",
+        identityFingerprint: null,
+        lastAuthStatus: "authenticated",
+        trackingSince: "2026-08-01T00:00:00.000Z",
+        lastObservedAt: "2026-08-15T11:55:00.000Z",
+        capacityStatus: "unavailable",
+      },
+    ],
+    windowEfficiencies: [
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        usedPercent: 50,
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_800_000,
+          tokens: 90_000_000,
+          percentUsed: 50,
+          windowStart: "2026-08-15T10:00:00.000Z",
+          windowEnd: "2026-08-15T12:00:00.000Z",
+        },
+      },
+      {
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "weekly",
+        windowKind: "weekly",
+        windowLabel: "Weekly",
+        resetsAt: "2026-08-20T00:00:00.000Z",
+        windowDurationMins: 10_080,
+        usedPercent: 30,
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 45_200,
+          tokens: 1_356_000,
+          percentUsed: 30,
+          windowStart: "2026-08-13T00:00:00.000Z",
+          windowEnd: "2026-08-15T12:00:00.000Z",
+        },
+      },
+    ],
+    cycles: [
+      {
+        id: 3,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T15:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T10:00:00.000Z",
+        closedAt: null,
+        peakUsedPercent: 50,
+        lastUsedPercent: 50,
+        lastObservedAt: "2026-08-15T11:55:00.000Z",
+        sampleCount: 3,
+        completeness: "complete",
+        msBeforeReset: 3 * 3_600_000 + 5 * 60_000,
+        observationBadgeKind: "lastObserved",
+        observationLabel: "Last observed: 50% (5m ago)",
+        capacityStatus: "unavailable",
+      },
+      {
+        id: 2,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T10:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T05:00:00.000Z",
+        closedAt: "2026-08-15T10:00:00.000Z",
+        peakUsedPercent: 50,
+        lastUsedPercent: 50,
+        lastObservedAt: "2026-08-15T09:50:00.000Z",
+        sampleCount: 4,
+        completeness: "complete",
+        msBeforeReset: 10 * 60_000,
+        observationBadgeKind: "atReset",
+        observationLabel: "At reset",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "estimate",
+          tokensPerPercent: 1_200_000,
+          tokens: 60_000_000,
+          percentUsed: 50,
+          windowStart: "2026-08-15T05:00:00.000Z",
+          windowEnd: "2026-08-15T10:00:00.000Z",
+        },
+      },
+      {
+        id: 1,
+        sourceKind: "provider",
+        scopeTargetKey: `provider:${claudeId}`,
+        accountScopeKey: "epoch-1",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        windowId: "session",
+        windowKind: "session",
+        windowLabel: "5h Session",
+        resetsAt: "2026-08-15T05:00:00.000Z",
+        windowDurationMins: 300,
+        startedAt: "2026-08-15T00:00:00.000Z",
+        closedAt: "2026-08-15T05:00:00.000Z",
+        peakUsedPercent: 25,
+        lastUsedPercent: 25,
+        lastObservedAt: "2026-08-15T04:40:00.000Z",
+        sampleCount: 1,
+        completeness: "partial",
+        msBeforeReset: 20 * 60_000,
+        observationBadgeKind: "lastObserved",
+        observationLabel: "Last observed: 25% (20m before reset)",
+        capacityStatus: "unavailable",
+        tokenEfficiency: {
+          kind: "unavailable",
+          reason: "incomplete_history",
+        },
+      },
+    ],
+    snapshots: [],
+  };
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={new Map([[envId, makeHistoryStatus(envId, "Desk", history)]])}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
+  await expect.element(screen.getByText("~45.2K tokens / 1%")).toBeVisible();
+  expect(screen.getByText("Estimated", { exact: true }).elements()).toHaveLength(2);
+  expect(
+    screen.container.querySelectorAll('[data-slot="quota-efficiency-readout"] svg').length,
+  ).toBeGreaterThanOrEqual(4);
+
+  // Tooltip explains provenance and explicitly excludes capacity inference.
+  await screen.getByRole("button", { name: "How this estimate is calculated" }).first().click();
+  await expect
+    .element(
+      page.getByText(
+        "Tokens recorded by T3 in this window divided by the quota percentage used. Excludes usage outside T3; not a measured quota capacity.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(page.getByText("Recorded in window: 90M across 50% used")).toBeVisible();
+
+  // Expand 5h Cycle history: completed cycles render efficiency (estimate + incomplete unavailable).
+  await screen
+    .getByRole("button", { name: /Cycle history/ })
+    .first()
+    .click();
+  await expect.element(screen.getByText("~1.2M tokens / 1%")).toBeVisible();
+  await expect.element(screen.getByText("Incomplete cycle history")).toBeVisible();
+  await expect.element(screen.getByText("Capacity: Unavailable")).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
+it("renders deliberate loading and Unavailable states without 0 or Infinity, and keeps pooled accounts isolated", async () => {
+  await page.viewport(720, 800);
+  const envId = EnvironmentId.make("env-desk");
+  const aliceId = ProviderInstanceId.make("claude-alice");
+  const bobId = ProviderInstanceId.make("claude-bob");
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeClaudeProvider({
+              instanceId: "claude-alice",
+              email: "alice@work.test",
+              displayName: "Claude Work",
+              sessionUsedPercent: 0.4,
+              weeklyUsedPercent: 40,
+              resetsAt5h: "2026-08-15T15:00:00.000Z",
+              duration5h: 300,
+            }),
+            makeClaudeProvider({
+              instanceId: "claude-bob",
+              email: "bob@personal.test",
+              displayName: "Claude Personal",
+              sessionUsedPercent: 18,
+              weeklyUsedPercent: 20,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+
+  const ui = (status: EnvironmentQuotaHistoryStatus) => (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={new Map([[envId, status]])}
+      />
+    </RegistryContext.Provider>
+  );
+
+  // Loading state first.
+  await using screen = await render(ui(makeHistoryStatus(envId, "Desk", null, true)));
+  expect(screen.getByText("Calculating token rate…").elements().length).toBeGreaterThanOrEqual(2);
+  expect(
+    screen.container.querySelectorAll('[data-slot="quota-efficiency-loading"]').length,
+  ).toBeGreaterThanOrEqual(2);
+
+  // Unavailable and multi-account isolated states.
+  await screen.rerender(
+    ui(
+      makeHistoryStatus(envId, "Desk", {
+        trackingSince: "2026-08-01T00:00:00.000Z",
+        capacityStatus: "unavailable",
+        generatedAt: new Date(NOW_MS).toISOString(),
+        scopes: [],
+        windowEfficiencies: [
+          {
+            sourceKind: "provider",
+            scopeTargetKey: `provider:${aliceId}`,
+            accountScopeKey: "epoch-a",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            windowId: "session",
+            windowKind: "session",
+            windowLabel: "5h Session",
+            resetsAt: "2026-08-15T15:00:00.000Z",
+            windowDurationMins: 300,
+            usedPercent: 0.4,
+            tokenEfficiency: { kind: "unavailable", reason: "below_min_percent" },
+          },
+          {
+            sourceKind: "provider",
+            scopeTargetKey: `provider:${bobId}`,
+            accountScopeKey: "epoch-b",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            windowId: "session",
+            windowKind: "session",
+            windowLabel: "5h Session",
+            resetsAt: null,
+            windowDurationMins: null,
+            usedPercent: 18,
+            tokenEfficiency: { kind: "unavailable", reason: "window_unknown" },
+          },
+          {
+            sourceKind: "provider",
+            scopeTargetKey: `provider:${aliceId}`,
+            accountScopeKey: "epoch-a",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            windowId: "weekly",
+            windowKind: "weekly",
+            windowLabel: "Weekly",
+            resetsAt: "2026-08-20T00:00:00.000Z",
+            windowDurationMins: 10_080,
+            usedPercent: 40,
+            tokenEfficiency: {
+              kind: "estimate",
+              tokensPerPercent: 2_400_000,
+              tokens: 96_000_000,
+              percentUsed: 40,
+              windowStart: "2026-08-13T00:00:00.000Z",
+              windowEnd: "2026-08-15T12:00:00.000Z",
+            },
+          },
+          {
+            sourceKind: "provider",
+            scopeTargetKey: `provider:${bobId}`,
+            accountScopeKey: "epoch-b",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            windowId: "weekly",
+            windowKind: "weekly",
+            windowLabel: "Weekly",
+            resetsAt: "2026-08-20T00:00:00.000Z",
+            windowDurationMins: 10_080,
+            usedPercent: 20,
+            tokenEfficiency: { kind: "unavailable", reason: "usage_outside_t3" },
+          },
+        ],
+        cycles: [],
+        snapshots: [],
+      }),
+    ),
+  );
+
+  await expect.element(screen.getByText("Less than 1% used (too noisy)")).toBeVisible();
+  await expect.element(screen.getByText("Window boundaries unknown")).toBeVisible();
+  await expect.element(screen.getByText("~2.4M tokens / 1%")).toBeVisible();
+  await expect.element(screen.getByText("Usage outside T3 likely")).toBeVisible();
+  expect(screen.getByText("Unavailable", { exact: true }).elements()).toHaveLength(3);
+  expect(screen.getByText("alice@work.test").elements().length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("bob@personal.test").elements().length).toBeGreaterThanOrEqual(2);
+  expect(screen.container.textContent).not.toMatch(/0M tokens|0K tokens|Infinity|NaN|\u2014/);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});

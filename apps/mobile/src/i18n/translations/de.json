@@ -14083,5 +14083,19 @@
   "ff3b06aa7846deab": ["Keine Änderung: ", ["change"]],
   "65f70f2ff840cc9a": ["Gestiegen um ", ["change"]],
   "d9bec36c7e925eab": ["Gesunken um ", ["change"]],
-  "dc1c94f11ed9cf6a": "Vergleichsbasis"
+  "dc1c94f11ed9cf6a": "Vergleichsbasis",
+  "414a679c9b8a3e9f": "Diagnoseberechtigung für die Token-Rate erforderlich.",
+  "ca8a58036072c569": "Token-Rate wird geschätzt…",
+  "2e4bdfb43b1c373f": "Token-Verbrauchsrate",
+  "9b67559901c633b8": "Geschätzt",
+  "5ee4a81f7c41905e": "Von T3 in diesem Zeitfenster erfasste Tokens geteilt durch den genutzten Kontingentanteil. Nutzung außerhalb von T3 ist nicht enthalten; keine gemessene Kontingentkapazität.",
+  "ce306676eb9fbcc5": "Weniger als 1 % genutzt (zu ungenau)",
+  "717c9319bfcc0983": "Zeitfenstergrenzen unbekannt",
+  "6e63e9c93499af99": "Unvollständiger Zyklusverlauf",
+  "fbde368e799eab97": "Token-Aufzeichnungen nicht verfügbar",
+  "68b2042e9949ba8b": "Konto-Identität stimmt nicht überein",
+  "1e341c8655c57475": "Nutzung außerhalb von T3 wahrscheinlich",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M Tokens / 1 %"],
+  "ec517783ab3fafdf": ["~", ["value"], "K Tokens / 1 %"],
+  "043affa91c3c5e12": "Token-Effizienzschätzung erklären"
 }

@@ -492,6 +492,10 @@
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
     },
+    "./usageQuotaEfficiency": {
+      "types": "./src/usageQuotaEfficiency.ts",
+      "import": "./src/usageQuotaEfficiency.ts"
+    },
     "./desktopAppControl": {
       "types": "./src/desktopAppControl.ts",
       "import": "./src/desktopAppControl.ts"

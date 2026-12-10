@@ -1973,6 +1973,7 @@
       }
     ]
   ],
+  "185be770699aa368": "How this estimate is calculated",
   "18600b36873c0a35": "T3 Code home",
   "1860144bdea16f13": "Relay environment listing timed out.",
   "186789c94ac9930b": "Usage: Period: 7 days",
@@ -2462,6 +2463,7 @@
   "1e1c10648a3a7ecb": "This rich text document has too much content to preview.",
   "1e2bc318e2c6a87e": "Happened",
   "1e3375e17e0b0704": "Required",
+  "1e341c8655c57475": "Usage outside T3 likely",
   "1e3cfab852f4e9e7": "Chapter",
   "1e4799a24780496c": "Copy prompt link",
   "1e4cf3ff5b623253": [["pending"], " of ", ["total"], " running"],
@@ -3731,6 +3733,7 @@
   "2dabec80d98ce6b2": ["Split Terminal Horizontally (", ["shortcut"], ")"],
   "2daed4667c7dad3b": "default workspace mode draft local worktree",
   "2dbbedc82a1e6f3b": "Voice transcription was cancelled.",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M tokens / 1%"],
   "2dbf8e827eb27536": "Filter repositories",
   "2dc7537ebf8980d5": "The host refused it. Check that you have write access to the source repository and that the branch has not moved since this page loaded.",
   "2dc9aa6d357cd5bd": "Remove queued message",
@@ -8438,6 +8441,7 @@
   "5edb5dd2581f34f0": "Server deregistered",
   "5ede12d8455e7071": "Earlier work",
   "5ee0a4ddf93a60c6": "Keep",
+  "5ee4a81f7c41905e": "Tokens recorded by T3 in this window divided by the quota percentage used. Excludes usage outside T3; not a measured quota capacity.",
   "5eea4fa67809479c": "Provider setup failed.",
   "5eeb203080dd342c": "Add comment to citation",
   "5eec9a47686ed263": "stopped",
@@ -9305,6 +9309,7 @@
   "68a71b09cb86bb87": "This connection cannot restart the resource monitor.",
   "68a76cecbc1e0b6d": "Add variable",
   "68adbf70a881158a": "Live native counters for the server, providers, terminals, desktop processes, and the monitor itself.",
+  "68b2042e9949ba8b": "Account identity mismatch",
   "68b22e747355ffc4": ["Cloning ", ["name"]],
   "68bbd009a6d1b2d9": "Stopped",
   "68be0490e24fc785": "Approve workflows to run",
@@ -10005,6 +10010,7 @@
     "? Press"
   ],
   "6e63446be265174c": "Open issues",
+  "6e63e9c93499af99": "Incomplete cycle history",
   "6e72b298ef439944": "Use active login",
   "6e7978865df6e703": "Blue",
   "6e7b13e85e075f50": ["Connected to ", ["label"]],
@@ -10239,6 +10245,7 @@
     ]
   ],
   "7174ec78d27b54d4": "More actions for this machine",
+  "717c9319bfcc0983": "Window boundaries unknown",
   "717fd012104018c8": "Archived",
   "71891fc6045ccfaf": "Toggle",
   "7189314b73d9fe61": "Unassigned",
@@ -13972,6 +13979,7 @@
   "9b58ae686ab3c847": "No matching files or folders.",
   "9b6508414d225974": "Standing by",
   "9b670a4e1fb62e4a": "Remove some text or an attachment, then paste again.",
+  "9b67559901c633b8": "Estimated",
   "9b69b797e414b981": ["Could not start sign-in to ", ["agent"], "."],
   "9b71ef8d48c55e91": "Microphone",
   "9b854f5e338441ec": [
@@ -15611,6 +15619,7 @@
   "aca5896600bf173e": "You're currently checked out on another branch.",
   "acb057fb20f6832a": "Gemini API key",
   "acb2dde56f6e0bf1": "Hide",
+  "acc82eba8fbdd1fc": "Calculating token rate…",
   "acceecbca182eb36": "Search checkouts",
   "accf62d0df299c53": "Restore this prompt in the environment that received its files.",
   "acd0b76e854c9b6a": [
@@ -18659,6 +18668,7 @@
       }
     ]
   ],
+  "ce306676eb9fbcc5": "Less than 1% used (too noisy)",
   "ce32588b5e8d5eac": [
     [
       "count",
@@ -21440,6 +21450,7 @@
   "ec3eb511c34cda27": "Expo project",
   "ec4a8e73f4673cde": "Dismiss branch change notice",
   "ec4bf0bce12d6b9c": "Linking...",
+  "ec517783ab3fafdf": ["~", ["value"], "K tokens / 1%"],
   "ec537f9a128255ed": "Snapshot is no longer available.",
   "ec53e7669c2028c5": ["Downloading ", ["percent"], "%"],
   "ec5403735cffbcd4": "Could not start shortcut recording.",
@@ -22762,6 +22773,7 @@
   "fbd8f6c6e68baa18": "The environment was removed.",
   "fbd974b36e2fc16e": "Dark",
   "fbda18083a6279a9": "Mixed. Enter instructions to apply to all selected targets.",
+  "fbde368e799eab97": "Token records unavailable",
   "fbe20b092d5576a2": "Configured",
   "fbe4817d2282af64": ["Open in ", ["app"]],
   "fbeef3b406bf39c9": "Media unavailable",
@@ -22959,6 +22971,7 @@
   "fdf7427f8ae3ab9f": ["Search in ", ["project"]],
   "fdfb7966ab932a7c": "Input needed",
   "fe07417ad744e88c": "Agent access",
+  "fe07ddac53f30869": ["Recorded in window: ", ["tokens"], " across ", ["percent"], "% used"],
   "fe18ba9e7509e759": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in T3 Code until you re-enable WSL.",
   "fe1dd442722d35a9": "Could not read T3 Connect link state.",
   "fe1fbe68bd6d5208": "restarts after the servers",

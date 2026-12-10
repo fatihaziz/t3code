@@ -375,7 +375,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
  * Grok reports each turn once, complete, so real copies are equal. A larger one is a deleted
  * transcript's pre-v17 maximum over turns that shared a prompt id, whichever source it came from.
  */
-function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
+export function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
   const a = held.totals;
   const b = copy.totals;
   const reportedCostUsd =

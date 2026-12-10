@@ -2000,6 +2000,7 @@
       }
     ]
   ],
+  "185be770699aa368": "Comment cette estimation est calculée",
   "18600b36873c0a35": "Accueil T3 Code",
   "1860144bdea16f13": "Délai dépassé pour la liste des environnements du relais.",
   "186789c94ac9930b": "Utilisation : période : 7 jours",
@@ -2503,6 +2504,7 @@
   "1e1c10648a3a7ecb": "Ce document de texte enrichi a trop de contenu pour l’aperçu.",
   "1e2bc318e2c6a87e": "Résultat obtenu",
   "1e3375e17e0b0704": "Requise",
+  "1e341c8655c57475": "Utilisation hors de T3 probable",
   "1e3cfab852f4e9e7": "Chapitre",
   "1e4799a24780496c": "Copier le lien du prompt",
   "1e4cf3ff5b623253": [["pending"], " sur ", ["total"], " en cours"],
@@ -3777,6 +3779,7 @@
   "2dabec80d98ce6b2": ["Diviser le terminal horizontalement (", ["shortcut"], ")"],
   "2daed4667c7dad3b": "espace de travail par défaut mode brouillon local worktree",
   "2dbbedc82a1e6f3b": "La transcription vocale a été annulée.",
+  "2dbcb17b66d1efe8": ["~", ["value"], " M jetons / 1 %"],
   "2dbf8e827eb27536": "Filtrer les dépôts",
   "2dc7537ebf8980d5": "L’hôte a refusé. Vérifiez que vous avez l’accès en écriture au dépôt source et que la branche n’a pas bougé depuis le chargement de cette page.",
   "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
@@ -8570,6 +8573,7 @@
   "5edb5dd2581f34f0": "Serveur désinscrit",
   "5ede12d8455e7071": "Travail antérieur",
   "5ee0a4ddf93a60c6": "Garder",
+  "5ee4a81f7c41905e": "Jetons enregistrés par T3 dans cette fenêtre divisés par le pourcentage de quota utilisé. Exclut l'utilisation hors de T3 ; il ne s'agit pas d'une capacité de quota mesurée.",
   "5eea4fa67809479c": "La configuration du fournisseur a échoué.",
   "5eeb203080dd342c": "Ajouter un commentaire à la citation",
   "5eec9a47686ed263": "arrêtée",
@@ -9453,6 +9457,7 @@
   "68a71b09cb86bb87": "Cette connexion ne peut pas redémarrer le moniteur de ressources.",
   "68a76cecbc1e0b6d": "Ajouter une variable",
   "68adbf70a881158a": "Compteurs natifs en direct pour le serveur, les fournisseurs, les terminaux, les processus de bureau et le moniteur lui-même.",
+  "68b2042e9949ba8b": "Identité du compte incompatible",
   "68b22e747355ffc4": ["Clonage de ", ["name"]],
   "68bbd009a6d1b2d9": "Arrêtée",
   "68be0490e24fc785": "Autoriser l’exécution des workflows",
@@ -10173,6 +10178,7 @@
     " ? Appuyez sur"
   ],
   "6e63446be265174c": "Ouvrir les tickets",
+  "6e63e9c93499af99": "Historique de cycle incomplet",
   "6e72b298ef439944": "Utiliser l’identifiant actif",
   "6e7978865df6e703": "Bleu",
   "6e7b13e85e075f50": ["Connecté à ", ["label"]],
@@ -10415,6 +10421,7 @@
     ]
   ],
   "7174ec78d27b54d4": "Plus d’actions pour cette machine",
+  "717c9319bfcc0983": "Limites de la fenêtre inconnues",
   "717fd012104018c8": "Archivé",
   "71891fc6045ccfaf": "Bascule",
   "7189314b73d9fe61": "Non attribué",
@@ -14203,6 +14210,7 @@
   "9b58ae686ab3c847": "Aucun fichier ni dossier correspondant.",
   "9b6508414d225974": "Standing by",
   "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
+  "9b67559901c633b8": "Estimé",
   "9b69b797e414b981": ["Impossible de lancer la connexion à ", ["agent"], "."],
   "9b71ef8d48c55e91": "Micro",
   "9b854f5e338441ec": [
@@ -15869,6 +15877,7 @@
   "aca5896600bf173e": "Vous êtes actuellement sur une autre branche.",
   "acb057fb20f6832a": "Clé d’API Gemini",
   "acb2dde56f6e0bf1": "Masquer",
+  "acc82eba8fbdd1fc": "Calcul du débit de jetons…",
   "acceecbca182eb36": "Rechercher des checkouts",
   "accf62d0df299c53": "Restaurez ce prompt dans l’environnement qui a reçu ses fichiers.",
   "acd0b76e854c9b6a": [
@@ -18987,6 +18996,7 @@
       }
     ]
   ],
+  "ce306676eb9fbcc5": "Moins de 1 % utilisé (trop imprécis)",
   "ce32588b5e8d5eac": [
     [
       "count",
@@ -21805,6 +21815,7 @@
   "ec3eb511c34cda27": "Projet Expo",
   "ec4a8e73f4673cde": "Ignorer l’avis de changement de branche",
   "ec4bf0bce12d6b9c": "Association...",
+  "ec517783ab3fafdf": ["~", ["value"], " k jetons / 1 %"],
   "ec537f9a128255ed": "L’instantané n’est plus disponible.",
   "ec53e7669c2028c5": ["Téléchargement ", ["percent"], " %"],
   "ec5403735cffbcd4": "Impossible de démarrer l’enregistrement du raccourci.",
@@ -23175,6 +23186,7 @@
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
   "fbd974b36e2fc16e": "Sombre",
   "fbda18083a6279a9": "Mixte. Saisissez des instructions à appliquer à toutes les cibles sélectionnées.",
+  "fbde368e799eab97": "Relevés de jetons indisponibles",
   "fbe20b092d5576a2": "Configuré",
   "fbe4817d2282af64": ["Ouvrir dans ", ["app"]],
   "fbeef3b406bf39c9": "Média indisponible",
@@ -23371,6 +23383,13 @@
   "fdf7427f8ae3ab9f": ["Rechercher dans ", ["project"]],
   "fdfb7966ab932a7c": "Réponse requise",
   "fe07417ad744e88c": "Accès des agents",
+  "fe07ddac53f30869": [
+    "Enregistré dans la fenêtre : ",
+    ["tokens"],
+    " pour ",
+    ["percent"],
+    " % utilisé"
+  ],
   "fe18ba9e7509e759": "Le backend WSL va s’arrêter. Les fils et projets ouverts dans WSL restent en sécurité dans la distribution, mais ils seront indisponibles dans T3 Code jusqu’à ce que vous réactiviez WSL.",
   "fe1dd442722d35a9": "Impossible de lire l’état de l’association T3 Connect.",
   "fe1fbe68bd6d5208": "redémarre après les serveurs",

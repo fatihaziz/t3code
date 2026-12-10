@@ -2448,7 +2448,25 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetUsageQuotaHistory,
       staleTimeMs: 30_000,
       idleTtlMs: USAGE_IDLE_TTL_MS,
-      refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) => {
+          const config = get(configValueAtom(environmentId));
+          return JSON.stringify([
+            get(usageScanSettingsAtom(environmentId)),
+            config?.settings?.usageHistoryRetentionDays ?? null,
+            (config?.providers ?? []).map((provider) => [
+              provider.instanceId,
+              provider.auth.status,
+              provider.usageLimits?.checkedAt ?? null,
+              provider.usageLimits?.unavailable?.reason ?? null,
+            ]),
+            (config?.usageLimitSources ?? []).map((source) => [
+              source.id,
+              source.checkedAt,
+              source.error ?? null,
+            ]),
+          ]);
+        }).pipe(Atom.withLabel(`environment-data:server:usage-quota-trigger:${environmentId}`)),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

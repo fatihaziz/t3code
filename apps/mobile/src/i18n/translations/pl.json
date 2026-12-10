@@ -15134,5 +15134,19 @@
   "ff3b06aa7846deab": ["Bez zmian: ", ["change"]],
   "65f70f2ff840cc9a": ["Wzrost o ", ["change"]],
   "d9bec36c7e925eab": ["Spadek o ", ["change"]],
-  "dc1c94f11ed9cf6a": "Odniesienie"
+  "dc1c94f11ed9cf6a": "Odniesienie",
+  "414a679c9b8a3e9f": "Wymagane uprawnienia diagnostyczne, aby wyświetlić tempo tokenów.",
+  "ca8a58036072c569": "Szacowanie tempa tokenów…",
+  "2e4bdfb43b1c373f": "Tempo zużycia tokenów",
+  "9b67559901c633b8": "Szacunkowo",
+  "5ee4a81f7c41905e": "Tokeny zarejestrowane przez T3 w tym oknie podzielone przez wykorzystany procent limitu. Nie obejmuje użycia poza T3; nie jest zmierzoną pojemnością limitu.",
+  "ce306676eb9fbcc5": "Zużyto poniżej 1% (zbyt mała próbka)",
+  "717c9319bfcc0983": "Nieznane granice okna",
+  "6e63e9c93499af99": "Niepełna historia cyklu",
+  "fbde368e799eab97": "Brak danych o tokenach",
+  "68b2042e9949ba8b": "Niezgodność tożsamości konta",
+  "1e341c8655c57475": "Prawdopodobne użycie poza T3",
+  "2dbcb17b66d1efe8": ["~", ["value"], "M tokenów / 1%"],
+  "ec517783ab3fafdf": ["~", ["value"], "K tokenów / 1%"],
+  "043affa91c3c5e12": "Wyjaśnij szacunek wydajności tokenów"
 }

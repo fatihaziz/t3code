@@ -91,6 +91,8 @@ export interface ProviderUsageScan {
   readonly dir: string;
   readonly volumeId?: string;
   readonly hostId?: string;
+  /** Allowed provider instance IDs that resolve to this scan source, when known. */
+  readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
   readonly status?: UsageSource["status"];
   readonly message?: string;
   readonly files:

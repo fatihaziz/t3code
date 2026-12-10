@@ -14090,5 +14090,19 @@
   "ff3b06aa7846deab": ["Aucun changement : ", ["change"]],
   "65f70f2ff840cc9a": ["En hausse de ", ["change"]],
   "d9bec36c7e925eab": ["En baisse de ", ["change"]],
-  "dc1c94f11ed9cf6a": "Référence"
+  "dc1c94f11ed9cf6a": "Référence",
+  "414a679c9b8a3e9f": "Autorisation de diagnostic requise pour le débit de jetons.",
+  "ca8a58036072c569": "Estimation du débit de jetons…",
+  "2e4bdfb43b1c373f": "Débit de consommation de jetons",
+  "9b67559901c633b8": "Estimé",
+  "5ee4a81f7c41905e": "Jetons enregistrés par T3 dans cette fenêtre divisés par le pourcentage de quota utilisé. Exclut l’utilisation hors T3 ; il ne s’agit pas d’une capacité de quota mesurée.",
+  "ce306676eb9fbcc5": "Moins de 1 % utilisé (trop imprécis)",
+  "717c9319bfcc0983": "Limites de fenêtre inconnues",
+  "6e63e9c93499af99": "Historique de cycle incomplet",
+  "fbde368e799eab97": "Journaux de jetons indisponibles",
+  "68b2042e9949ba8b": "Identité du compte incompatible",
+  "1e341c8655c57475": "Utilisation hors T3 probable",
+  "2dbcb17b66d1efe8": ["~", ["value"], " M jetons / 1 %"],
+  "ec517783ab3fafdf": ["~", ["value"], " K jetons / 1 %"],
+  "043affa91c3c5e12": "Expliquer l’estimation d’efficacité des jetons"
 }

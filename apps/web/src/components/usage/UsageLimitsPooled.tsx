@@ -15,12 +15,14 @@ import {
 } from "@t3tools/shared/usageLimits";
 import type {
   EnvironmentId,
+  QuotaTokenEfficiency,
+  QuotaTokenEfficiencyUnavailableReason,
   ServerProviderUsageWindow,
   UsageDay,
   UsageQuotaCycle,
 } from "@t3tools/contracts";
 import { computeMetricDelta, formatUsageDayInTimeZone } from "@t3tools/shared/usageCompare";
-import { formatDayShort } from "@t3tools/shared/usageFormat";
+import { formatDayShort, formatTokens } from "@t3tools/shared/usageFormat";
 import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -28,8 +30,12 @@ import {
   AlertTriangleIcon,
   ArrowUpRightIcon,
   ChevronDownIcon,
+  CircleSlashIcon,
+  CoinsIcon,
   ExternalLinkIcon,
   HistoryIcon,
+  InfoIcon,
+  LoaderCircleIcon,
   TicketIcon,
 } from "lucide-react";
 import {
@@ -57,17 +63,21 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { OpenAI } from "../Icons";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Skeleton } from "../ui/skeleton";
 import { UsageDeltaBadge } from "./UsageCompareBar";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import {
+  QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatDuration,
+  formatQuotaTokenEfficiencyDisplay,
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
+import { selectWindowTokenEfficiencies } from "@t3tools/shared/usageQuotaEfficiency";
 
 function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -789,6 +799,232 @@ function getClientTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
+function isWarningUnavailableReason(reason: QuotaTokenEfficiencyUnavailableReason): boolean {
+  return (
+    reason === "usage_outside_t3" || reason === "account_mismatch" || reason === "tokens_missing"
+  );
+}
+
+function fallbackWindowEfficiency(
+  window: LimitPoolWindow | ServerProviderUsageWindow,
+): QuotaTokenEfficiency {
+  const hasKnownBounds =
+    "columns" in window
+      ? window.members.some(
+          (member) =>
+            typeof member.window.resetsAt === "string" &&
+            member.window.resetsAt.length > 0 &&
+            typeof member.window.windowDurationMins === "number" &&
+            member.window.windowDurationMins > 0,
+        )
+      : typeof window.resetsAt === "string" &&
+        window.resetsAt.length > 0 &&
+        typeof window.windowDurationMins === "number" &&
+        window.windowDurationMins > 0;
+  if (!hasKnownBounds) {
+    return { kind: "unavailable", reason: "window_unknown" };
+  }
+  if (window.usedPercent < 1) {
+    return { kind: "unavailable", reason: "below_min_percent" };
+  }
+  return { kind: "unavailable", reason: "tokens_missing" };
+}
+
+function QuotaTokenEfficiencyReadout({
+  efficiency,
+  accountLabel,
+  environmentLabel,
+}: {
+  readonly efficiency: QuotaTokenEfficiency;
+  readonly accountLabel?: string | undefined;
+  readonly environmentLabel?: string | undefined;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const m = useMessages();
+  const display = formatQuotaTokenEfficiencyDisplay(efficiency, locale, m);
+
+  return (
+    <div
+      data-slot="quota-efficiency-readout"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+    >
+      {accountLabel ? (
+        <span className="font-medium text-foreground">
+          {accountLabel}
+          {environmentLabel ? ` · ${environmentLabel}` : ""}
+        </span>
+      ) : null}
+      {display.kind === "estimate" && efficiency.kind === "estimate" ? (
+        <>
+          <CoinsIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <Badge variant="secondary" size="sm">
+            {display.label}
+          </Badge>
+          <span className="font-medium text-foreground tabular-nums">{display.valueText}</span>
+        </>
+      ) : (
+        <>
+          {efficiency.kind === "unavailable" && isWarningUnavailableReason(efficiency.reason) ? (
+            <AlertTriangleIcon className="size-3.5 shrink-0 text-warning-foreground" aria-hidden />
+          ) : (
+            <CircleSlashIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          )}
+          <Badge
+            variant={
+              efficiency.kind === "unavailable" && isWarningUnavailableReason(efficiency.reason)
+                ? "warning"
+                : "outline"
+            }
+            size="sm"
+          >
+            {display.label}
+          </Badge>
+          {display.kind === "unavailable" ? (
+            <span className="text-muted-foreground">{display.reasonText}</span>
+          ) : null}
+        </>
+      )}
+      <Popover>
+        <PopoverTrigger
+          openOnHover
+          render={<Button size="icon-micro" variant="ghost-muted" />}
+          aria-label={gt`How this estimate is calculated`}
+        >
+          <InfoIcon aria-hidden />
+        </PopoverTrigger>
+        <PopoverPopup side="top" padding="compact" tooltipStyle>
+          <div className="max-w-xs space-y-1 text-xs">
+            <p className="text-foreground">{display.tooltip}</p>
+            {efficiency.kind === "estimate" ? (
+              <p className="text-muted-foreground tabular-nums">
+                {gt`Recorded in window: ${{ tokens: formatTokens(efficiency.tokens, locale) }} across ${{ percent: formatCompactPercent(efficiency.percentUsed) }}% used`}
+              </p>
+            ) : display.kind === "unavailable" ? (
+              <p className="text-muted-foreground">{display.reasonText}</p>
+            ) : null}
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </div>
+  );
+}
+
+function WindowTokenEfficiencyLoading({
+  accountLabel,
+  environmentLabel,
+}: {
+  readonly accountLabel?: string | undefined;
+  readonly environmentLabel?: string | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <div
+      data-slot="quota-efficiency-loading"
+      role="status"
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+    >
+      {accountLabel ? (
+        <span className="font-medium text-foreground">
+          {accountLabel}
+          {environmentLabel ? ` · ${environmentLabel}` : ""}
+        </span>
+      ) : null}
+      <LoaderCircleIcon className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+      <Badge variant="outline" size="sm">
+        {m(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}
+      </Badge>
+      <Skeleton className="h-3.5 w-24" />
+      <span>{gt`Calculating token rate…`}</span>
+    </div>
+  );
+}
+
+function WindowTokenEfficiencySection({
+  window,
+  targets,
+  quotaHistoryByEnvironment,
+}: {
+  readonly window: LimitPoolWindow | ServerProviderUsageWindow;
+  readonly targets: readonly QuotaScopeTarget[];
+  readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
+}) {
+  const uniqueTargets: QuotaScopeTarget[] = [];
+  const seenTargets = new Set<string>();
+  for (const target of targets) {
+    const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
+    if (seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    uniqueTargets.push(target);
+  }
+  const resolved = selectWindowTokenEfficiencies(uniqueTargets, quotaHistoryByEnvironment);
+  const isTrackedWindow = window.kind === "session" || window.kind === "weekly";
+  if (uniqueTargets.length === 0 || (!isTrackedWindow && resolved.length === 0)) {
+    return null;
+  }
+  const resolvedByKey = new Map(
+    resolved.map((item) => [
+      `${item.environmentId}\0${item.scopeTargetKey}\0${item.windowId}`,
+      item,
+    ]),
+  );
+  const fallback = fallbackWindowEfficiency(window);
+  if (uniqueTargets.length === 1) {
+    const target = uniqueTargets[0]!;
+    const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
+    const match = resolvedByKey.get(key);
+    const pending = quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true;
+    return (
+      <div data-slot="quota-efficiency" className="border-t border-border/40 pt-2.5 md:col-span-2">
+        {match ? (
+          <QuotaTokenEfficiencyReadout efficiency={match.entry.tokenEfficiency} />
+        ) : pending ? (
+          <WindowTokenEfficiencyLoading />
+        ) : (
+          <QuotaTokenEfficiencyReadout efficiency={fallback} />
+        )}
+      </div>
+    );
+  }
+  const distinctEnvs = new Set(uniqueTargets.map((target) => target.environmentId)).size > 1;
+  return (
+    <div
+      data-slot="quota-efficiency"
+      className="flex flex-col gap-1.5 border-t border-border/40 pt-2.5 md:col-span-2"
+    >
+      {uniqueTargets.map((target) => {
+        const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
+        const match = resolvedByKey.get(key);
+        const pending = quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true;
+        const environmentLabel = distinctEnvs ? target.environmentLabel : undefined;
+        if (!match && !isTrackedWindow) return null;
+        return match ? (
+          <QuotaTokenEfficiencyReadout
+            key={key}
+            efficiency={match.entry.tokenEfficiency}
+            accountLabel={target.accountLabel}
+            environmentLabel={environmentLabel}
+          />
+        ) : pending ? (
+          <WindowTokenEfficiencyLoading
+            key={key}
+            accountLabel={target.accountLabel}
+            environmentLabel={environmentLabel}
+          />
+        ) : (
+          <QuotaTokenEfficiencyReadout
+            key={key}
+            efficiency={fallback}
+            accountLabel={target.accountLabel}
+            environmentLabel={environmentLabel}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 function CycleHistoryDisclosure({
   targets,
   quotaHistoryByEnvironment,
@@ -930,58 +1166,77 @@ function CycleHistoryDisclosure({
                                   return gt`Last observed: ${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% (${{ age }})`;
                                 })();
 
+                        const cycleEfficiency: QuotaTokenEfficiency | null =
+                          cycle.tokenEfficiency ??
+                          (cycle.closedAt !== null
+                            ? {
+                                kind: "unavailable",
+                                reason:
+                                  cycle.completeness !== "complete"
+                                    ? "incomplete_history"
+                                    : "tokens_missing",
+                              }
+                            : null);
+
                         return (
                           <div
                             key={cycle.id}
-                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border border-border/50 bg-background/60 px-2.5 py-2 text-xs"
+                            className="flex flex-col gap-1.5 rounded-md border border-border/50 bg-background/60 px-2.5 py-2 text-xs"
                           >
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              <span className="font-medium text-foreground tabular-nums">
-                                {rangeLabel}
-                              </span>
-                              <Badge variant="outline" size="sm">
-                                {cycle.closedAt === null ? gt`Open` : gt`Closed`}
-                              </Badge>
-                              <Badge
-                                variant={
-                                  cycle.completeness === "complete" ? "secondary" : "warning"
-                                }
-                                size="sm"
-                              >
-                                {cycle.completeness === "complete" ? gt`Complete` : gt`Partial`}
-                              </Badge>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 tabular-nums">
-                              <span className="font-medium text-foreground">
-                                {gt`${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% used`}
-                              </span>
-                              {ppDelta ? (
-                                <UsageDeltaBadge
-                                  delta={ppDelta}
-                                  metricLabel={cycle.windowLabel}
-                                  compact
-                                />
-                              ) : null}
-                              <span className="text-2xs text-muted-foreground">
-                                {observedLabel}
-                              </span>
-                              {onViewTokensForCycle ? (
-                                <Button
-                                  size="xs"
-                                  variant="ghost-muted"
-                                  onClick={() =>
-                                    onViewTokensForCycle({
-                                      sinceDay: startDay,
-                                      untilDay: endDay,
-                                    })
+                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <span className="font-medium text-foreground tabular-nums">
+                                  {rangeLabel}
+                                </span>
+                                <Badge variant="outline" size="sm">
+                                  {cycle.closedAt === null ? gt`Open` : gt`Closed`}
+                                </Badge>
+                                <Badge
+                                  variant={
+                                    cycle.completeness === "complete" ? "secondary" : "warning"
                                   }
+                                  size="sm"
                                 >
-                                  <span>{gt`View tokens`}</span>
-                                  <ArrowUpRightIcon className="size-3" aria-hidden />
-                                </Button>
-                              ) : null}
+                                  {cycle.completeness === "complete" ? gt`Complete` : gt`Partial`}
+                                </Badge>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                                <span className="font-medium text-foreground">
+                                  {gt`${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% used`}
+                                </span>
+                                {ppDelta ? (
+                                  <UsageDeltaBadge
+                                    delta={ppDelta}
+                                    metricLabel={cycle.windowLabel}
+                                    compact
+                                  />
+                                ) : null}
+                                <span className="text-2xs text-muted-foreground">
+                                  {observedLabel}
+                                </span>
+                                {onViewTokensForCycle ? (
+                                  <Button
+                                    size="xs"
+                                    variant="ghost-muted"
+                                    onClick={() =>
+                                      onViewTokensForCycle({
+                                        sinceDay: startDay,
+                                        untilDay: endDay,
+                                      })
+                                    }
+                                  >
+                                    <span>{gt`View tokens`}</span>
+                                    <ArrowUpRightIcon className="size-3" aria-hidden />
+                                  </Button>
+                                ) : null}
+                              </div>
                             </div>
+                            {cycleEfficiency !== null ? (
+                              <div className="border-t border-border/40 pt-1.5">
+                                <QuotaTokenEfficiencyReadout efficiency={cycleEfficiency} />
+                              </div>
+                            ) : null}
                           </div>
                         );
                       })}
@@ -1097,6 +1352,13 @@ function LimitWindowCard({
         <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
       ) : null}
       {quotaHistoryByEnvironment !== undefined ? (
+        <WindowTokenEfficiencySection
+          window={window}
+          targets={quotaTargets}
+          quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+        />
+      ) : null}
+      {quotaHistoryByEnvironment !== undefined ? (
         <CycleHistoryDisclosure
           targets={quotaTargets}
           quotaHistoryByEnvironment={quotaHistoryByEnvironment}
@@ -1196,6 +1458,7 @@ export function UsageLimitsPooled({
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const fallbackHistory = useUsageQuotaHistory(null, {
     includeSnapshots: false,
+    includeTokenEfficiency: true,
     enabled: quotaHistoryByEnvironment === undefined,
   });
   const resolvedQuotaHistory = quotaHistoryByEnvironment ?? fallbackHistory.byEnvironment;
