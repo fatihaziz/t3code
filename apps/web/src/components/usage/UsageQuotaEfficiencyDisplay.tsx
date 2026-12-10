@@ -9,7 +9,7 @@ import type {
   UsageQuotaEfficiencyScale,
   UsageQuotaWindowEfficiency,
 } from "@t3tools/contracts";
-import { formatTokens } from "@t3tools/shared/usageFormat";
+import { formatTokens, usageProviderForDriver } from "@t3tools/shared/usageFormat";
 import {
   QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL,
   QUOTA_TOKEN_EFFICIENCY_SO_FAR_LABEL,
@@ -73,10 +73,21 @@ function isModelWarningReason(
 function useQuotaEfficiencyDisplayOptions(): {
   readonly scale: UsageQuotaEfficiencyScale;
   readonly usdToIdrRate: number;
+  readonly subscriptionPricesUsd: Readonly<Record<string, number>>;
 } {
   const scale = useClientSettings((settings) => settings.usageQuotaEfficiencyScale);
   const usdToIdrRate = useClientSettings((settings) => settings.usageUsdToIdrRate);
-  return { scale, usdToIdrRate };
+  const subscriptionPricesUsd = useClientSettings(
+    (settings) => settings.usageSubscriptionPricesUsd,
+  );
+  return { scale, usdToIdrRate, subscriptionPricesUsd };
+}
+
+/** Maps a provider driver to the usage provider key the subscription price table uses. */
+function subscriptionProviderFor(driver: string | null | undefined): string | undefined {
+  return driver === null || driver === undefined
+    ? undefined
+    : (usageProviderForDriver(driver) ?? undefined);
 }
 
 export function QuotaTokenEfficiencyReadout({
@@ -84,17 +95,31 @@ export function QuotaTokenEfficiencyReadout({
   accountLabel,
   environmentLabel,
   isSoFar = false,
+  provider,
+  plan,
+  windowKind,
+  windowDurationMins,
 }: {
   readonly efficiency: QuotaTokenEfficiency;
   readonly accountLabel?: string | undefined;
   readonly environmentLabel?: string | undefined;
   readonly isSoFar?: boolean | undefined;
+  readonly provider?: string | undefined;
+  readonly plan?: string | null | undefined;
+  readonly windowKind?: string | null | undefined;
+  readonly windowDurationMins?: number | null | undefined;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
   const displayOptions = useQuotaEfficiencyDisplayOptions();
-  const display = formatQuotaTokenEfficiencyDisplay(efficiency, locale, m, displayOptions);
+  const display = formatQuotaTokenEfficiencyDisplay(efficiency, locale, m, {
+    ...displayOptions,
+    provider: subscriptionProviderFor(provider),
+    plan,
+    windowKind,
+    windowDurationMins,
+  });
 
   return (
     <div
@@ -119,8 +144,10 @@ export function QuotaTokenEfficiencyReadout({
             </Badge>
           ) : null}
           <span className="font-medium text-foreground tabular-nums">{display.valueText}</span>
-          {display.costText !== null ? (
-            <span className="text-muted-foreground tabular-nums">{`· ${display.costText}`}</span>
+          {display.subscriptionCostText !== null ? (
+            <span className="text-muted-foreground tabular-nums">
+              {`· ${display.subscriptionCostText}`}
+            </span>
           ) : null}
         </>
       ) : (
@@ -165,13 +192,31 @@ export function QuotaTokenEfficiencyReadout({
             ) : null}
             {display.kind === "estimate" ? (
               <>
-                {display.spentText !== null ? (
-                  <p className="text-muted-foreground tabular-nums">
-                    {gt`Spent: ${{ spent: display.spentText }} · ${{ rate: display.rateText }}`}
+                {display.subscriptionSpentText !== null ? (
+                  <>
+                    <p className="text-muted-foreground tabular-nums">
+                      {gt`Subscription spent: ${{ spent: display.subscriptionSpentText }}`}
+                    </p>
+                    {display.subscriptionBasisText !== null ? (
+                      <p className="text-muted-foreground tabular-nums">
+                        {display.subscriptionBasisText}
+                      </p>
+                    ) : null}
+                  </>
+                ) : display.subscriptionIs5hBurst ? (
+                  <p className="text-muted-foreground">
+                    {gt`5h window is a burst cap within your subscription.`}
                   </p>
                 ) : (
-                  <p className="text-muted-foreground tabular-nums">{display.rateText}</p>
+                  <p className="text-muted-foreground">
+                    {gt`Set a monthly subscription price in Settings to see subscription cost.`}
+                  </p>
                 )}
+                {display.apiSpentText !== null ? (
+                  <p className="text-muted-foreground tabular-nums">
+                    {gt`API value in window: ${{ apiSpent: display.apiSpentText }} · ${{ rate: display.rateText }}`}
+                  </p>
+                ) : null}
                 {display.costPartial ? (
                   <p className="text-muted-foreground">
                     {gt`Some usage in this window is unpriced, so the cost shown is a lower bound.`}
@@ -556,12 +601,13 @@ export function ProviderWindowEfficiencyLines({
         const displays = sorted.map((entry) => ({
           entry,
           label: compactWindowPrefix(entry, group.poolLabel, gt, m),
-          display: formatQuotaTokenEfficiencyDisplay(
-            entry.tokenEfficiency,
-            locale,
-            m,
-            displayOptions,
-          ),
+          display: formatQuotaTokenEfficiencyDisplay(entry.tokenEfficiency, locale, m, {
+            ...displayOptions,
+            provider: subscriptionProviderFor(entry.driver),
+            plan: entry.plan,
+            windowKind: entry.windowKind,
+            windowDurationMins: entry.windowDurationMins,
+          }),
         }));
         const hasAnyEstimate = displays.some((item) => item.display.kind === "estimate");
         const firstTooltip = displays[0]!.display.tooltip;
@@ -604,8 +650,11 @@ export function ProviderWindowEfficiencyLines({
                       ? item.display.valueText
                       : `${item.display.label} (${item.display.reasonText})`}
                   </span>
-                  {item.display.kind === "estimate" && item.display.costText !== null ? (
-                    <span className="text-muted-foreground">{item.display.costText}</span>
+                  {item.display.kind === "estimate" &&
+                  item.display.subscriptionCostText !== null ? (
+                    <span className="text-muted-foreground">
+                      {item.display.subscriptionCostText}
+                    </span>
                   ) : null}
                 </span>
               ))}
@@ -631,12 +680,38 @@ export function ProviderWindowEfficiencyLines({
                             : null}
                       </p>
                       {item.display.kind === "estimate" ? (
-                        <p className="text-muted-foreground tabular-nums">
-                          {item.display.spentText !== null
-                            ? gt`Spent: ${{ spent: item.display.spentText }} · ${{ rate: item.display.rateText }}`
-                            : item.display.rateText}
-                          {item.display.costPartial ? gt` · some usage unpriced` : null}
-                        </p>
+                        <div className="space-y-0.5">
+                          {item.display.subscriptionSpentText !== null ? (
+                            <>
+                              <p className="text-muted-foreground tabular-nums">
+                                {gt`Subscription spent: ${{ spent: item.display.subscriptionSpentText }}`}
+                              </p>
+                              {item.display.subscriptionBasisText !== null ? (
+                                <p className="text-muted-foreground tabular-nums">
+                                  {item.display.subscriptionBasisText}
+                                </p>
+                              ) : null}
+                            </>
+                          ) : item.display.subscriptionIs5hBurst ? (
+                            <p className="text-muted-foreground">
+                              {gt`5h window is a burst cap within your subscription.`}
+                            </p>
+                          ) : (
+                            <p className="text-muted-foreground">
+                              {gt`Set a monthly subscription price in Settings to see subscription cost.`}
+                            </p>
+                          )}
+                          {item.display.apiSpentText !== null ? (
+                            <p className="text-muted-foreground tabular-nums">
+                              {gt`API value in window: ${{ apiSpent: item.display.apiSpentText }} · ${{ rate: item.display.rateText }}`}
+                            </p>
+                          ) : null}
+                          {item.display.costPartial ? (
+                            <p className="text-muted-foreground">
+                              {gt`Some usage in this window is unpriced, so the cost shown is a lower bound.`}
+                            </p>
+                          ) : null}
+                        </div>
                       ) : null}
                     </div>
                   ))}
@@ -666,11 +741,18 @@ function ModelWindowPopover({
   const m = useMessages();
   const displayOptions = useQuotaEfficiencyDisplayOptions();
   const providerLabel = PROVIDER_PRESENTATION[provider].label;
+  const withWindow = (entry: QuotaModelWindowEfficiency) => ({
+    ...displayOptions,
+    provider: subscriptionProviderFor(entry.driver),
+    plan: entry.plan,
+    windowKind: entry.windowKind,
+    windowDurationMins: entry.windowDurationMins,
+  });
   const primaryDisplay = formatQuotaModelTokenEfficiencyDisplay(
     primary.tokenEfficiency,
     locale,
     m,
-    displayOptions,
+    withWindow(primary),
   );
 
   return (
@@ -694,19 +776,45 @@ function ModelWindowPopover({
             </p>
           ) : null}
           {primaryDisplay.kind === "estimate" ? (
-            <p className="text-muted-foreground tabular-nums">
-              {primaryDisplay.spentText !== null
-                ? gt`Spent: ${{ spent: primaryDisplay.spentText }} · ${{ rate: primaryDisplay.rateText }}`
-                : primaryDisplay.rateText}
-              {primaryDisplay.costPartial ? gt` · some usage unpriced` : null}
-            </p>
+            <div className="space-y-0.5">
+              {primaryDisplay.subscriptionSpentText !== null ? (
+                <>
+                  <p className="text-muted-foreground tabular-nums">
+                    {gt`Subscription spent: ${{ spent: primaryDisplay.subscriptionSpentText }}`}
+                  </p>
+                  {primaryDisplay.subscriptionBasisText !== null ? (
+                    <p className="text-muted-foreground tabular-nums">
+                      {primaryDisplay.subscriptionBasisText}
+                    </p>
+                  ) : null}
+                </>
+              ) : primaryDisplay.subscriptionIs5hBurst ? (
+                <p className="text-muted-foreground">
+                  {gt`5h window is a burst cap within your subscription.`}
+                </p>
+              ) : (
+                <p className="text-muted-foreground">
+                  {gt`Set a monthly subscription price in Settings to see subscription cost.`}
+                </p>
+              )}
+              {primaryDisplay.apiSpentText !== null ? (
+                <p className="text-muted-foreground tabular-nums">
+                  {gt`API value in window: ${{ apiSpent: primaryDisplay.apiSpentText }} · ${{ rate: primaryDisplay.rateText }}`}
+                </p>
+              ) : null}
+              {primaryDisplay.costPartial ? (
+                <p className="text-muted-foreground">
+                  {gt`Some usage in this window is unpriced, so the cost shown is a lower bound.`}
+                </p>
+              ) : null}
+            </div>
           ) : null}
           {otherWindows.map((other) => {
             const otherDisplay = formatQuotaModelTokenEfficiencyDisplay(
               other.tokenEfficiency,
               locale,
               m,
-              displayOptions,
+              withWindow(other),
             );
             return (
               <p
@@ -772,12 +880,13 @@ export function ModelEfficiencyCell({
     <div className="flex flex-col items-end gap-1">
       {matches.map((match) => {
         const primary = match.entry.primary;
-        const display = formatQuotaModelTokenEfficiencyDisplay(
-          primary.tokenEfficiency,
-          locale,
-          m,
-          displayOptions,
-        );
+        const display = formatQuotaModelTokenEfficiencyDisplay(primary.tokenEfficiency, locale, m, {
+          ...displayOptions,
+          provider: subscriptionProviderFor(primary.driver),
+          plan: primary.plan,
+          windowKind: primary.windowKind,
+          windowDurationMins: primary.windowDurationMins,
+        });
         const envLabel = multipleEnvs
           ? quotaHistoryByEnvironment.get(match.environmentId)?.label
           : undefined;
@@ -884,7 +993,13 @@ export function ModelEfficiencyComparisonCell({
     : matchesB[0];
   const primaryB = matchedB?.entry.primary;
   const displayA = primaryA
-    ? formatQuotaModelTokenEfficiencyDisplay(primaryA.tokenEfficiency, locale, m, displayOptions)
+    ? formatQuotaModelTokenEfficiencyDisplay(primaryA.tokenEfficiency, locale, m, {
+        ...displayOptions,
+        provider: subscriptionProviderFor(primaryA.driver),
+        plan: primaryA.plan,
+        windowKind: primaryA.windowKind,
+        windowDurationMins: primaryA.windowDurationMins,
+      })
     : formatQuotaModelTokenEfficiencyDisplay(
         {
           kind: "unavailable",

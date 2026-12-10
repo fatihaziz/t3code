@@ -1,6 +1,8 @@
 // @effect-diagnostics globalDate:off -- Quota window bounds derive exact UTC instants via DateTime/Date.parse from ISO strings and numeric timestamps.
 import {
   DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  MAX_USAGE_SUBSCRIPTION_PRICE_USD,
+  MIN_USAGE_SUBSCRIPTION_PRICE_USD,
   type EnvironmentId,
   type QuotaModelTokenEfficiency,
   type QuotaTokenEfficiency,
@@ -500,6 +502,163 @@ export function formatQuotaTokensPerPercent(
   }
   const value = formatRoundedTenth(scaledK, locale);
   return { value, unit: "K", text: `~${value}K tokens / ${percentLabel}` };
+}
+
+const MINUTES_PER_DAY = 24 * 60;
+const SUBSCRIPTION_WEEKLY_MIN_MINUTES = 5 * MINUTES_PER_DAY;
+const SUBSCRIPTION_MONTHLY_MIN_MINUTES = 25 * MINUTES_PER_DAY;
+
+/** USD/month prices for plans that are unambiguous from the reported plan string alone. */
+const SUBSCRIPTION_PLAN_PRICES_USD: Readonly<
+  Record<string, ReadonlyArray<{ readonly match: string; readonly monthlyUsd: number }>>
+> = {
+  antigravity: [
+    { match: "ultra", monthlyUsd: 250 },
+    { match: "pro", monthlyUsd: 20 },
+  ],
+  codex: [
+    { match: "pro", monthlyUsd: 200 },
+    { match: "plus", monthlyUsd: 20 },
+    { match: "team", monthlyUsd: 30 },
+    { match: "business", monthlyUsd: 30 },
+    { match: "go", monthlyUsd: 8 },
+  ],
+  claude: [
+    { match: "max 20x", monthlyUsd: 200 },
+    { match: "max", monthlyUsd: 100 },
+    { match: "pro", monthlyUsd: 20 },
+  ],
+  cursor: [
+    { match: "ultra", monthlyUsd: 200 },
+    { match: "pro plus", monthlyUsd: 60 },
+    { match: "pro", monthlyUsd: 20 },
+  ],
+};
+
+const SUBSCRIPTION_PROVIDER_ALIASES: Readonly<Record<string, string>> = {
+  claudeagent: "claude",
+  "claude-agent": "claude",
+  "claude-code": "claude",
+  "codex-cli": "codex",
+  "cursor-cli": "cursor",
+  "antigravity-cli": "antigravity",
+};
+
+/** @public */
+export interface SubscriptionPriceResolution {
+  readonly monthlyUsd: number;
+  readonly source: "override" | "auto";
+  readonly planLabel: string | null;
+}
+
+function normalizeSubscriptionProvider(provider: string): string {
+  const key = provider.trim().toLowerCase();
+  return SUBSCRIPTION_PROVIDER_ALIASES[key] ?? key;
+}
+
+/** Lowercases the plan and normalizes `Pro+`, `Max_20x`, `Pro-Plus` to one spaced form. */
+function normalizeSubscriptionPlan(plan: string | null | undefined): string | null {
+  if (typeof plan !== "string") return null;
+  const trimmed = plan.trim();
+  if (trimmed.length === 0) return null;
+  return trimmed.toLowerCase().replace(/\+/g, " plus ").replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+}
+
+function isValidSubscriptionPriceUsd(value: number | undefined): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= MIN_USAGE_SUBSCRIPTION_PRICE_USD &&
+    value <= MAX_USAGE_SUBSCRIPTION_PRICE_USD
+  );
+}
+
+/**
+ * Resolves the flat subscription price per month: an explicit per-provider override wins, then an
+ * unambiguous plan match. Unknown plans return null so a price is never fabricated.
+ * @public
+ */
+export function resolveSubscriptionMonthlyPriceUsd(input: {
+  readonly provider: string;
+  readonly plan?: string | null | undefined;
+  readonly overrides?: Readonly<Record<string, number>> | undefined;
+}): SubscriptionPriceResolution | null {
+  const trimmedPlan = typeof input.plan === "string" ? input.plan.trim() : "";
+  const planLabel = trimmedPlan.length === 0 ? null : trimmedPlan;
+  const override = input.overrides?.[input.provider];
+  if (isValidSubscriptionPriceUsd(override)) {
+    return { monthlyUsd: override, source: "override", planLabel };
+  }
+  const plan = normalizeSubscriptionPlan(input.plan);
+  if (plan === null) return null;
+  const prices = SUBSCRIPTION_PLAN_PRICES_USD[normalizeSubscriptionProvider(input.provider)];
+  if (prices === undefined) return null;
+  for (const entry of prices) {
+    if (plan.includes(entry.match)) {
+      return { monthlyUsd: entry.monthlyUsd, source: "auto", planLabel };
+    }
+  }
+  return null;
+}
+
+/** @public */
+export interface SubscriptionWindowCost {
+  readonly monthlyUsd: number;
+  readonly periodKind: "monthly" | "weekly";
+  readonly divisorLabel: "monthly" | "weekly";
+  readonly windowBudgetUsd: number;
+  readonly costUsdAtScale: number;
+  readonly costIdrAtScale: number;
+  readonly spentUsd: number;
+  readonly spentIdr: number;
+}
+
+/**
+ * Prorates a flat monthly subscription over the quota window that percentUsed belongs to.
+ * A window shorter than 5 days is a burst cap inside the paid cycle, not an extra charge, so it
+ * returns null and the readout must not invent a per-window price.
+ * @public
+ */
+export function computeSubscriptionWindowCost(input: {
+  readonly monthlyUsd: number;
+  readonly windowKind?: string | null | undefined;
+  readonly windowDurationMins?: number | null | undefined;
+  readonly percentUsed: number;
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly usdToIdrRate: number;
+}): SubscriptionWindowCost | null {
+  if (!Number.isFinite(input.monthlyUsd) || input.monthlyUsd <= 0) return null;
+  if (!Number.isFinite(input.usdToIdrRate) || input.usdToIdrRate <= 0) return null;
+  const durationMins =
+    typeof input.windowDurationMins === "number" && Number.isFinite(input.windowDurationMins)
+      ? input.windowDurationMins
+      : 0;
+  const isMonthly =
+    input.windowKind === "monthly" || durationMins >= SUBSCRIPTION_MONTHLY_MIN_MINUTES;
+  const isWeekly =
+    !isMonthly &&
+    (input.windowKind === "weekly" ||
+      (durationMins >= SUBSCRIPTION_WEEKLY_MIN_MINUTES &&
+        durationMins < SUBSCRIPTION_MONTHLY_MIN_MINUTES));
+  if (!isMonthly && !isWeekly) return null;
+  const periodKind = isMonthly ? "monthly" : "weekly";
+  const windowBudgetUsd = periodKind === "monthly" ? input.monthlyUsd : input.monthlyUsd / 4;
+  const costUsdAtScale =
+    input.scale === "per_100_percent" ? windowBudgetUsd : windowBudgetUsd / 100;
+  const clampedPercent = Number.isFinite(input.percentUsed)
+    ? Math.max(0, Math.min(100, input.percentUsed))
+    : 0;
+  const spentUsd = windowBudgetUsd * (clampedPercent / 100);
+  return {
+    monthlyUsd: input.monthlyUsd,
+    periodKind,
+    divisorLabel: periodKind,
+    windowBudgetUsd,
+    costUsdAtScale,
+    costIdrAtScale: costUsdAtScale * input.usdToIdrRate,
+    spentUsd,
+    spentIdr: spentUsd * input.usdToIdrRate,
+  };
 }
 
 /**

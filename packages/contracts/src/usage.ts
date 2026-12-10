@@ -338,6 +338,8 @@ export const QuotaModelWindowEfficiency = Schema.Struct({
   windowKind: ServerProviderUsageWindow.fields.kind,
   windowLabel: TrimmedNonEmptyString,
   windowDurationMins: Schema.NullOr(Schema.Number),
+  /** Plan string the account reported, used to auto-detect the subscription price. */
+  plan: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   tokenEfficiency: QuotaModelTokenEfficiency,
   poolEfficiency: Schema.optional(QuotaTokenEfficiency),
 });
@@ -361,6 +363,8 @@ export const UsageQuotaWindowEfficiency = Schema.Struct({
   windowLabel: TrimmedNonEmptyString,
   resetsAt: Schema.NullOr(IsoDateTime),
   windowDurationMins: Schema.NullOr(Schema.Number),
+  /** Plan string the account reported, used to auto-detect the subscription price. */
+  plan: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   usedPercent: Schema.Number,
   tokenEfficiency: QuotaTokenEfficiency,
   comparison: Schema.optional(QuotaTokenEfficiencyComparison),

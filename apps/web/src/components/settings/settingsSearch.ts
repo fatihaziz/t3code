@@ -859,6 +859,16 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usd idr rupiah exchange rate currency convert cost dollars usage quota")],
   },
   {
+    id: "usage-subscription-prices",
+    title: msg("Monthly subscription prices"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "subscription monthly price plan usd idr antigravity codex claude cursor opencode usage quota",
+      ),
+    ],
+  },
+  {
     id: "response-streaming",
     title: msg("Response streaming"),
     to: "/settings/threads",

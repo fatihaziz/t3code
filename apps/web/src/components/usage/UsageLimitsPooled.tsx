@@ -1000,6 +1000,10 @@ function WindowTokenEfficiencySection({
             <QuotaTokenEfficiencyReadout
               efficiency={match.entry.tokenEfficiency}
               isSoFar={match.entry.tokenEfficiency.kind === "estimate"}
+              provider={match.entry.driver}
+              plan={match.entry.plan}
+              windowKind={match.entry.windowKind}
+              windowDurationMins={match.entry.windowDurationMins}
             />
             {cardComparison ? (
               <QuotaTokenEfficiencyComparisonReadout comparison={cardComparison} />
@@ -1034,6 +1038,10 @@ function WindowTokenEfficiencySection({
               accountLabel={target.accountLabel}
               environmentLabel={environmentLabel}
               isSoFar={match.entry.tokenEfficiency.kind === "estimate"}
+              provider={match.entry.driver}
+              plan={match.entry.plan}
+              windowKind={match.entry.windowKind}
+              windowDurationMins={match.entry.windowDurationMins}
             />
             {cardComparison ? (
               <QuotaTokenEfficiencyComparisonReadout comparison={cardComparison} />
@@ -1299,6 +1307,10 @@ function CycleHistoryDisclosure({
                                   isSoFar={
                                     cycle.closedAt === null && cycleEfficiency.kind === "estimate"
                                   }
+                                  provider={cycle.driver}
+                                  plan={entry.liveWindowEfficiency?.plan}
+                                  windowKind={cycle.windowKind}
+                                  windowDurationMins={cycle.windowDurationMins}
                                 />
                                 {showCycleComparison ? (
                                   <QuotaTokenEfficiencyComparisonReadout

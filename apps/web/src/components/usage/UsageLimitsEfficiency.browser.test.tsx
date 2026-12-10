@@ -65,6 +65,123 @@ function makeClaudeProvider(options: {
   };
 }
 
+function makeCodexProvider(options: {
+  readonly instanceId: string;
+  readonly email: string;
+  readonly displayName: string;
+  readonly sessionUsedPercent: number;
+  readonly weeklyUsedPercent?: number | undefined;
+}): ServerProvider {
+  const windows = [
+    {
+      id: "primary",
+      kind: "session" as const,
+      label: "5h Session",
+      usedPercent: options.sessionUsedPercent,
+      windowDurationMins: 300,
+      resetsAt: "2026-08-15T15:00:00.000Z",
+    },
+    ...(options.weeklyUsedPercent === undefined
+      ? []
+      : [
+          {
+            id: "secondary",
+            kind: "weekly" as const,
+            label: "Weekly",
+            usedPercent: options.weeklyUsedPercent,
+            windowDurationMins: 10_080,
+            resetsAt: "2026-08-20T00:00:00.000Z",
+          },
+        ]),
+  ];
+  return {
+    instanceId: ProviderInstanceId.make(options.instanceId),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: options.displayName,
+    enabled: true,
+    installed: true,
+    version: "0.50.0",
+    status: "ready",
+    auth: { status: "authenticated", email: options.email },
+    checkedAt: new Date(NOW_MS).toISOString(),
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: new Date(NOW_MS).toISOString(),
+      windows,
+    },
+  };
+}
+
+function makeCodexHistory(options: {
+  readonly codexId: ProviderInstanceId;
+  readonly plan: string;
+  readonly sessionUsedPercent: number;
+  readonly weeklyUsedPercent?: number | undefined;
+}): UsageQuotaHistory {
+  const windows: Array<NonNullable<UsageQuotaHistory["windowEfficiencies"]>[number]> = [
+    {
+      sourceKind: "provider",
+      scopeTargetKey: `provider:${options.codexId}`,
+      accountScopeKey: "epoch-codex",
+      driver: ProviderDriverKind.make("codex"),
+      windowId: "primary",
+      windowKind: "session",
+      windowLabel: "5h Session",
+      resetsAt: "2026-08-15T15:00:00.000Z",
+      windowDurationMins: 300,
+      plan: options.plan,
+      usedPercent: options.sessionUsedPercent,
+      tokenEfficiency: {
+        kind: "estimate",
+        tokensPerPercent: 1_800_000,
+        tokens: 90_000_000,
+        percentUsed: options.sessionUsedPercent,
+        windowStart: "2026-08-15T10:00:00.000Z",
+        windowEnd: "2026-08-15T12:00:00.000Z",
+        costUsd: 85.2,
+        costUsdPerPercent: 1.42,
+        costPartial: true,
+      },
+    },
+  ];
+  if (options.weeklyUsedPercent !== undefined) {
+    windows.push({
+      sourceKind: "provider",
+      scopeTargetKey: `provider:${options.codexId}`,
+      accountScopeKey: "epoch-codex",
+      driver: ProviderDriverKind.make("codex"),
+      windowId: "secondary",
+      windowKind: "weekly",
+      windowLabel: "Weekly",
+      resetsAt: "2026-08-20T00:00:00.000Z",
+      windowDurationMins: 10_080,
+      plan: options.plan,
+      usedPercent: options.weeklyUsedPercent,
+      tokenEfficiency: {
+        kind: "estimate",
+        tokensPerPercent: 2_400_000,
+        tokens: 120_000_000,
+        percentUsed: options.weeklyUsedPercent,
+        windowStart: "2026-08-13T00:00:00.000Z",
+        windowEnd: "2026-08-15T12:00:00.000Z",
+        costUsd: 85.2,
+        costUsdPerPercent: 1.42,
+      },
+    });
+  }
+  return {
+    trackingSince: "2026-08-01T00:00:00.000Z",
+    capacityStatus: "unavailable",
+    generatedAt: new Date(NOW_MS).toISOString(),
+    scopes: [],
+    windowEfficiencies: windows,
+    cycles: [],
+    snapshots: [],
+  };
+}
+
 function makeHistoryStatus(
   environmentId: EnvironmentId,
   label: string,
@@ -898,13 +1015,18 @@ it("renders USD and IDR cost beside the token estimate, spent amount and rate in
   );
 
   await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
-  await expect.element(screen.getByText("· ~$1.42 (Rp 26.8K)")).toBeVisible();
   await expect.element(screen.getByText("~2.4M tokens / 1%")).toBeVisible();
-  expect(screen.container.textContent).not.toMatch(/\$0(\.00)?\s*\(Rp 0\)/);
+  // No plan and a 5h burst window: never fabricate a subscription price inline.
+  expect(screen.container.textContent).not.toContain("(Rp");
 
   await screen.getByRole("button", { name: "How this estimate is calculated" }).first().click();
   await expect
-    .element(page.getByText(/Spent: \$85\.20 \(Rp 1\.61M\) · \$1 = Rp 18,900/))
+    .element(
+      page.getByText("Set a monthly subscription price in Settings to see subscription cost."),
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/API value in window: \$85\.20 \(Rp 1\.61M\) · \$1 = Rp 18,900/))
     .toBeVisible();
   await expect
     .element(
@@ -913,7 +1035,7 @@ it("renders USD and IDR cost beside the token estimate, spent amount and rate in
     .toBeVisible();
 });
 
-it("reads tokens and cost per 100% of the window at a custom USD to IDR rate", async () => {
+it("reads tokens per 100% of the window at a custom USD to IDR rate and prorates the override", async () => {
   await page.viewport(1280, 800);
   const envId = EnvironmentId.make("env-cost-scale");
   const claudeId = ProviderInstanceId.make("claude-cost-scale");
@@ -921,6 +1043,7 @@ it("reads tokens and cost per 100% of the window at a custom USD to IDR rate", a
     ...DEFAULT_CLIENT_SETTINGS,
     usageQuotaEfficiencyScale: "per_100_percent",
     usageUsdToIdrRate: 17_000,
+    usageSubscriptionPricesUsd: { claude: 200 },
   });
   const presentations = costScreen(envId, claudeId);
 
@@ -938,8 +1061,195 @@ it("reads tokens and cost per 100% of the window at a custom USD to IDR rate", a
 
   await expect.element(screen.getByText("~180M tokens / 100%")).toBeVisible();
   await expect.element(screen.getByText("~240M tokens / 100%")).toBeVisible();
-  await expect.element(screen.getByText("· ~$142.00 (Rp 2.41M)")).toBeVisible();
+  // $200/mo override prorated to a weekly window: $50 for 100% of the window.
+  await expect.element(screen.getByText("· ~$50.00 (Rp 850K)")).toBeVisible();
 
   await screen.getByRole("button", { name: "How this estimate is calculated" }).first().click();
   await expect.element(page.getByText(/\$1 = Rp 17,000/)).toBeVisible();
+});
+
+it("prorates an auto-detected weekly subscription beside the estimate and keeps API value for ROI", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-sub");
+  const codexId = ProviderInstanceId.make("codex-sub");
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeCodexProvider({
+              instanceId: "codex-sub",
+              email: "sub@example.com",
+              displayName: "Codex",
+              sessionUsedPercent: 50,
+              weeklyUsedPercent: 50,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={
+          new Map([
+            [
+              envId,
+              makeHistoryStatus(
+                envId,
+                "Desk",
+                makeCodexHistory({
+                  codexId,
+                  plan: "Pro",
+                  sessionUsedPercent: 50,
+                  weeklyUsedPercent: 50,
+                }),
+              ),
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
+  await expect.element(screen.getByText("~2.4M tokens / 1%")).toBeVisible();
+  // Pro auto-detects $200/mo, prorated to $50/wk: $0.50 per 1%.
+  await expect.element(screen.getByText("· ~$0.50 (Rp 9.45K)")).toBeVisible();
+
+  await screen.getByRole("button", { name: "How this estimate is calculated" }).nth(1).click();
+  await expect.element(page.getByText("Subscription spent: $25.00 (Rp 473K)")).toBeVisible();
+  await expect.element(page.getByText("$200.00/mo ÷ 4 · auto (Pro)")).toBeVisible();
+  await expect
+    .element(page.getByText(/API value in window: \$85\.20 \(Rp 1\.61M\) · \$1 = Rp 18,900/))
+    .toBeVisible();
+});
+
+it("omits inline subscription cost for a 5h burst window and explains the burst cap", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-burst");
+  const codexId = ProviderInstanceId.make("codex-burst");
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeCodexProvider({
+              instanceId: "codex-burst",
+              email: "burst@example.com",
+              displayName: "Codex",
+              sessionUsedPercent: 50,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={
+          new Map([
+            [
+              envId,
+              makeHistoryStatus(
+                envId,
+                "Desk",
+                makeCodexHistory({ codexId, plan: "Pro", sessionUsedPercent: 50 }),
+              ),
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("(Rp");
+  expect(screen.container.textContent).not.toContain("$0.00");
+
+  await screen.getByRole("button", { name: "How this estimate is calculated" }).first().click();
+  await expect
+    .element(page.getByText("5h window is a burst cap within your subscription."))
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText("Set a monthly subscription price in Settings to see subscription cost."),
+    )
+    .not.toBeInTheDocument();
+});
+
+it("lets a provider price override the auto-detected plan price", async () => {
+  await page.viewport(1280, 800);
+  const envId = EnvironmentId.make("env-override");
+  const codexId = ProviderInstanceId.make("codex-override");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    usageSubscriptionPricesUsd: { codex: 100 },
+  });
+  const presentations = new Map([
+    [
+      envId,
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: {
+          providers: [
+            makeCodexProvider({
+              instanceId: "codex-override",
+              email: "override@example.com",
+              displayName: "Codex",
+              sessionUsedPercent: 10,
+              weeklyUsedPercent: 50,
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={NOW_MS}
+        quotaHistoryByEnvironment={
+          new Map([
+            [
+              envId,
+              makeHistoryStatus(
+                envId,
+                "Desk",
+                makeCodexHistory({
+                  codexId,
+                  plan: "Pro",
+                  sessionUsedPercent: 10,
+                  weeklyUsedPercent: 50,
+                }),
+              ),
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  // $100 override beats the auto-detected $200 Pro price: $25/wk, $0.25 per 1%.
+  await expect.element(screen.getByText("· ~$0.25 (Rp 4.73K)")).toBeVisible();
+
+  await screen.getByRole("button", { name: "How this estimate is calculated" }).nth(1).click();
+  await expect.element(page.getByText("$100.00/mo ÷ 4 · custom")).toBeVisible();
+  await expect.element(page.getByText("Subscription spent: $12.50 (Rp 236K)")).toBeVisible();
 });

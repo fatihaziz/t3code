@@ -5,10 +5,12 @@ import {
   compareQuotaTokenEfficiency,
   computeModelQuotaTokenEfficiency,
   computeQuotaTokenEfficiency,
+  computeSubscriptionWindowCost,
   doesQuotaWindowMatchModel,
   formatQuotaTokensPerPercent,
   QUOTA_MODEL_PURITY_THRESHOLD,
   resolveQuotaWindowBounds,
+  resolveSubscriptionMonthlyPriceUsd,
   selectModelTokenEfficiency,
   selectProviderWindowEfficiencies,
   selectWindowTokenEfficiencies,
@@ -30,6 +32,299 @@ import {
 } from "./usageLimitsCopy.ts";
 
 describe("usageQuotaEfficiency", () => {
+  it("resolves flat subscription prices from overrides first, then unambiguous plans only", () => {
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({ provider: "antigravity", plan: "Google AI Ultra" }),
+    ).toEqual({ monthlyUsd: 250, source: "auto", planLabel: "Google AI Ultra" });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "antigravity", plan: "Pro" })).toEqual({
+      monthlyUsd: 20,
+      source: "auto",
+      planLabel: "Pro",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "ChatGPT Pro" })).toEqual({
+      monthlyUsd: 200,
+      source: "auto",
+      planLabel: "ChatGPT Pro",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "Plus" })).toEqual({
+      monthlyUsd: 20,
+      source: "auto",
+      planLabel: "Plus",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "Team" })).toEqual({
+      monthlyUsd: 30,
+      source: "auto",
+      planLabel: "Team",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "Business" })).toEqual({
+      monthlyUsd: 30,
+      source: "auto",
+      planLabel: "Business",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "Go" })).toEqual({
+      monthlyUsd: 8,
+      source: "auto",
+      planLabel: "Go",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "claude", plan: "Max 20x" })).toEqual({
+      monthlyUsd: 200,
+      source: "auto",
+      planLabel: "Max 20x",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "claude", plan: "Max_20x" })).toEqual({
+      monthlyUsd: 200,
+      source: "auto",
+      planLabel: "Max_20x",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "claude", plan: "Max" })).toEqual({
+      monthlyUsd: 100,
+      source: "auto",
+      planLabel: "Max",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "claude", plan: "Pro" })).toEqual({
+      monthlyUsd: 20,
+      source: "auto",
+      planLabel: "Pro",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "cursor", plan: "Ultra" })).toEqual({
+      monthlyUsd: 200,
+      source: "auto",
+      planLabel: "Ultra",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "cursor", plan: "Pro+" })).toEqual({
+      monthlyUsd: 60,
+      source: "auto",
+      planLabel: "Pro+",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "cursor", plan: "Pro Plus" })).toEqual({
+      monthlyUsd: 60,
+      source: "auto",
+      planLabel: "Pro Plus",
+    });
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "cursor", plan: "Pro" })).toEqual({
+      monthlyUsd: 20,
+      source: "auto",
+      planLabel: "Pro",
+    });
+    // Never fabricate a price for free, enterprise, API, unknown, or missing plans.
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "Free" })).toBeNull();
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({ provider: "claude", plan: "Enterprise" }),
+    ).toBeNull();
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "API" })).toBeNull();
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex" })).toBeNull();
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "  " })).toBeNull();
+    expect(resolveSubscriptionMonthlyPriceUsd({ provider: "opencode", plan: "Pro" })).toBeNull();
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({ provider: "codex", plan: "Pro", overrides: {} }),
+    ).toEqual({ monthlyUsd: 200, source: "auto", planLabel: "Pro" });
+    // An override wins over plan auto-detection and applies to unknown plans too.
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({
+        provider: "codex",
+        plan: "Pro",
+        overrides: { codex: 15 },
+      }),
+    ).toEqual({ monthlyUsd: 15, source: "override", planLabel: "Pro" });
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({
+        provider: "opencode",
+        plan: "Free",
+        overrides: { opencode: 12.5 },
+      }),
+    ).toEqual({ monthlyUsd: 12.5, source: "override", planLabel: "Free" });
+    // Out-of-range or non-finite overrides never apply.
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({
+        provider: "codex",
+        plan: "Pro",
+        overrides: { codex: 0 },
+      }),
+    ).toEqual({ monthlyUsd: 200, source: "auto", planLabel: "Pro" });
+    expect(
+      resolveSubscriptionMonthlyPriceUsd({
+        provider: "codex",
+        plan: "Pro",
+        overrides: { codex: Number.POSITIVE_INFINITY },
+      }),
+    ).toEqual({ monthlyUsd: 200, source: "auto", planLabel: "Pro" });
+  });
+
+  it("prorates weekly as monthly / 4, monthly as monthly, and refuses burst windows", () => {
+    expect(
+      computeSubscriptionWindowCost({
+        monthlyUsd: 250,
+        windowKind: "monthly",
+        windowDurationMins: 43_200,
+        percentUsed: 50,
+        scale: "per_1_percent",
+        usdToIdrRate: 16_500,
+      }),
+    ).toEqual({
+      monthlyUsd: 250,
+      periodKind: "monthly",
+      divisorLabel: "monthly",
+      windowBudgetUsd: 250,
+      costUsdAtScale: 2.5,
+      costIdrAtScale: 41_250,
+      spentUsd: 125,
+      spentIdr: 2_062_500,
+    });
+    const weekly = computeSubscriptionWindowCost({
+      monthlyUsd: 250,
+      windowKind: "weekly",
+      windowDurationMins: 10_080,
+      percentUsed: 15,
+      scale: "per_100_percent",
+      usdToIdrRate: 16_500,
+    });
+    expect(weekly).toEqual({
+      monthlyUsd: 250,
+      periodKind: "weekly",
+      divisorLabel: "weekly",
+      windowBudgetUsd: 62.5,
+      costUsdAtScale: 62.5,
+      costIdrAtScale: 1_031_250,
+      spentUsd: 9.375,
+      spentIdr: 154_687.5,
+    });
+    // Duration alone decides when the window kind is generic.
+    expect(
+      computeSubscriptionWindowCost({
+        monthlyUsd: 200,
+        windowKind: "other",
+        windowDurationMins: 10_080,
+        percentUsed: 100,
+        scale: "per_1_percent",
+        usdToIdrRate: 18_900,
+      })?.periodKind,
+    ).toBe("weekly");
+    expect(
+      computeSubscriptionWindowCost({
+        monthlyUsd: 200,
+        windowKind: "other",
+        windowDurationMins: 43_200,
+        percentUsed: 1,
+        scale: "per_1_percent",
+        usdToIdrRate: 18_900,
+      })?.periodKind,
+    ).toBe("monthly");
+    // A 5h session is a burst cap inside the subscription, not an extra charge.
+    expect(
+      computeSubscriptionWindowCost({
+        monthlyUsd: 200,
+        windowKind: "session",
+        windowDurationMins: 300,
+        percentUsed: 40,
+        scale: "per_1_percent",
+        usdToIdrRate: 18_900,
+      }),
+    ).toBeNull();
+  });
+
+  it("shows the prorated subscription cost beside the estimate and keeps API value apart", () => {
+    const efficiency = {
+      kind: "estimate" as const,
+      tokensPerPercent: 1_800_000,
+      tokens: 18_000_000,
+      percentUsed: 30,
+      windowStart: "2026-12-10T05:00:00.000Z",
+      windowEnd: "2026-12-10T09:00:00.000Z",
+      costUsd: 100,
+      costUsdPerPercent: 1,
+    };
+    const weekly = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      provider: "codex",
+      plan: "Pro",
+      windowKind: "weekly",
+      windowDurationMins: 10_080,
+      scale: "per_1_percent",
+      usdToIdrRate: 20_000,
+    });
+    expect(weekly).toMatchObject({
+      costText: "~$0.50 (Rp 10K)",
+      spentText: "$15.00 (Rp 300K)",
+      subscriptionCostText: "~$0.50 (Rp 10K)",
+      subscriptionSpentText: "$15.00 (Rp 300K)",
+      subscriptionBasisText: "$200.00/mo ÷ 4 · auto (Pro)",
+      subscriptionIs5hBurst: false,
+      apiCostText: "~$1.00 (Rp 20K)",
+      apiSpentText: "$100.00 (Rp 2M)",
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        provider: "codex",
+        plan: "Pro",
+        windowKind: "weekly",
+        windowDurationMins: 10_080,
+        scale: "per_100_percent",
+        usdToIdrRate: 20_000,
+      }),
+    ).toMatchObject({
+      subscriptionCostText: "~$50.00 (Rp 1M)",
+      subscriptionSpentText: "$15.00 (Rp 300K)",
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        provider: "antigravity",
+        plan: "Ultra",
+        windowKind: "monthly",
+        windowDurationMins: 43_200,
+        scale: "per_1_percent",
+        usdToIdrRate: 20_000,
+      }),
+    ).toMatchObject({
+      subscriptionCostText: "~$2.50 (Rp 50K)",
+      subscriptionBasisText: "$250.00/mo · auto (Ultra)",
+      subscriptionIs5hBurst: false,
+    });
+    expect(
+      formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+        provider: "codex",
+        plan: "Pro",
+        windowKind: "weekly",
+        windowDurationMins: 10_080,
+        scale: "per_1_percent",
+        usdToIdrRate: 20_000,
+        subscriptionPricesUsd: { codex: 100 },
+      }),
+    ).toMatchObject({
+      subscriptionCostText: "~$0.25 (Rp 5K)",
+      subscriptionSpentText: "$7.50 (Rp 150K)",
+      subscriptionBasisText: "$100.00/mo ÷ 4 · custom",
+    });
+    const burst = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      provider: "codex",
+      plan: "Pro",
+      windowKind: "session",
+      windowDurationMins: 300,
+      usdToIdrRate: 20_000,
+    });
+    expect(burst).toMatchObject({
+      costText: null,
+      spentText: null,
+      subscriptionCostText: null,
+      subscriptionSpentText: null,
+      subscriptionBasisText: null,
+      subscriptionIs5hBurst: true,
+      apiCostText: "~$1.00 (Rp 20K)",
+    });
+    if (burst.kind !== "estimate") throw new Error("expected estimate");
+    expect(burst.subscriptionBasisText ?? "").not.toContain("\u2014");
+    const unknownPlan = formatQuotaTokenEfficiencyDisplay(efficiency, "en-US", undefined, {
+      provider: "codex",
+      plan: "Free",
+      windowKind: "weekly",
+      windowDurationMins: 10_080,
+    });
+    expect(unknownPlan).toMatchObject({
+      subscriptionCostText: null,
+      subscriptionSpentText: null,
+      subscriptionBasisText: null,
+      subscriptionIs5hBurst: false,
+    });
+  });
+
   it("resolves half-open current and completed cycle window bounds strictly from resetAt and duration", () => {
     const current = resolveQuotaWindowBounds({
       mode: "current",
@@ -288,6 +583,12 @@ describe("usageQuotaEfficiency", () => {
       text: "Estimated: ~1.8M tokens / 1%",
       costText: null,
       spentText: null,
+      subscriptionCostText: null,
+      subscriptionSpentText: null,
+      subscriptionBasisText: null,
+      subscriptionIs5hBurst: false,
+      apiCostText: null,
+      apiSpentText: null,
       costPartial: false,
       rateText: "$1 = Rp 18,900",
       scale: "per_1_percent",
@@ -392,8 +693,14 @@ describe("usageQuotaEfficiency", () => {
     };
     expect(formatQuotaTokenEfficiencyDisplay(efficiency, "en-US")).toMatchObject({
       valueText: "~1.8M tokens / 1%",
-      costText: "~$1.42 (Rp 26.8K)",
-      spentText: "$85.20 (Rp 1.61M)",
+      costText: null,
+      spentText: null,
+      subscriptionCostText: null,
+      subscriptionSpentText: null,
+      subscriptionBasisText: null,
+      subscriptionIs5hBurst: false,
+      apiCostText: "~$1.42 (Rp 26.8K)",
+      apiSpentText: "$85.20 (Rp 1.61M)",
       costPartial: false,
       rateText: "$1 = Rp 18,900",
       scale: "per_1_percent",
@@ -404,8 +711,8 @@ describe("usageQuotaEfficiency", () => {
       }),
     ).toMatchObject({
       valueText: "~180M tokens / 100%",
-      costText: "~$142.00 (Rp 2.68M)",
-      spentText: "$85.20 (Rp 1.61M)",
+      apiCostText: "~$142.00 (Rp 2.68M)",
+      apiSpentText: "$85.20 (Rp 1.61M)",
       scale: "per_100_percent",
     });
     expect(
@@ -414,7 +721,7 @@ describe("usageQuotaEfficiency", () => {
         usdToIdrRate: 16500,
       }),
     ).toMatchObject({
-      costText: "~$142.00 (Rp 2.34M)",
+      apiCostText: "~$142.00 (Rp 2.34M)",
       rateText: "$1 = Rp 16,500",
     });
 
@@ -754,8 +1061,14 @@ describe("usageQuotaEfficiency", () => {
       label: "Estimated",
       valueText: "~0.5M tokens / 1%",
       text: "Estimated: ~0.5M tokens / 1%",
-      costText: "~$0.90 (Rp 17K)",
-      spentText: "$1.80 (Rp 34K)",
+      costText: null,
+      spentText: null,
+      subscriptionCostText: null,
+      subscriptionSpentText: null,
+      subscriptionBasisText: null,
+      subscriptionIs5hBurst: false,
+      apiCostText: "~$0.90 (Rp 17K)",
+      apiSpentText: "$1.80 (Rp 34K)",
       costPartial: false,
       rateText: "$1 = Rp 18,900",
       scale: "per_1_percent",

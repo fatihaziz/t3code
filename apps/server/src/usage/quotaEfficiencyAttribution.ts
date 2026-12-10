@@ -98,6 +98,8 @@ interface ScopeOwnerContext {
   readonly liveIdentity: IdentityFields | null;
   readonly ownerAmbiguous: boolean;
   readonly tokenRecordsMissing: boolean;
+  /** Plan string the usage-limit source account reported, or null when unknown. */
+  readonly plan: string | null;
 }
 
 interface LiveWindowTarget {
@@ -259,6 +261,7 @@ function resolveTargetOwner(input: {
         liveIdentity,
         ownerAmbiguous: false,
         tokenRecordsMissing: true,
+        plan: null,
       };
     }
     return {
@@ -269,10 +272,17 @@ function resolveTargetOwner(input: {
       liveIdentity,
       ownerAmbiguous: false,
       tokenRecordsMissing: false,
+      plan: null,
     };
   }
 
   const parsedLimit = parseLimitSourceScopeKey(scopeTargetKey, limitSources, settings);
+  const accountPlan =
+    parsedLimit === null
+      ? null
+      : (limitSources
+          .find((candidate) => candidate.id === parsedLimit.sourceId)
+          ?.accounts.find((acct) => acct.id === parsedLimit.accountId)?.plan ?? null);
   if (parsedLimit === null || usageProvider === null) {
     return {
       scopeTargetKey,
@@ -282,6 +292,7 @@ function resolveTargetOwner(input: {
       liveIdentity: liveIdentityOverride ?? null,
       ownerAmbiguous: false,
       tokenRecordsMissing: true,
+      plan: accountPlan,
     };
   }
 
@@ -295,6 +306,7 @@ function resolveTargetOwner(input: {
         liveIdentity: liveIdentityOverride ?? null,
         ownerAmbiguous: false,
         tokenRecordsMissing: true,
+        plan: accountPlan,
       };
     }
     const managedIds = Object.keys(settings.providerInstances)
@@ -320,6 +332,7 @@ function resolveTargetOwner(input: {
       liveIdentity: matchedIdentity,
       ownerAmbiguous: hasConflictingManaged,
       tokenRecordsMissing: managedIds.length === 0,
+      plan: accountPlan,
     };
   }
 
@@ -333,6 +346,7 @@ function resolveTargetOwner(input: {
       liveIdentity: liveIdentityOverride ?? null,
       ownerAmbiguous: false,
       tokenRecordsMissing: true,
+      plan: accountPlan,
     };
   }
 
@@ -366,6 +380,7 @@ function resolveTargetOwner(input: {
     liveIdentity: accountIdentity,
     ownerAmbiguous: hasMultiplePooledAccounts && matchingAllowedIds.length > 0,
     tokenRecordsMissing: matchingAllowedIds.length === 0,
+    plan: accountPlan,
   };
 }
 
@@ -1184,6 +1199,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
         windowLabel: target.window.label,
         resetsAt: normalizeIso(target.window.resetsAt),
         windowDurationMins: target.window.windowDurationMins ?? null,
+        ...(owner.plan === null ? {} : { plan: owner.plan }),
         usedPercent: target.window.usedPercent,
         tokenEfficiency,
         comparison,
@@ -1539,6 +1555,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
           windowKind: pool.windowKind,
           windowLabel: pool.windowLabel,
           windowDurationMins: pool.windowDurationMins,
+          ...(owner.plan === null ? {} : { plan: owner.plan }),
           tokenEfficiency,
           ...(pool.poolEfficiency === undefined ? {} : { poolEfficiency: pool.poolEfficiency }),
         };

@@ -456,6 +456,26 @@ export const UsageUsdToIdrRate = Schema.Finite.check(
 );
 export type UsageUsdToIdrRate = typeof UsageUsdToIdrRate.Type;
 
+export const MIN_USAGE_SUBSCRIPTION_PRICE_USD = 0.01;
+export const MAX_USAGE_SUBSCRIPTION_PRICE_USD = 100_000;
+export const UsageSubscriptionPriceUsd = Schema.Finite.check(
+  Schema.isBetween({
+    minimum: MIN_USAGE_SUBSCRIPTION_PRICE_USD,
+    maximum: MAX_USAGE_SUBSCRIPTION_PRICE_USD,
+  }),
+);
+export type UsageSubscriptionPriceUsd = typeof UsageSubscriptionPriceUsd.Type;
+/**
+ * USD/month subscription price per usage provider. On a flat subscription the prorated price,
+ * not the API token rate, is what a quota percent actually costs the user.
+ */
+export const UsageSubscriptionPricesUsd = Schema.Record(
+  TrimmedNonEmptyString,
+  UsageSubscriptionPriceUsd,
+);
+export type UsageSubscriptionPricesUsd = typeof UsageSubscriptionPricesUsd.Type;
+export const DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD: UsageSubscriptionPricesUsd = {};
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -609,6 +629,10 @@ export const ClientSettingsSchema = Schema.Struct({
   // Client-side IDR conversion for API-equivalent USD values; no exchange-rate feed is fetched.
   usageUsdToIdrRate: UsageUsdToIdrRate.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_USAGE_USD_TO_IDR_RATE)),
+  ),
+  // Flat subscription prices per usage provider; an explicit price beats plan auto-detection.
+  usageSubscriptionPricesUsd: UsageSubscriptionPricesUsd.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
   ),
   // Sparse show/hide overrides for thread details card items. Missing ids use the client's
   // default, so new items appear for everyone and unknown ids survive a downgrade.
@@ -2534,6 +2558,7 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   usageQuotaEfficiencyScale: Schema.optionalKey(UsageQuotaEfficiencyScale),
   usageUsdToIdrRate: Schema.optionalKey(UsageUsdToIdrRate),
+  usageSubscriptionPricesUsd: Schema.optionalKey(UsageSubscriptionPricesUsd),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   threadDetailsOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarRowLayout: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),

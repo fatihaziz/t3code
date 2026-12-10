@@ -28,8 +28,10 @@ import {
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 import {
+  computeSubscriptionWindowCost,
   formatQuotaTokensPerPercent,
   type FormattedQuotaTokensPerPercent,
+  resolveSubscriptionMonthlyPriceUsd,
 } from "./usageQuotaEfficiency.ts";
 
 const MINUTE = 60_000;
@@ -322,10 +324,22 @@ export type QuotaTokenEfficiencyDisplay =
       readonly label: string;
       readonly valueText: string;
       readonly text: string;
-      /** `~$1.42 (Rp 26.8K)` per unit of `scale`, or null when cost is unknown. */
+      /** Alias of `subscriptionCostText`: prorated subscription cost per unit of `scale`. */
       readonly costText: string | null;
-      /** `$85.20 (Rp 1.61M)` already recorded in the window, or null when cost is unknown. */
+      /** Alias of `subscriptionSpentText`: subscription amount already spent in the window. */
       readonly spentText: string | null;
+      /** `~$0.63 (Rp 11.8K)` prorated subscription cost per unit of `scale`, or null. */
+      readonly subscriptionCostText: string | null;
+      /** `$37.50 (Rp 708.8K)` subscription amount already spent in the window, or null. */
+      readonly subscriptionSpentText: string | null;
+      /** `$250.00/mo ÷ 4 · auto (Ultra)` formula basis for the popover, or null. */
+      readonly subscriptionBasisText: string | null;
+      /** True for a window shorter than 5 days: a burst cap inside the paid cycle. */
+      readonly subscriptionIs5hBurst: boolean;
+      /** `~$1.42 (Rp 26.8K)` API-equivalent value per unit of `scale`, or null. */
+      readonly apiCostText: string | null;
+      /** `$85.20 (Rp 1.61M)` API-equivalent value already recorded, kept for ROI. */
+      readonly apiSpentText: string | null;
       /** True when part of the matched usage had unknown pricing. */
       readonly costPartial: boolean;
       readonly rateText: string;
@@ -343,11 +357,23 @@ export type QuotaTokenEfficiencyDisplay =
 export interface QuotaEfficiencyDisplayOptions {
   readonly scale?: UsageQuotaEfficiencyScale | undefined;
   readonly usdToIdrRate?: number | undefined;
+  /** Usage provider key (`claude`, `codex`, `cursor`, `antigravity`, `opencode`) or driver kind. */
+  readonly provider?: string | undefined;
+  /** Plan string the account reported, used for subscription price auto-detection. */
+  readonly plan?: string | null | undefined;
+  readonly windowKind?: string | null | undefined;
+  readonly windowDurationMins?: number | null | undefined;
+  readonly subscriptionPricesUsd?: Readonly<Record<string, number>> | undefined;
 }
 
 interface ResolvedQuotaEfficiencyDisplayOptions {
   readonly scale: UsageQuotaEfficiencyScale;
   readonly usdToIdrRate: number;
+  readonly provider: string | undefined;
+  readonly plan: string | null | undefined;
+  readonly windowKind: string | null | undefined;
+  readonly windowDurationMins: number | null | undefined;
+  readonly subscriptionPricesUsd: Readonly<Record<string, number>> | undefined;
 }
 
 function resolveQuotaEfficiencyDisplayOptions(
@@ -356,6 +382,11 @@ function resolveQuotaEfficiencyDisplayOptions(
   return {
     scale: options?.scale ?? DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
     usdToIdrRate: options?.usdToIdrRate ?? DEFAULT_USAGE_USD_TO_IDR_RATE,
+    provider: options?.provider,
+    plan: options?.plan,
+    windowKind: options?.windowKind,
+    windowDurationMins: options?.windowDurationMins,
+    subscriptionPricesUsd: options?.subscriptionPricesUsd,
   };
 }
 
@@ -389,6 +420,67 @@ function formatCostText(
   return `${usd} (${formatIdrCompact(costUsd * usdToIdrRate, locale)})`;
 }
 
+interface SubscriptionCostTexts {
+  readonly costText: string | null;
+  readonly spentText: string | null;
+  readonly basisText: string | null;
+  readonly is5hBurst: boolean;
+}
+
+/**
+ * Prorates the flat subscription price over the window. API token rates stay in `apiCostText`;
+ * on a subscription the user paid the plan, not the token meter.
+ */
+function formatSubscriptionCostTexts(input: {
+  readonly provider: string | undefined;
+  readonly plan: string | null | undefined;
+  readonly windowKind: string | null | undefined;
+  readonly windowDurationMins: number | null | undefined;
+  readonly subscriptionPricesUsd: Readonly<Record<string, number>> | undefined;
+  readonly percentUsed: number;
+  readonly scale: UsageQuotaEfficiencyScale;
+  readonly usdToIdrRate: number;
+  readonly locale: string | undefined;
+}): SubscriptionCostTexts {
+  const resolved =
+    input.provider === undefined
+      ? null
+      : resolveSubscriptionMonthlyPriceUsd({
+          provider: input.provider,
+          plan: input.plan,
+          overrides: input.subscriptionPricesUsd,
+        });
+  if (resolved === null) {
+    return { costText: null, spentText: null, basisText: null, is5hBurst: false };
+  }
+  const cost = computeSubscriptionWindowCost({
+    monthlyUsd: resolved.monthlyUsd,
+    windowKind: input.windowKind,
+    windowDurationMins: input.windowDurationMins,
+    percentUsed: input.percentUsed,
+    scale: input.scale,
+    usdToIdrRate: input.usdToIdrRate,
+  });
+  if (cost === null) {
+    // Shorter than 5 days: a burst cap inside the weekly or monthly subscription.
+    return { costText: null, spentText: null, basisText: null, is5hBurst: true };
+  }
+  const monthlyText = `${formatUsd(resolved.monthlyUsd, input.locale)}/mo`;
+  const formula = cost.periodKind === "weekly" ? `${monthlyText} ÷ 4` : monthlyText;
+  const sourceText =
+    resolved.source === "override"
+      ? "custom"
+      : resolved.planLabel === null
+        ? "auto"
+        : `auto (${resolved.planLabel})`;
+  return {
+    costText: formatCostText(cost.costUsdAtScale, input.usdToIdrRate, input.locale, true),
+    spentText: formatCostText(cost.spentUsd, input.usdToIdrRate, input.locale, false),
+    basisText: `${formula} · ${sourceText}`,
+    is5hBurst: false,
+  };
+}
+
 /** @public */
 export function formatQuotaTokenEfficiencyDisplay(
   efficiency: QuotaTokenEfficiency,
@@ -405,7 +497,15 @@ export function formatQuotaTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const { scale, usdToIdrRate } = resolveQuotaEfficiencyDisplayOptions(options);
+  const {
+    scale,
+    usdToIdrRate,
+    provider,
+    plan,
+    windowKind,
+    windowDurationMins,
+    subscriptionPricesUsd,
+  } = resolveQuotaEfficiencyDisplayOptions(options);
   const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale, scale);
   if (formatted === null) {
     return {
@@ -417,18 +517,37 @@ export function formatQuotaTokenEfficiencyDisplay(
   }
   const valueText = formatTokensPerPercentText(formatted, resolve, scale);
   const perScaleMultiplier = scale === "per_100_percent" ? 100 : 1;
-  const costUsdPerScale =
+  const apiCostUsdPerScale =
     efficiency.costUsdPerPercent === undefined
       ? null
       : efficiency.costUsdPerPercent * perScaleMultiplier;
+  const subscription = formatSubscriptionCostTexts({
+    provider,
+    plan,
+    windowKind,
+    windowDurationMins,
+    subscriptionPricesUsd,
+    percentUsed: efficiency.percentUsed,
+    scale,
+    usdToIdrRate,
+    locale,
+  });
   return {
     kind: "estimate",
     label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),
     valueText,
     text: `${resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}: ${valueText}`,
-    costText:
-      costUsdPerScale === null ? null : formatCostText(costUsdPerScale, usdToIdrRate, locale, true),
-    spentText:
+    costText: subscription.costText,
+    spentText: subscription.spentText,
+    subscriptionCostText: subscription.costText,
+    subscriptionSpentText: subscription.spentText,
+    subscriptionBasisText: subscription.basisText,
+    subscriptionIs5hBurst: subscription.is5hBurst,
+    apiCostText:
+      apiCostUsdPerScale === null
+        ? null
+        : formatCostText(apiCostUsdPerScale, usdToIdrRate, locale, true),
+    apiSpentText:
       efficiency.costUsd === undefined
         ? null
         : formatCostText(efficiency.costUsd, usdToIdrRate, locale, false),
@@ -549,10 +668,22 @@ export type QuotaModelTokenEfficiencyDisplay =
       readonly label: string;
       readonly valueText: string;
       readonly text: string;
-      /** `~$1.42 (Rp 26.8K)` per unit of `scale`, or null when cost is unknown. */
+      /** Alias of `subscriptionCostText`: prorated subscription cost per unit of `scale`. */
       readonly costText: string | null;
-      /** `$85.20 (Rp 1.61M)` already recorded in the pure intervals, or null when unknown. */
+      /** Alias of `subscriptionSpentText`: subscription amount already spent in the window. */
       readonly spentText: string | null;
+      /** `~$0.63 (Rp 11.8K)` prorated subscription cost per unit of `scale`, or null. */
+      readonly subscriptionCostText: string | null;
+      /** `$37.50 (Rp 708.8K)` subscription amount already spent in the window, or null. */
+      readonly subscriptionSpentText: string | null;
+      /** `$250.00/mo ÷ 4 · auto (Ultra)` formula basis for the popover, or null. */
+      readonly subscriptionBasisText: string | null;
+      /** True for a window shorter than 5 days: a burst cap inside the paid cycle. */
+      readonly subscriptionIs5hBurst: boolean;
+      /** `~$1.42 (Rp 26.8K)` API-equivalent value per unit of `scale`, or null. */
+      readonly apiCostText: string | null;
+      /** `$85.20 (Rp 1.61M)` API-equivalent value already recorded, kept for ROI. */
+      readonly apiSpentText: string | null;
       /** True when part of the matched usage had unknown pricing. */
       readonly costPartial: boolean;
       readonly rateText: string;
@@ -582,7 +713,15 @@ export function formatQuotaModelTokenEfficiencyDisplay(
       tooltip,
     };
   }
-  const { scale, usdToIdrRate } = resolveQuotaEfficiencyDisplayOptions(options);
+  const {
+    scale,
+    usdToIdrRate,
+    provider,
+    plan,
+    windowKind,
+    windowDurationMins,
+    subscriptionPricesUsd,
+  } = resolveQuotaEfficiencyDisplayOptions(options);
   const formatted = formatQuotaTokensPerPercent(efficiency.tokensPerPercent, locale, scale);
   if (formatted === null) {
     return {
@@ -594,18 +733,37 @@ export function formatQuotaModelTokenEfficiencyDisplay(
   }
   const valueText = formatTokensPerPercentText(formatted, resolve, scale);
   const perScaleMultiplier = scale === "per_100_percent" ? 100 : 1;
-  const costUsdPerScale =
+  const apiCostUsdPerScale =
     efficiency.costUsdPerPercent === undefined
       ? null
       : efficiency.costUsdPerPercent * perScaleMultiplier;
+  const subscription = formatSubscriptionCostTexts({
+    provider,
+    plan,
+    windowKind,
+    windowDurationMins,
+    subscriptionPricesUsd,
+    percentUsed: efficiency.percentUsed,
+    scale,
+    usdToIdrRate,
+    locale,
+  });
   return {
     kind: "estimate",
     label: resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL),
     valueText,
     text: `${resolve(QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL)}: ${valueText}`,
-    costText:
-      costUsdPerScale === null ? null : formatCostText(costUsdPerScale, usdToIdrRate, locale, true),
-    spentText:
+    costText: subscription.costText,
+    spentText: subscription.spentText,
+    subscriptionCostText: subscription.costText,
+    subscriptionSpentText: subscription.spentText,
+    subscriptionBasisText: subscription.basisText,
+    subscriptionIs5hBurst: subscription.is5hBurst,
+    apiCostText:
+      apiCostUsdPerScale === null
+        ? null
+        : formatCostText(apiCostUsdPerScale, usdToIdrRate, locale, true),
+    apiSpentText:
       efficiency.costUsd === undefined
         ? null
         : formatCostText(efficiency.costUsd, usdToIdrRate, locale, false),

@@ -944,6 +944,7 @@ describe("quotaEfficiencyAttribution", () => {
                   id: "acct-claude.json",
                   driver: ProviderDriverKind.make("claudeAgent"),
                   email: "hub-claude@example.com",
+                  plan: "Pro",
                   usageLimits: {
                     checkedAt: "2026-12-10T09:50:00Z",
                     windows: [
@@ -1150,6 +1151,16 @@ describe("quotaEfficiencyAttribution", () => {
             res.windowEfficiencies?.find(
               (w) => w.scopeTargetKey === target && w.windowId === windowId,
             )?.tokenEfficiency;
+
+          // The hub account's reported plan travels with its window efficiency for price detection.
+          const hubEntry = res.windowEfficiencies?.find(
+            (w) => w.scopeTargetKey === "usageLimitSource:hub-single:acct-claude.json",
+          );
+          assert.strictEqual(hubEntry?.plan, "Pro");
+          const providerEntry = res.windowEfficiencies?.find(
+            (w) => w.scopeTargetKey === "provider:cursor-ok",
+          );
+          assert.isUndefined(providerEntry?.plan);
 
           assert.deepStrictEqual(
             findEff("usageLimitSource:hub-single:acct-claude.json", "five_hour"),

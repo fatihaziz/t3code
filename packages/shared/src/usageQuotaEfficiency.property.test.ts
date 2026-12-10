@@ -26,11 +26,13 @@ import {
   compareQuotaTokenEfficiency,
   computeModelQuotaTokenEfficiency,
   computeQuotaTokenEfficiency,
+  computeSubscriptionWindowCost,
   doesQuotaWindowMatchModel,
   formatQuotaTokensPerPercent,
   QUOTA_MIN_PERCENT_USED,
   QUOTA_MODEL_PURITY_THRESHOLD,
   resolveQuotaWindowBounds,
+  resolveSubscriptionMonthlyPriceUsd,
   selectModelTokenEfficiency,
   selectProviderWindowEfficiencies,
   selectWindowTokenEfficiencies,
@@ -51,6 +53,7 @@ const COMPARE_TRIALS = 500;
 const COMPARE_ISOLATION_TRIALS = 350;
 const MODEL_ATTRIBUTION_TRIALS = 500;
 const MODEL_SAFETY_TRIALS = 400;
+const SUBSCRIPTION_TRIALS = 400;
 
 const NOT_COMPARABLE_REASONS: ReadonlySet<QuotaTokenEfficiencyNotComparableReason> = new Set([
   "no_previous_cycle",
@@ -1476,6 +1479,88 @@ describe(`usageQuotaEfficiency generative properties (seed=0x${PROPERTY_SEED.toS
           expect(formatted.reasonText.length).toBeGreaterThan(0);
           expect(formatted.reasonText).not.toContain("\u2014");
         }
+      }
+    }
+  });
+
+  it(`prorates subscription prices per window and never invents a price across ${SUBSCRIPTION_TRIALS} trials`, () => {
+    const rng = createSeededRng(PROPERTY_SEED + 13);
+    const plansByProvider: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+      antigravity: { Ultra: 250, Pro: 20 },
+      codex: { Pro: 200, Plus: 20, Team: 30, Business: 30, Go: 8 },
+      claude: { "Max 20x": 200, Max: 100, Pro: 20 },
+      cursor: { Ultra: 200, "Pro+": 60, Pro: 20 },
+    };
+    const providerNames = Object.keys(plansByProvider);
+
+    for (let trial = 0; trial < SUBSCRIPTION_TRIALS; trial += 1) {
+      const provider = rng.pick(providerNames);
+      const plans = plansByProvider[provider]!;
+      const plan = rng.pick(Object.keys(plans));
+      const overridePrice = rng.bool(0.25) ? rng.pick([0.01, 1, 20, 250, 100_000]) : undefined;
+      const overrides = overridePrice === undefined ? {} : { [provider]: overridePrice };
+      const resolved = resolveSubscriptionMonthlyPriceUsd({ provider, plan, overrides });
+      expect(resolved).not.toBeNull();
+      if (resolved === null) continue;
+      if (overridePrice === undefined) {
+        expect(resolved.source).toBe("auto");
+        expect(resolved.monthlyUsd).toBe(plans[plan]);
+      } else {
+        expect(resolved.source).toBe("override");
+        expect(resolved.monthlyUsd).toBe(overridePrice);
+      }
+      expect(Number.isFinite(resolved.monthlyUsd)).toBe(true);
+      expect(resolved.monthlyUsd).toBeGreaterThan(0);
+
+      // Unknown or free plans never fabricate a price.
+      expect(resolveSubscriptionMonthlyPriceUsd({ provider, plan: "Free" })).toBeNull();
+      expect(resolveSubscriptionMonthlyPriceUsd({ provider, plan: "" })).toBeNull();
+
+      const windowKind = rng.pick(["weekly", "monthly", "session", "other"] as const);
+      const windowDurationMins = rng.pick([300, 1_440, 10_080, 20_160, 43_200, null]);
+      const percentUsed = rng.pick([0, 1, rng.float() * 100, 100, 120, NaN]);
+      const scale = rng.pick(["per_1_percent", "per_100_percent"] as const);
+      const usdToIdrRate = rng.pick([1, 16_500, 20_000, 30_000, 1_000_000]);
+      const cost = computeSubscriptionWindowCost({
+        monthlyUsd: resolved.monthlyUsd,
+        windowKind,
+        windowDurationMins,
+        percentUsed,
+        scale,
+        usdToIdrRate,
+      });
+      const duration = windowDurationMins ?? 0;
+      const isMonthly = windowKind === "monthly" || duration >= 25 * 24 * 60;
+      const isWeekly =
+        !isMonthly &&
+        (windowKind === "weekly" || (duration >= 5 * 24 * 60 && duration < 25 * 24 * 60));
+      if (!isMonthly && !isWeekly) {
+        expect(cost).toBeNull();
+        continue;
+      }
+      expect(cost).not.toBeNull();
+      if (cost === null) continue;
+      const budget = isMonthly ? resolved.monthlyUsd : resolved.monthlyUsd / 4;
+      expect(cost.periodKind).toBe(isMonthly ? "monthly" : "weekly");
+      expect(cost.windowBudgetUsd).toBeCloseTo(budget, 9);
+      expect(cost.costUsdAtScale).toBeCloseTo(
+        scale === "per_100_percent" ? budget : budget / 100,
+        9,
+      );
+      expect(cost.costIdrAtScale).toBeCloseTo(cost.costUsdAtScale * usdToIdrRate, 6);
+      const clamped = Number.isFinite(percentUsed) ? Math.max(0, Math.min(100, percentUsed)) : 0;
+      expect(cost.spentUsd).toBeCloseTo(budget * (clamped / 100), 9);
+      expect(cost.spentIdr).toBeCloseTo(cost.spentUsd * usdToIdrRate, 6);
+      expect(cost.spentUsd).toBeGreaterThanOrEqual(0);
+      expect(cost.spentUsd).toBeLessThanOrEqual(budget);
+      for (const value of [
+        cost.windowBudgetUsd,
+        cost.costUsdAtScale,
+        cost.costIdrAtScale,
+        cost.spentUsd,
+        cost.spentIdr,
+      ]) {
+        expect(Number.isFinite(value)).toBe(true);
       }
     }
   });

@@ -722,6 +722,7 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
               windowLabel: "Weekly",
               resetsAt: "2026-08-20T00:00:00.000Z",
               windowDurationMins: 10_080,
+              plan: "Pro",
               usedPercent: 30,
               tokenEfficiency: {
                 kind: "estimate",
@@ -884,7 +885,7 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
     );
 
     await expect.element(screen.getByText("~1.8M tokens / 1%")).toBeVisible();
-    await expect.element(screen.getByText("~$1.42 (Rp 26.8K)")).toBeVisible();
+    await expect.element(screen.getByText("~$0.50 (Rp 9.45K)")).toBeVisible();
     await expect.element(screen.getByText("~22.9M tokens / 1%")).toBeVisible();
     await expect.element(screen.getByText("Gemini:")).toBeVisible();
     await expect.element(screen.getByText("Claude / GPT:")).toBeVisible();
@@ -913,7 +914,7 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
     await expect.element(page.getByText("Codex · 5h Session")).toBeVisible();
     await expect.element(page.getByText("Pure intervals: 2 / 2 (30M across 20%)")).toBeVisible();
     await expect
-      .element(page.getByText(/Spent: \$30\.00 \(Rp 567K\) · \$1 = Rp 18,900/))
+      .element(page.getByText(/API value in window: \$30\.00 \(Rp 567K\) · \$1 = Rp 18,900/))
       .toBeVisible();
     await expect.element(page.getByText(/Weekly:.*~22\.9M tokens \/ 1%/)).toBeVisible();
 
@@ -1145,13 +1146,11 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
     );
 
     await expect.element(screen.getByText("Tokens / 1%")).toBeVisible();
-    await expect.element(screen.getByText("~$1.42 (Rp 26.8K)")).toBeVisible();
 
     await screen.getByRole("button", { name: "/ 100%" }).click();
 
     await expect.element(screen.getByText("Tokens / 100%")).toBeVisible();
     await expect.element(screen.getByText("~180M tokens / 100%")).toBeVisible();
-    await expect.element(screen.getByText("~$142.00 (Rp 2.68M)")).toBeVisible();
     await expect.element(screen.getByText("Tokens / 1%")).not.toBeInTheDocument();
   });
 });

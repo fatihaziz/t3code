@@ -16,10 +16,13 @@ import {
   DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
+  DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
   DEFAULT_USAGE_USD_TO_IDR_RATE,
   MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+  MAX_USAGE_SUBSCRIPTION_PRICE_USD,
   MAX_USAGE_USD_TO_IDR_RATE,
   MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+  MIN_USAGE_SUBSCRIPTION_PRICE_USD,
   MIN_USAGE_USD_TO_IDR_RATE,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -407,6 +410,17 @@ describe("usage quota efficiency settings", () => {
     expect(decodeClientSettingsPatch({ usageUsdToIdrRate: 16500 })).toEqual({
       usageUsdToIdrRate: 16500,
     });
+    expect(DEFAULT_CLIENT_SETTINGS.usageSubscriptionPricesUsd).toEqual(
+      DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
+    );
+    expect(decodeClientSettings({}).usageSubscriptionPricesUsd).toEqual({});
+    expect(
+      decodeClientSettings({ usageSubscriptionPricesUsd: { codex: 200, claude: 100 } })
+        .usageSubscriptionPricesUsd,
+    ).toEqual({ codex: 200, claude: 100 });
+    expect(decodeClientSettingsPatch({ usageSubscriptionPricesUsd: { cursor: 20 } })).toEqual({
+      usageSubscriptionPricesUsd: { cursor: 20 },
+    });
   });
 
   it("accepts only finite rates within the supported range", () => {
@@ -424,5 +438,28 @@ describe("usage quota efficiency settings", () => {
     ).toThrow();
     expect(() => decodeClientSettings({ usageUsdToIdrRate: Number.POSITIVE_INFINITY })).toThrow();
     expect(() => decodeClientSettings({ usageQuotaEfficiencyScale: "percent" })).toThrow();
+    expect(
+      decodeClientSettings({
+        usageSubscriptionPricesUsd: { codex: MIN_USAGE_SUBSCRIPTION_PRICE_USD },
+      }).usageSubscriptionPricesUsd,
+    ).toEqual({ codex: MIN_USAGE_SUBSCRIPTION_PRICE_USD });
+    expect(
+      decodeClientSettings({
+        usageSubscriptionPricesUsd: { codex: MAX_USAGE_SUBSCRIPTION_PRICE_USD },
+      }).usageSubscriptionPricesUsd,
+    ).toEqual({ codex: MAX_USAGE_SUBSCRIPTION_PRICE_USD });
+    expect(() =>
+      decodeClientSettings({
+        usageSubscriptionPricesUsd: { codex: MIN_USAGE_SUBSCRIPTION_PRICE_USD - 0.01 },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeClientSettings({
+        usageSubscriptionPricesUsd: { codex: MAX_USAGE_SUBSCRIPTION_PRICE_USD + 1 },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeClientSettings({ usageSubscriptionPricesUsd: { codex: Number.POSITIVE_INFINITY } }),
+    ).toThrow();
   });
 });
