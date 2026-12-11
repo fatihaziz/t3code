@@ -365,12 +365,14 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
         let id = "codex-cli";
         while (Object.hasOwn(settings.usageLimitSources, id)) id += "-";
         const sourceId = UsageLimitSourceId.make(id);
-        if (limitsPage) {
+        const cached = previous.find((source) => source.kind === "codexCli");
+        // A failed reading is re-read at once: a replaced sign-in must clear its stale error
+        // without waiting for the Usage page.
+        if (limitsPage || cached?.error !== undefined) {
           const result = yield* readCli;
           next.push(cliSource(result, DateTime.formatIso(yield* DateTime.now), sourceId));
-        } else {
-          const cached = previous.find((source) => source.kind === "codexCli");
-          if (cached) next.push({ ...cached, id: sourceId });
+        } else if (cached) {
+          next.push({ ...cached, id: sourceId });
         }
       }
       yield* publish(next);

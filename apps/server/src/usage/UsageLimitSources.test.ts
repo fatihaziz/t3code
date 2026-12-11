@@ -127,6 +127,67 @@ it.effect("reads the environment CLI once per Limits refresh and replaces the pr
   ),
 );
 
+it.effect(
+  "re-reads a failed built-in CLI reading on a background refresh but reuses a healthy one",
+  () =>
+    Effect.gen(function* () {
+      const checkedAt = "2026-10-25T16:00:00.000Z";
+      const weekly = {
+        id: "primary",
+        label: "Weekly",
+        kind: "weekly",
+        usedPercent: 17,
+        windowDurationMins: 10080,
+        resetsAt: "2026-11-01T04:00:00.000Z",
+      } as const;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { setupMode: "managed" },
+            usageAccess: "allowed",
+          },
+        },
+      });
+      const results: Array<Effect.Success<ReturnType<typeof UsageLimitSources.probeCliLimits>>> = [
+        { checkedAt, windows: [], unavailable: { reason: "probeFailed", message: "Read failed." } },
+        { auth: { email: "one@example.test" }, usageLimits: { checkedAt, windows: [weekly] } },
+      ];
+      let reads = 0;
+      const sources = yield* UsageLimitSources.make(Effect.sync(() => results[reads++]));
+      yield* sources.refresh;
+      expect(reads).toBe(0);
+      yield* sources.refreshForLimits;
+      expect(reads).toBe(1);
+      expect((yield* sources.current)[0]?.error).toBe("Read failed.");
+      yield* sources.refresh;
+      expect(reads).toBe(2);
+      const snapshots = yield* sources.current;
+      expect(snapshots[0]).toMatchObject({
+        kind: "codexCli",
+        quotaAccounts: [{ id: "one@example.test", windows: [weekly] }],
+      });
+      expect(snapshots[0]?.error).toBeUndefined();
+      yield* sources.refresh;
+      expect(reads).toBe(2);
+      expect(yield* sources.current).toEqual(snapshots);
+    }).pipe(
+      Effect.provide([
+        ServerSettings.layerTest(),
+        Layer.mock(SecretResolver.SecretResolver)({}),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("Unexpected network request")),
+        ),
+        NodeCrypto.layer,
+      ]),
+    ),
+);
+
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
     const sources = yield* configuredSources;
