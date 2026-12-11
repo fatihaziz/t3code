@@ -152,10 +152,22 @@ export function codexRateLimitsToUpdate(
   return windows.length > 0 ? { windows } : undefined;
 }
 
+/**
+ * Codex answers a revoked or expired ChatGPT login with a 401 inside the usage error text, so the
+ * failure must name the sign-in rather than leaving a JSON-RPC code nobody can act on.
+ */
+const CODEX_USAGE_SIGNED_OUT = /\b401\b|token_revoked|refresh_token_invalidated/i;
+
+export function codexUsageFailureNeedsSignIn(message: string): boolean {
+  return CODEX_USAGE_SIGNED_OUT.test(message);
+}
+
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
   switch (error._tag) {
     case "CodexAppServerRequestError":
-      return `Codex could not read usage (JSON-RPC ${error.code}).`;
+      return codexUsageFailureNeedsSignIn(error.errorMessage)
+        ? "Codex could not read usage: its ChatGPT sign-in expired. Sign in to Codex again."
+        : `Codex could not read usage (JSON-RPC ${error.code}).`;
     case "CodexAppServerSpawnError":
       return "Codex could not be started to read usage.";
     case "CodexAppServerProcessExitedError":

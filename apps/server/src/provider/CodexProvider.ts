@@ -54,6 +54,7 @@ import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageL
 import {
   codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
+  codexUsageFailureNeedsSignIn,
   type CodexRateLimitSnapshot,
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
@@ -810,8 +811,20 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   );
 
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
+  // A revoked login still reads as signed in from the cached token file, and the usage read is the
+  // first place it surfaces. Refresh once here so the provider reports the sign-in it now needs.
+  const refreshedAccount =
+    rateLimits !== undefined &&
+    "failure" in rateLimits &&
+    codexUsageFailureNeedsSignIn(rateLimits.failure)
+      ? yield* withCodexDiscoveryDeadline(
+          client.request("account/read", { refreshToken: true }),
+          deadlineMs,
+        ).pipe(Effect.orElseSucceed(() => undefined))
+      : undefined;
+  const account = refreshedAccount ?? accountResponse;
   return {
-    account: accountResponse,
+    account,
     endpoint: config ? codexCustomEndpoint(config) : undefined,
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),

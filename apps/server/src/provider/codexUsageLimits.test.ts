@@ -1,10 +1,12 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   codexMessageResetAt,
+  codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
@@ -248,5 +250,26 @@ describe("codexMessageResetAt", () => {
         "2026-11-01T06:31:00.000Z",
       );
     }
+  });
+});
+
+describe("codexRateLimitsFailureMessage", () => {
+  const requestError = (errorMessage: string) =>
+    new CodexAppServerRequestError({ code: -32603, errorMessage });
+
+  it("names the expired sign-in when Codex reports a revoked token", () => {
+    expect(
+      codexRateLimitsFailureMessage(
+        requestError(
+          'failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: 401 Unauthorized; body={"code":"token_revoked"}',
+        ),
+      ),
+    ).toBe("Codex could not read usage: its ChatGPT sign-in expired. Sign in to Codex again.");
+  });
+
+  it("keeps the JSON-RPC code for an unrelated failure", () => {
+    expect(codexRateLimitsFailureMessage(requestError("upstream request timed out"))).toBe(
+      "Codex could not read usage (JSON-RPC -32603).",
+    );
   });
 });
