@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import {
   IsoDateTime,
   RunId,
+  threadWorkflowSummary,
   unavailableTokenSaverAccounting,
   zeroTokenSaverAccounting,
   type ThreadWorkflowState,
@@ -384,6 +385,85 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
           `[data-testid="${id}"] [data-workflow-repair-round="1"][data-workflow-display-round="2"]`,
         ),
       ).not.toBeNull();
+    }
+
+    await screen.unmount();
+  });
+
+  it("renders persisted stage from workflowSummary before workflowState hydrates and switches cleanly when full state arrives", async () => {
+    using _style = mountStylesheet();
+    const buildState = makeBuildWorkflowState();
+    const summary = threadWorkflowSummary(buildState)!;
+    const doneState = makeBuildWorkflowState({
+      stage: "DONE",
+      repairRound: 0,
+      deliverable: "Verified hydrated workflow transition",
+      acceptanceChecks: buildState.acceptanceChecks.map((check) => ({
+        ...check,
+        status: "passed" as const,
+        evidence: "Verified end-to-end",
+        verifiedAt: NOW,
+        verifiedByRunId: RunId.make("run-main-42"),
+        verifiedRound: 0,
+      })),
+    });
+
+    const renderBoth = (workflowState: ThreadWorkflowState | null) => (
+      <StrictMode>
+        <TooltipProvider>
+          <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
+            <div data-testid="summary-details">
+              <ThreadDetailsWorkflow
+                workflowState={workflowState}
+                workflowSummary={summary}
+                compact={false}
+                defaultExpanded
+              />
+            </div>
+            <div data-testid="summary-bar">
+              <ThreadWorkflowStatusBar
+                workflowState={workflowState}
+                workflowSummary={summary}
+                defaultExpanded
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>
+    );
+
+    const screen = await render(renderBoth(null));
+
+    await expect.element(page.getByText("Starts on first phase")).not.toBeInTheDocument();
+    for (const id of ["summary-details", "summary-bar"]) {
+      const container = page.getByTestId(id);
+      await expect.element(container.getByText("BUILD").first()).toBeVisible();
+      expect(
+        document.querySelector(`[data-testid="${id}"] [data-workflow-stage="BUILD"]`),
+      ).not.toBeNull();
+      await expect.element(container.getByText("Auto on")).toBeVisible();
+      await expect.element(container.getByText("Round 2")).toBeVisible();
+      await expect
+        .element(
+          container.getByText(
+            "Verify thread status surface shows stage, auto, round, workers, and savings",
+          ),
+        )
+        .toBeVisible();
+    }
+
+    await screen.rerender(renderBoth(doneState));
+
+    for (const id of ["summary-details", "summary-bar"]) {
+      const container = page.getByTestId(id);
+      await expect.element(container.getByText("DONE")).toBeVisible();
+      expect(
+        document.querySelector(`[data-testid="${id}"] [data-workflow-stage="DONE"]`),
+      ).not.toBeNull();
+      await expect.element(container.getByText("Round 1")).toBeVisible();
+      await expect
+        .element(container.getByText("Verified hydrated workflow transition"))
+        .toBeVisible();
     }
 
     await screen.unmount();

@@ -31,6 +31,7 @@ import {
   ProviderSessionId,
   RunId,
   ThreadId,
+  ThreadWorkflowState,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
@@ -71,6 +72,11 @@ import {
   ACP_LITERAL_EMPTY_OPTION_VALUE,
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import {
+  formatT3CodeWorkflowStatusBlock,
+  formatThreadWorkflowTurnReminder,
+  THREAD_WORKFLOW_NOT_STARTED_REMINDER,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -834,6 +840,13 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
     }),
   };
 });
+
+const decodeThreadWorkflowState = Schema.decodeEffect(ThreadWorkflowState);
+
+const NOT_STARTED_WORKFLOW_BLOCK = {
+  type: "text" as const,
+  text: formatT3CodeWorkflowStatusBlock(THREAD_WORKFLOW_NOT_STARTED_REMINDER),
+};
 
 function assertReinjectedInstructions(
   blocks: Array<{ type: "text"; text: string }>,
@@ -2416,19 +2429,23 @@ describe("AcpAdapterV2", () => {
         assert.equal(whitespaceCommand.textBlockCount, 1);
         assert.notInclude(whitespaceCommand.prompt, "<t3_code_instructions>");
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
-        assert.equal(firstDefault.textBlockCount, 2);
+        assert.equal(firstDefault.textBlockCount, 3);
         assert.include(firstDefault.prompt, "T3 Code interaction mode: Default");
         assert.include(firstDefault.prompt, "## T3 Code browser");
         assert.include(firstDefault.prompt, "T3 Code orchestration");
         assert.include(firstDefault.prompt, "<runtime_info>");
+        assert.include(firstDefault.prompt, NOT_STARTED_WORKFLOW_BLOCK.text);
         assert.notInclude(
           firstDefault.methods,
           "session/set_config_option",
           "Build should preserve the agent's advertised mode default",
         );
         const secondDefault = yield* runTurn(3, defaultPolicy, "Second default request.");
-        assert.equal(secondDefault.prompt, "Second default request.");
-        assert.equal(secondDefault.textBlockCount, 1);
+        assert.notInclude(secondDefault.prompt, "<t3_code_instructions>");
+        assert.notInclude(secondDefault.prompt, "<runtime_info>");
+        assert.include(secondDefault.prompt, "Second default request.");
+        assert.include(secondDefault.prompt, NOT_STARTED_WORKFLOW_BLOCK.text);
+        assert.equal(secondDefault.textBlockCount, 2);
 
         const planPolicy = policy("plan");
         const firstPlan = yield* runTurn(4, planPolicy, "Plan this change.");
@@ -2449,8 +2466,162 @@ describe("AcpAdapterV2", () => {
           instanceId,
           model: "composer-2",
         });
-        assert.equal(switchedModel.textBlockCount, 2);
+        assert.equal(switchedModel.textBlockCount, 3);
         assert.include(switchedModel.prompt, "as composer-2");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "preserves ACP previousState across initial leading-slash commands and reflects workflow state per turn",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const instanceId = ProviderInstanceId.make("acp-test-slash-first-workflow");
+        const threadId = ThreadId.make("thread-acp-slash-first-workflow");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-acp-slash-first-workflow"),
+          threadId,
+          providerSessionId: "mcp-session-acp-slash-first-workflow",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer slash-workflow-token",
+          browserToolsAvailable: false,
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              protocolEvents,
+            }),
+          },
+          selfInvocation,
+        });
+        const defaultPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-slash-first-workflow"),
+          modelSelection,
+          runtimePolicy: defaultPolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: defaultPolicy,
+        });
+        const now = yield* DateTime.now;
+        const sendTurn = Effect.fnUntraced(function* (
+          ordinal: number,
+          messageText: string,
+          overrides?: {
+            readonly relationshipToParent?: "fork" | "subagent" | null;
+            readonly workflowState?: {
+              readonly stage: "FRAME" | "EXPLORE" | "BUILD" | "PROVE" | "BLOCKED" | "DONE";
+              readonly repairRound: number;
+            } | null;
+          },
+        ) {
+          const base = makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy: defaultPolicy,
+            now,
+            ordinal,
+            messageText,
+            modelSelection,
+          });
+          const workflowState =
+            overrides?.workflowState === undefined || overrides.workflowState === null
+              ? (overrides?.workflowState ?? null)
+              : yield* decodeThreadWorkflowState({
+                  stage: overrides.workflowState.stage,
+                  interruptedStage: null,
+                  auto: true,
+                  repairRound: overrides.workflowState.repairRound,
+                  ownerRunId: base.runId,
+                  planOnly: false,
+                  outcome: "Test outcome",
+                  scope: "Test scope",
+                  acceptanceChecks: [],
+                  designDecision: null,
+                  observations: [],
+                  deliverable: null,
+                  workers: [],
+                  acceptedPlans: [],
+                  satisfiedStages: [],
+                  findings: [],
+                  blocker: null,
+                  createdAt: DateTime.formatIso(now),
+                  updatedAt: DateTime.formatIso(now),
+                });
+          yield* runtime.startTurn({
+            ...base,
+            appThread: {
+              ...base.appThread,
+              lineage: {
+                ...base.appThread.lineage,
+                relationshipToParent: overrides?.relationshipToParent ?? null,
+              },
+              workflowState,
+            },
+          });
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runDrain,
+          );
+          while (true) {
+            const event = yield* Queue.take(protocolEvents);
+            if (event.direction !== "outgoing") continue;
+            if (rawProtocolMethod(event) === "session/prompt") {
+              return rawProtocolPromptTextBlocks(event).map((block) => block.text);
+            }
+          }
+        });
+
+        // Turn 1 slash command must NOT mark previousState as delivered.
+        const slashBlocks = yield* sendTurn(0, "/swarm coordinate checks");
+        assert.deepEqual(slashBlocks, ["/swarm coordinate checks"]);
+
+        // Turn 2 non-slash prompt receives full instructions because Turn 1 skipped them.
+        const secondBlocks = yield* sendTurn(1, "Investigate workflow.");
+        assert.include(secondBlocks[0] ?? "", "<t3_code_instructions>");
+        assert.include(secondBlocks[0] ?? "", "`workflow_phase`");
+        assert.include(secondBlocks[2] ?? "", NOT_STARTED_WORKFLOW_BLOCK.text);
+
+        // Turn 3 active BUILD state updates the live reminder without resending <t3_code_instructions>.
+        const activeBlocks = yield* sendTurn(2, "Keep implementing.", {
+          workflowState: { stage: "BUILD", repairRound: 1 },
+        });
+        assert.deepEqual(activeBlocks, [
+          "Keep implementing.",
+          formatT3CodeWorkflowStatusBlock(
+            formatThreadWorkflowTurnReminder({ stage: "BUILD", repairRound: 1 })!,
+          ),
+        ]);
+
+        // DONE state and subagents omit the reminder cleanly.
+        const doneBlocks = yield* sendTurn(3, "Thanks!", {
+          workflowState: { stage: "DONE", repairRound: 0 },
+        });
+        assert.deepEqual(doneBlocks, ["Thanks!"]);
+
+        const subagentBlocks = yield* sendTurn(4, "Run subtask", {
+          relationshipToParent: "subagent",
+          workflowState: null,
+        });
+        assert.deepEqual(subagentBlocks, ["Run subtask"]);
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2489,7 +2660,10 @@ describe("AcpAdapterV2", () => {
           yield* runTurn("Continue after the second compaction."),
           "Continue after the second compaction.",
         );
-        assert.deepEqual(yield* runTurn("Finish work."), [{ type: "text", text: "Finish work." }]);
+        assert.deepEqual(yield* runTurn("Finish work."), [
+          { type: "text", text: "Finish work." },
+          NOT_STARTED_WORKFLOW_BLOCK,
+        ]);
 
         yield* idleSessionUpdate({
           sessionUpdate: "compaction_update",
@@ -2507,6 +2681,7 @@ describe("AcpAdapterV2", () => {
         });
         assert.deepEqual(yield* runTurn("Continue after a repeated compaction update."), [
           { type: "text", text: "Continue after a repeated compaction update." },
+          NOT_STARTED_WORKFLOW_BLOCK,
         ]);
         const copilotCompaction = { success: true, outcome: "applied", trigger: "threshold" };
         yield* idleCopilotSessionEvent({
@@ -2516,6 +2691,7 @@ describe("AcpAdapterV2", () => {
         });
         assert.deepEqual(yield* runTurn("Continue after subagent compaction."), [
           { type: "text", text: "Continue after subagent compaction." },
+          NOT_STARTED_WORKFLOW_BLOCK,
         ]);
         yield* idleCopilotSessionEvent({
           type: "session.compaction_complete",
@@ -2541,6 +2717,7 @@ describe("AcpAdapterV2", () => {
         });
         assert.deepEqual(yield* runTurn("Continue after child compaction."), [
           { type: "text", text: "Continue after child compaction." },
+          NOT_STARTED_WORKFLOW_BLOCK,
         ]);
         yield* runTurn("End this turn while compaction is still running.");
         assertReinjectedInstructions(
@@ -2567,6 +2744,7 @@ describe("AcpAdapterV2", () => {
         );
         assert.deepEqual(yield* runTurn("Finish after that reinjection."), [
           { type: "text", text: "Finish after that reinjection." },
+          NOT_STARTED_WORKFLOW_BLOCK,
         ]);
         yield* idleSessionUpdate({
           sessionUpdate: "compaction_update",
@@ -2585,6 +2763,7 @@ describe("AcpAdapterV2", () => {
         const fragment = '    if ready:\n        print("go")';
         assert.deepEqual(yield* runTurn(`\n${fragment}\n`), [
           { type: "text", text: stopReason === "error" ? fragment : `\n${fragment}\n` },
+          NOT_STARTED_WORKFLOW_BLOCK,
         ]);
       }).pipe(Effect.provide(layerTest)),
   );
@@ -2635,11 +2814,15 @@ describe("AcpAdapterV2", () => {
         ]);
         assert.deepEqual(yield* runTurn("Continue after failure."), [
           { type: "text", text: "Continue after failure." },
+          NOT_STARTED_WORKFLOW_BLOCK,
         ]);
         assert.deepEqual(yield* runTurn("/compact"), [{ type: "text", text: "/compact" }]);
         assert.deepEqual(yield* runTurn("/repro-skill"), [{ type: "text", text: "/repro-skill" }]);
         assertReinjectedInstructions(yield* runTurn("Continue work."), "Continue work.");
-        assert.deepEqual(yield* runTurn("Finish work."), [{ type: "text", text: "Finish work." }]);
+        assert.deepEqual(yield* runTurn("Finish work."), [
+          { type: "text", text: "Finish work." },
+          NOT_STARTED_WORKFLOW_BLOCK,
+        ]);
         // Agents such as Grok accept preservation instructions after the command.
         assert.deepEqual(yield* runTurn("/compact keep the plan"), [
           { type: "text", text: "/compact keep the plan" },

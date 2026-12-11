@@ -82,7 +82,7 @@ const WorkflowPhaseTool = Tool.make("workflow_phase", {
   ],
 })
   .annotate(Tool.Title, "Thread workflow phase")
-  .annotate(Tool.Destructive, true);
+  .annotate(Tool.Destructive, false);
 
 export const ThreadWorkflowToolkit = Toolkit.make(WorkflowPhaseTool);
 

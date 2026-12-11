@@ -1,18 +1,22 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThread,
+  ProviderInteractionMode,
+  ThreadWorkflowState,
+} from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Ordinary coding tasks need no T3 tools.
+Ordinary coding tasks need no other T3 tools beyond \`workflow_phase\`.
 
 - ${
     nativeSubagents
       ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-  } Workflow only when asked.
-- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
+  } Durable Labs workflows (\`t3_workflow\`) only when asked.
+- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, \`t3_workflow\` or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
@@ -35,8 +39,8 @@ Ordinary coding tasks need no T3 tools.
 - After any compaction, never rely on the compressed summary alone to rewrite code: inspect \`git diff\`, recent commits, or current file contents before editing any area touched earlier in the thread to prevent Ghost Reverts.`,
   `### Thread workflow and TokenSaver
 
-- For nontrivial tasks on a server thread, track progress with \`workflow_phase\` (\`FRAME\` -> \`EXPLORE\` -> \`BUILD\` -> \`PROVE\` -> \`DONE\`, or \`BLOCKED\` when waiting on an external dependency). Only the main run advances the parent workflow; child/subagent runs report back to the parent.
-- Record outcome, scope, and acceptance checks in \`FRAME\`; design decision and supporting observation in \`EXPLORE\`; deliverable and workers in \`BUILD\`; and concrete check evidence in \`PROVE\` before entering \`DONE\`.
+- On every main server thread task (coding, debugging, research, planning, or multi-step work), call \`workflow_phase\` (\`action: "frame"\`) first before editing files or delegating, then advance \`FRAME\` -> \`EXPLORE\` -> \`BUILD\` -> \`PROVE\` -> \`DONE\` (or \`BLOCKED\` when waiting on an external dependency). Skip only for 1-line casual chat or simple definitions. Only the main run advances the parent workflow; child/subagent runs report back to the parent.
+- Record outcome, scope, and acceptance checks in \`FRAME\`; design decision and supporting observation in \`EXPLORE\`; deliverable and workers in \`BUILD\`; and concrete check evidence in \`PROVE\` before calling \`complete\` to enter \`DONE\`.
 - When \`ci_logs\` returns a compressed log containing a \`<<ccr:HASH>>\` marker and exact lines are needed, call \`headroom_retrieve\` with that hash to recover the original bytes.`,
 ];
 
@@ -72,7 +76,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 );
 
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+  "Deferred T3 tools: only core orchestration tools (`orchestrator_capabilities`, `delegate_task`, `task_status`, `workflow_phase`), `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -167,4 +171,58 @@ export function t3OrchestrationSystemPrompt(
   hasDeviceTools: boolean,
 ): string | undefined {
   return hasT3Mcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+}
+
+export const THREAD_WORKFLOW_NOT_STARTED_REMINDER =
+  'Thread workflow: not started. For any coding, debugging, research, planning, or multi-step task, call workflow_phase(action="frame", ...) first, then advance through explore/build/prove/complete (skip only for 1-line casual chat).';
+
+export function formatThreadWorkflowTurnReminder(
+  workflowState: Pick<ThreadWorkflowState, "stage" | "repairRound"> | null | undefined,
+): string | null {
+  if (workflowState == null) {
+    return THREAD_WORKFLOW_NOT_STARTED_REMINDER;
+  }
+  if (workflowState.stage === "DONE") {
+    return null;
+  }
+  return `Thread workflow: active at ${workflowState.stage} (round ${workflowState.repairRound}). Keep progress updated via workflow_phase and call complete once checks pass.`;
+}
+
+export function formatT3CodeWorkflowStatusBlock(reminder: string): string {
+  return `<t3_code_workflow_status>${reminder}</t3_code_workflow_status>`;
+}
+
+export function isMainServerWorkflowThread(
+  appThread: Pick<OrchestrationV2AppThread, "lineage"> | null | undefined,
+): boolean {
+  if (appThread == null) return false;
+  return (
+    appThread.lineage.relationshipToParent !== "subagent" &&
+    appThread.lineage.workflowStep !== true &&
+    appThread.lineage.sideChat !== true
+  );
+}
+
+export function threadWorkflowTurnReminderForTurn(input: {
+  readonly hasT3Mcp: boolean;
+  readonly appThread:
+    | {
+        readonly lineage: OrchestrationV2AppThread["lineage"];
+        readonly workflowState?:
+          | Pick<ThreadWorkflowState, "stage" | "repairRound">
+          | null
+          | undefined;
+      }
+    | null
+    | undefined;
+  readonly messageText?: string | undefined;
+  readonly resume?: boolean | undefined;
+}): string | null {
+  if (!input.hasT3Mcp) return null;
+  if (input.resume === true) return null;
+  if (!isMainServerWorkflowThread(input.appThread)) return null;
+  if (input.messageText !== undefined && input.messageText.trimStart().startsWith("/")) {
+    return null;
+  }
+  return formatThreadWorkflowTurnReminder(input.appThread?.workflowState);
 }

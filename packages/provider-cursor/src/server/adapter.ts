@@ -63,7 +63,11 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  formatT3CodeWorkflowStatusBlock,
+  t3OrchestrationPrompt,
+  threadWorkflowTurnReminderForTurn,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -2984,7 +2988,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          const newText = t3OrchestrationPrompt({
+          const promptWithInstructions = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
               text: yield* resolveCursorSkillText(
                 rawText,
@@ -3001,6 +3005,18 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
+          const workflowReminder = threadWorkflowTurnReminderForTurn({
+            hasT3Mcp: mcpServers !== undefined,
+            appThread: turnInput.appThread,
+            messageText: rawText,
+            resume: turnInput.resume,
+          });
+          const newText =
+            workflowReminder === null
+              ? promptWithInstructions
+              : promptWithInstructions.length > 0
+                ? `${formatT3CodeWorkflowStatusBlock(workflowReminder)}\n\n${promptWithInstructions}`
+                : formatT3CodeWorkflowStatusBlock(workflowReminder);
           const userText =
             interrupted === undefined
               ? newText

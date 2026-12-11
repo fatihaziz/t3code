@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
+  presentThreadShellFromProjection,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   snapshotComposerSend,
@@ -29,6 +30,7 @@ import {
   ContextHandoffId,
   CommandId,
   EnvironmentId,
+  IsoDateTime,
   MessageId,
   NodeId,
   ProjectId,
@@ -1151,5 +1153,59 @@ describe("snapshotComposerSend", () => {
     const fragment = '    if ready:\n        print("go")';
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
+  });
+});
+
+describe("presentThreadShellFromProjection", () => {
+  it("derives compact workflow summary from projection workflowState", () => {
+    const base = makeThreadProjectionFixture();
+    const withoutWorkflow = presentThreadShellFromProjection(environmentId, threadId, base, {
+      updatedAt: base.updatedAt,
+      lastVisitedAt: base.thread.lastVisitedAt,
+    });
+    expect(withoutWorkflow.workflow).toBeNull();
+
+    const workflowTimestamp = IsoDateTime.make("2026-03-29T00:05:00.000Z");
+    const withWorkflow = presentThreadShellFromProjection(
+      environmentId,
+      threadId,
+      {
+        ...base,
+        thread: {
+          ...base.thread,
+          workflowState: {
+            stage: "BUILD",
+            interruptedStage: null,
+            auto: true,
+            repairRound: 1,
+            ownerRunId: RunId.make("run-workflow-1"),
+            planOnly: false,
+            outcome: "Hydrate persisted workflow immediately",
+            scope: "client-runtime + web",
+            acceptanceChecks: [],
+            designDecision: null,
+            observations: [],
+            deliverable: "Show BUILD stage before projection load",
+            workers: [],
+            acceptedPlans: [],
+            satisfiedStages: ["FRAME", "EXPLORE"],
+            findings: [],
+            blocker: null,
+            createdAt: workflowTimestamp,
+            updatedAt: workflowTimestamp,
+          },
+        },
+      },
+      {
+        updatedAt: base.updatedAt,
+        lastVisitedAt: base.thread.lastVisitedAt,
+      },
+    );
+    expect(withWorkflow.workflow).toMatchObject({
+      stage: "BUILD",
+      auto: true,
+      repairRound: 1,
+      currentTask: "Show BUILD stage before projection load",
+    });
   });
 });

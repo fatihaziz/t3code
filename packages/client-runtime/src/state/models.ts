@@ -16,6 +16,7 @@ import type {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadWorkflowSummary,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type Msg } from "gt-i18n";
@@ -204,6 +205,8 @@ export interface EnvironmentThreadShell {
   readonly handoff: NonNullable<OrchestrationV2ThreadShell["handoff"]> | null;
   /** The workflow run this thread is an agent step of, if it is one. */
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
+  /** Compact workflow phase summary from the shell snapshot, before full detail hydrates. */
+  readonly workflow?: ThreadWorkflowSummary | null | undefined;
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
@@ -370,6 +373,7 @@ export function presentThreadShell(
     delegatedFrom: thread.delegatedFrom ?? null,
     handoff: thread.handoff ?? null,
     workflowRun: thread.workflowRun ?? null,
+    workflow: thread.workflow ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     runtime,

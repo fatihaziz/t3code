@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  IsoDateTime,
   MessageId,
   NodeId,
   ProviderDriverKind,
@@ -7,6 +8,7 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
+  type ThreadWorkflowSummary,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -113,6 +115,43 @@ describe("V2 client presentation", () => {
       status: "running",
       activeRunId,
     });
+  });
+
+  it("preserves workflow summary when present and defaults omitted workflow to null", () => {
+    const omittedWorkflowShell = presentThreadShell(environmentId, v2ThreadShell);
+    expect(omittedWorkflowShell.workflow).toBeNull();
+
+    const workflowSummary: ThreadWorkflowSummary = {
+      stage: "BUILD",
+      interruptedStage: null,
+      auto: true,
+      repairRound: 1,
+      currentTask: "Wire shell workflow summary",
+      ownerRunId: RunId.make("run-workflow-1"),
+      planOnly: false,
+      workerCounts: { active: 1, completed: 0, blocked: 0, total: 1 },
+      openCheckCount: 1,
+      passedCheckCount: 0,
+      totalCheckCount: 1,
+      openCheck: {
+        id: "W1",
+        description: "Verify hydration before detail loads",
+        required: true,
+        status: "pending",
+        owner: "web-ui",
+        evidence: null,
+        verifiedAt: null,
+        verifiedByRunId: null,
+        verifiedRound: null,
+      },
+      blocker: null,
+      updatedAt: IsoDateTime.make("2026-06-20T01:00:00.000Z"),
+    };
+    const withWorkflowShell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      workflow: workflowSummary,
+    });
+    expect(withWorkflowShell.workflow).toEqual(workflowSummary);
   });
 
   it("derives execution summaries without wrapping or copying the projection", () => {

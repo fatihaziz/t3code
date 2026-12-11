@@ -36,6 +36,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  formatT3CodeWorkflowStatusBlock,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  THREAD_WORKFLOW_NOT_STARTED_REMINDER,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -416,7 +421,16 @@ describe("MuseAdapterV2", () => {
           agentFeedback: "auto",
         });
         const turn = yield* fake.takeCall("turn/start");
-        assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
+        const turnText = JSON.stringify(turn.params.input);
+        assert.match(turnText, /t3_feedback/);
+        assert.include(
+          (turn.params.input as ReadonlyArray<{ readonly text?: string }>)[0]?.text ?? "",
+          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+        );
+        assert.include(
+          (turn.params.input as ReadonlyArray<{ readonly text?: string }>)[0]?.text ?? "",
+          formatT3CodeWorkflowStatusBlock(THREAD_WORKFLOW_NOT_STARTED_REMINDER),
+        );
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

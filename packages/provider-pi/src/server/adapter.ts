@@ -80,7 +80,12 @@ import {
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_T3_SERVICE_TIER_COMMAND,
+  PI_T3_WORKFLOW_STATUS_COMMAND,
+} from "./mcpExtensionSource.ts";
+import { threadWorkflowTurnReminderForTurn } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -697,6 +702,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      let workflowReminderMayBeSet = false;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -3547,6 +3553,31 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               !continuation && compactCommand === null
                 ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
                 : null;
+            if (!continuation && compactCommand === null && mcpSession !== undefined) {
+              const workflowReminder = threadWorkflowTurnReminderForTurn({
+                hasT3Mcp: true,
+                appThread: turnInput.appThread,
+                messageText: turnInput.message.text,
+                resume: turnInput.resume,
+              });
+              if (
+                !turnInput.message.text.trimStart().startsWith("/") &&
+                (workflowReminder !== null || workflowReminderMayBeSet)
+              ) {
+                workflowReminderMayBeSet = true;
+                const result = yield* request({
+                  type: "prompt",
+                  message: `/${PI_T3_WORKFLOW_STATUS_COMMAND} ${workflowReminder ?? ""}`.trimEnd(),
+                });
+                const disposition = recordString(result, "disposition");
+                if (disposition !== undefined && disposition !== "handled") {
+                  return yield* protocolError(
+                    "T3 Code's Pi extension did not apply the workflow status",
+                  );
+                }
+                workflowReminderMayBeSet = workflowReminder !== null;
+              }
+            }
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {

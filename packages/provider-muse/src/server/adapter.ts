@@ -43,6 +43,11 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  formatT3CodeWorkflowStatusBlock,
+  t3OrchestrationSystemPrompt,
+  threadWorkflowTurnReminderForTurn,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
@@ -358,6 +363,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let nativeSessionId: string | undefined;
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
+      let hasDeviceTools = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -2038,6 +2044,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 updatedAt: createdAt,
               };
           hasT3Mcp = mcpSession !== undefined;
+          hasDeviceTools = mcpSession?.capabilities?.has("device") === true;
           session = {
             ...session,
             model: result.session.modelId ?? args.modelSelection.model,
@@ -2209,19 +2216,34 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
+            const workflowReminder = threadWorkflowTurnReminderForTurn({
+              hasT3Mcp,
+              appThread: turnInput.appThread,
+              messageText: turnInput.message.text,
+              resume: turnInput.resume,
+            });
+            const instructions = [
+              buildRuntimeInstructions({
+                agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                harness: "Muse Code",
+                model: session.model ?? undefined,
+                reasoningEffort: effort,
+                runtimePolicy: turnInput.runtimePolicy,
+              }),
+              t3OrchestrationSystemPrompt(hasT3Mcp, hasDeviceTools),
+              workflowReminder === null
+                ? undefined
+                : formatT3CodeWorkflowStatusBlock(workflowReminder),
+            ]
+              .filter((part): part is string => part !== undefined && part.length > 0)
+              .join("\n\n");
             const result = yield* request(
               "turn/start",
               {
                 input: [
                   {
                     type: "text",
-                    text: buildRuntimeInstructions({
-                      agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-                      harness: "Muse Code",
-                      model: session.model ?? undefined,
-                      reasoningEffort: effort,
-                      runtimePolicy: turnInput.runtimePolicy,
-                    }),
+                    text: instructions,
                   },
                   ...parts,
                 ],

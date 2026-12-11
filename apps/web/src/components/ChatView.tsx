@@ -4633,6 +4633,7 @@ export default function ChatView(props: ChatViewProps) {
                             {isServerThread && !embedded ? (
                               <ThreadWorkflowStatusBar
                                 workflowState={serverProjection?.thread.workflowState ?? null}
+                                workflowSummary={serverThread?.workflow ?? null}
                                 tokenSaver={threadTokenSaver.accounting}
                                 tokenSaverPending={threadTokenSaver.isPending}
                                 tokenSaverError={threadTokenSaver.error}
@@ -4750,6 +4751,7 @@ export default function ChatView(props: ChatViewProps) {
                   }}
                   taskList={detailsTaskList}
                   workflowState={serverProjection?.thread.workflowState ?? null}
+                  workflowSummary={serverThread?.workflow ?? null}
                   tokenSaver={threadTokenSaver.accounting}
                   tokenSaverPending={threadTokenSaver.isPending}
                   tokenSaverError={threadTokenSaver.error}

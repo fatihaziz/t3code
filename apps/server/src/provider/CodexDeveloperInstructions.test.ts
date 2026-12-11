@@ -1,5 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 import { describe, it } from "vite-plus/test";
+import { formatThreadWorkflowTurnReminder } from "@t3tools/provider-core/server/orchestrationInstructions";
 
 import {
   buildCodexAdditionalContext,
@@ -13,7 +14,9 @@ describe("buildCodexAdditionalContext", () => {
     it.each([{ browser: true, device: true }])(
       "keeps every entry within Codex's per-entry cap with tools %j",
       (availability) => {
-        const context = buildCodexAdditionalContext(runtime, availability);
+        const reminder = formatThreadWorkflowTurnReminder({ stage: "BUILD", repairRound: 1 });
+        const context = buildCodexAdditionalContext(runtime, availability, reminder);
+        NodeAssert.equal(context.t3_code_workflow_status?.value, reminder);
 
         for (const [key, entry] of Object.entries(context)) {
           // Codex counts ceil(UTF-8 bytes / 4) tokens, excluding keys and wrappers.
@@ -24,6 +27,9 @@ describe("buildCodexAdditionalContext", () => {
             `${key}: ${bytes} UTF-8 bytes exceeds Codex's ${limit}-byte per-entry cap by ${bytes - limit} bytes; split the instructions into separate entries to avoid silent truncation`,
           );
         }
+
+        const withoutReminder = buildCodexAdditionalContext(runtime, availability, null);
+        NodeAssert.equal(withoutReminder.t3_code_workflow_status, undefined);
       },
     );
   });

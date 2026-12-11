@@ -5,6 +5,7 @@ import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
+  threadWorkflowSummary,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
 } from "@t3tools/contracts";
@@ -1653,6 +1654,7 @@ export function presentThreadShellFromProjection(
       hasActionableProposedPlan: projection.plans.some(
         (plan) => plan.kind === "proposed_plan" && plan.status === "active",
       ),
+      workflow: threadWorkflowSummary(projection.thread.workflowState) ?? null,
       providerInstanceHistory: [
         ...new Set(
           projection.providerThreads

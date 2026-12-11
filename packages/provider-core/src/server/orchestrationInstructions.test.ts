@@ -1,12 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts";
 
 import {
+  formatT3CodeWorkflowStatusBlock,
+  formatThreadWorkflowTurnReminder,
+  isMainServerWorkflowThread,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  THREAD_WORKFLOW_NOT_STARTED_REMINDER,
   t3AcpPromptWithInstructions,
   t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
+  threadWorkflowTurnReminderForTurn,
 } from "./orchestrationInstructions.ts";
 
 describe("T3 device instructions", () => {
@@ -72,6 +78,7 @@ describe("T3 device instructions", () => {
       state: { ...state, toolExposure: "deferred-proxy" },
     });
     assert.include(withProxy, "including `delegate_task`");
+    assert.include(withProxy, "`workflow_phase`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
@@ -113,5 +120,143 @@ describe("T3 session hygiene and handoff instructions", () => {
       }),
       "### Session hygiene and handoff",
     );
+  });
+
+  it("clarifies workflow_phase vs t3_workflow and instructs unconditional main-thread tracking", () => {
+    for (const nativeSubagents of [true, false]) {
+      const joined = t3CodeOrchestrationSections(nativeSubagents).join("\n\n");
+      assert.include(
+        joined,
+        "Ordinary coding tasks need no other T3 tools beyond `workflow_phase`.",
+      );
+      assert.include(joined, "Durable Labs workflows (`t3_workflow`) only when asked.");
+      assert.include(
+        joined,
+        "Never switch unasked or fall back to native tools, `t3_workflow` or CLIs.",
+      );
+      assert.include(
+        joined,
+        'On every main server thread task (coding, debugging, research, planning, or multi-step work), call `workflow_phase` (`action: "frame"`) first',
+      );
+      for (const section of t3CodeOrchestrationSections(nativeSubagents)) {
+        assert.isAtMost(Buffer.byteLength(section, "utf8"), 4_000);
+      }
+    }
+  });
+});
+
+describe("thread workflow turn reminder", () => {
+  const rootThreadId = ThreadId.make("thread-root");
+  const childThreadId = ThreadId.make("thread-child");
+  const mainThread = (
+    workflowState: {
+      readonly stage: "FRAME" | "EXPLORE" | "BUILD" | "PROVE" | "BLOCKED" | "DONE";
+      readonly repairRound: number;
+    } | null = null,
+  ) => ({
+    id: rootThreadId,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId,
+    },
+    workflowState,
+  });
+
+  it("formats not-started, active stage, and DONE states consistently", () => {
+    assert.equal(formatThreadWorkflowTurnReminder(null), THREAD_WORKFLOW_NOT_STARTED_REMINDER);
+    assert.equal(formatThreadWorkflowTurnReminder(undefined), THREAD_WORKFLOW_NOT_STARTED_REMINDER);
+    assert.equal(
+      formatThreadWorkflowTurnReminder({ stage: "BUILD", repairRound: 2 }),
+      "Thread workflow: active at BUILD (round 2). Keep progress updated via workflow_phase and call complete once checks pass.",
+    );
+    assert.isNull(formatThreadWorkflowTurnReminder({ stage: "DONE", repairRound: 0 }));
+    assert.equal(
+      formatT3CodeWorkflowStatusBlock("Thread workflow: active at FRAME (round 0)."),
+      "<t3_code_workflow_status>Thread workflow: active at FRAME (round 0).</t3_code_workflow_status>",
+    );
+  });
+
+  it("targets main and forked threads with T3 MCP, skipping subagents, slash commands, resume, and DONE", () => {
+    assert.equal(
+      threadWorkflowTurnReminderForTurn({
+        hasT3Mcp: true,
+        appThread: mainThread(null),
+        messageText: "Fix the bug",
+      }),
+      THREAD_WORKFLOW_NOT_STARTED_REMINDER,
+    );
+    assert.equal(
+      threadWorkflowTurnReminderForTurn({
+        hasT3Mcp: true,
+        appThread: {
+          lineage: {
+            parentThreadId: rootThreadId,
+            relationshipToParent: "fork",
+            rootThreadId,
+          },
+          workflowState: { stage: "PROVE", repairRound: 1 },
+        },
+        messageText: "Verify fix",
+      }),
+      "Thread workflow: active at PROVE (round 1). Keep progress updated via workflow_phase and call complete once checks pass.",
+    );
+    assert.isNull(
+      threadWorkflowTurnReminderForTurn({
+        hasT3Mcp: false,
+        appThread: mainThread(null),
+        messageText: "Fix the bug",
+      }),
+    );
+    assert.isNull(
+      threadWorkflowTurnReminderForTurn({
+        hasT3Mcp: true,
+        appThread: mainThread({ stage: "DONE", repairRound: 0 }),
+        messageText: "Thanks",
+      }),
+    );
+    assert.isNull(
+      threadWorkflowTurnReminderForTurn({
+        hasT3Mcp: true,
+        appThread: mainThread(null),
+        messageText: "  /swarm implement fix",
+      }),
+    );
+    assert.isNull(
+      threadWorkflowTurnReminderForTurn({
+        hasT3Mcp: true,
+        appThread: mainThread(null),
+        messageText: "Fix the bug",
+        resume: true,
+      }),
+    );
+    for (const nonMain of [
+      {
+        parentThreadId: rootThreadId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId,
+      },
+      {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: childThreadId,
+        workflowStep: true,
+      },
+      {
+        parentThreadId: rootThreadId,
+        relationshipToParent: null,
+        rootThreadId,
+        sideChat: true,
+      },
+    ]) {
+      assert.isFalse(isMainServerWorkflowThread({ lineage: nonMain }));
+      assert.isNull(
+        threadWorkflowTurnReminderForTurn({
+          hasT3Mcp: true,
+          appThread: { lineage: nonMain, workflowState: null },
+          messageText: "Subtask",
+        }),
+      );
+    }
   });
 });

@@ -144,7 +144,9 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
+  formatT3CodeWorkflowStatusBlock,
   t3AcpPromptWithInstructions,
+  threadWorkflowTurnReminderForTurn,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -11107,6 +11109,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? {}
               : { previousState: previousInstructionState }),
           });
+          const fullInstructionsDelivered = !isNativeSlashCommand && text !== messageText;
+          const workflowReminder = threadWorkflowTurnReminderForTurn({
+            hasT3Mcp: instructionState.hasT3Mcp,
+            appThread: turnInput.appThread,
+            messageText,
+            resume: turnInput.resume,
+          });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
@@ -11126,7 +11135,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const prompt: Array<EffectAcpSchema.ContentBlock> =
             promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
           prompt.push(...attachmentBlocks);
-          if (prompt.length === 0) {
+          if (prompt.length === 0 && workflowReminder === null) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
               detail: "ACP turn requires non-empty text or attachments",
@@ -11143,9 +11152,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (sendRuntimeInstructions) {
             prompt.push({ type: "text", text: runtimeInstructions });
           }
+          if (workflowReminder !== null) {
+            prompt.push({ type: "text", text: formatT3CodeWorkflowStatusBlock(workflowReminder) });
+          }
           return {
             prompt,
-            instructionState: text === messageText ? undefined : instructionState,
+            instructionState: fullInstructionsDelivered ? instructionState : undefined,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
             appContextEntries,
             compactionMarker,

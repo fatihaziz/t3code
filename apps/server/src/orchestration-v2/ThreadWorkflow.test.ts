@@ -13,11 +13,13 @@ import {
   threadWorkflowSummary,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { Tool } from "effect/ai";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -731,6 +733,10 @@ it.effect(
           code: "orchestration_error",
         });
         expect((subagentAttempt as { message: string }).message).toContain("Child or subagent");
+
+        const workflowTool = ThreadWorkflowMcp.ThreadWorkflowToolkit.tools.workflow_phase;
+        expect(Context.get(workflowTool.annotations, Tool.Destructive)).toBe(false);
+        expect(Context.get(workflowTool.annotations, Tool.Readonly)).toBe(false);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

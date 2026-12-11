@@ -651,10 +651,11 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       .sort();
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
+    // workflow_phase is metadata-safe thread tracking, so Plan/read-only allows it explicitly.
     assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
-      readOnlyToolNames,
+      [...readOnlyToolNames, "mcp__t3-code__workflow_phase"].sort(),
     );
   });
 });
@@ -713,6 +714,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
+    assert.include(systemPrompt.append ?? "", "select:mcp__t3-code__workflow_phase");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
@@ -760,7 +762,12 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
   it("gives a session with device access the device block and the ToolSearch line to load it", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
     assert.include(text, T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
+    assert.include(text, "select:mcp__t3-code__workflow_phase");
     assert.include(text, "Use `delegate_task`");
+    assert.notInclude(
+      append({ mcp: false, deviceToolsAvailable: false }),
+      "select:mcp__t3-code__workflow_phase",
+    );
   });
 
   it("gives native subagents the device block only in a session with device access", async () => {

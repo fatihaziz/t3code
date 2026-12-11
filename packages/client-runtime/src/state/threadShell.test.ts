@@ -1,11 +1,13 @@
 import {
   EnvironmentId,
+  IsoDateTime,
   ProjectId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
+  type ThreadWorkflowSummary,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -866,6 +868,69 @@ describe("runningSubagentCount", () => {
 
     disposeQuiet();
     disposeLive();
+    registry.dispose();
+  });
+
+  it("propagates workflow updates through quietThreadShellAtom even while a run is active", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const initialWorkflow: ThreadWorkflowSummary = {
+      stage: "FRAME",
+      interruptedStage: null,
+      auto: true,
+      repairRound: 0,
+      currentTask: "Frame scope",
+      ownerRunId: RunId.make("run-workflow-active"),
+      planOnly: false,
+      workerCounts: { active: 0, completed: 0, blocked: 0, total: 0 },
+      openCheckCount: 1,
+      passedCheckCount: 0,
+      totalCheckCount: 1,
+      openCheck: null,
+      blocker: null,
+      updatedAt: IsoDateTime.make("2026-06-20T00:01:00.000Z"),
+    };
+    const runningThread: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      status: "running",
+      activeRunId: RunId.make("run-workflow-active"),
+      latestRunId: RunId.make("run-workflow-active"),
+      workflow: initialWorkflow,
+    };
+    const initialSnapshot: OrchestrationV2ShellSnapshot = {
+      ...v2ShellSnapshot,
+      threads: [runningThread],
+    };
+    registry.set(snapshotAtom(environmentId), initialSnapshot);
+
+    const ref = { environmentId, threadId: runningThread.id };
+    const quietAtom = threads.quietThreadShellAtom(ref);
+    const dispose = registry.mount(quietAtom);
+
+    expect(registry.get(quietAtom)?.workflow?.stage).toBe("FRAME");
+
+    const updatedWorkflow: ThreadWorkflowSummary = {
+      ...initialWorkflow,
+      stage: "BUILD",
+      repairRound: 1,
+      currentTask: "Implement UI hydration fix",
+      updatedAt: IsoDateTime.make("2026-06-20T00:02:00.000Z"),
+    };
+    registry.set(
+      snapshotAtom(environmentId),
+      applyShellStreamEvent(initialSnapshot, {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 2,
+        thread: {
+          ...runningThread,
+          workflow: updatedWorkflow,
+        },
+      }),
+    );
+
+    expect(registry.get(quietAtom)?.workflow).toEqual(updatedWorkflow);
+
+    dispose();
     registry.dispose();
   });
 });

@@ -73,6 +73,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
+import { THREAD_WORKFLOW_NOT_STARTED_REMINDER } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
@@ -3997,11 +3998,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
         hasT3Mcp: true,
+        workflowReminder: THREAD_WORKFLOW_NOT_STARTED_REMINDER,
         cyberAccess: { defaultProgram: "daybreakBlue" },
       });
       assert.include(
         params.additionalContext?.t3_code_orchestration_01?.value ?? "",
         "delegate_task",
+      );
+      assert.equal(
+        params.additionalContext?.t3_code_workflow_status?.value,
+        THREAD_WORKFLOW_NOT_STARTED_REMINDER,
       );
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
       const transcript = makeCodexReplayTranscript({
@@ -4148,6 +4154,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         hasT3Mcp: true,
+        workflowReminder: THREAD_WORKFLOW_NOT_STARTED_REMINDER,
       });
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }).map(
         (entry) =>
@@ -11834,6 +11841,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
               modelSelection: CODEX_TEST_MODEL_SELECTION,
               hasT3Mcp: true,
+              workflowReminder: THREAD_WORKFLOW_NOT_STARTED_REMINDER,
             }),
             (params): CodexReplay.CodexAppServerReplayEntry => ({
               type: "expect_outbound",

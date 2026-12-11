@@ -7,7 +7,11 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+  PI_T3_WORKFLOW_STATUS_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -106,6 +110,30 @@ describe("Pi orchestration prompt section", () => {
     assert.isUndefined(result);
     assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+  });
+
+  it("injects and clears per-turn workflow status in before_agent_start", async () => {
+    const bridge = await loadMcpBridge();
+    const setStatus = bridge.commands.get(PI_T3_WORKFLOW_STATUS_COMMAND);
+    assert.isDefined(setStatus);
+    const reminder =
+      "Thread workflow: active at BUILD (round 0). Keep progress updated via workflow_phase and call complete once checks pass.";
+    await setStatus!(reminder);
+    const withReminder = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.include(
+      withReminder?.systemPrompt ?? "",
+      `<t3_code_workflow_status>${reminder}</t3_code_workflow_status>`,
+    );
+
+    await setStatus!("");
+    const cleared = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(cleared?.systemPrompt ?? "", "<t3_code_workflow_status>");
   });
 });
 
@@ -506,7 +534,17 @@ describe("Pi tool discovery permissions", () => {
   it.each(["approval-required", "auto-accept-edits"])(
     "allows annotated T3 reads in %s while gating mutations and replacements",
     async (runtimeMode) => {
-      const bridge = await loadMcpBridge({ modern: true, runtimeMode });
+      const bridge = await loadMcpBridge({
+        modern: true,
+        runtimeMode,
+        extraTools: [
+          {
+            name: "workflow_phase",
+            description: "Server-owned thread workflow.",
+            annotations: { readOnlyHint: false, destructiveHint: false },
+          },
+        ],
+      });
       const hook = bridge.handlers.get("tool_call") as unknown as (
         event: { toolName: string; input: unknown },
         ctx: { ui: { confirm: (title: string) => Promise<boolean> } },
@@ -523,6 +561,9 @@ describe("Pi tool discovery permissions", () => {
       for (const prefix of ["mcp__t3-code__", "mcp__t3_code__"]) {
         assert.isUndefined(
           await hook({ toolName: prefix + "orchestrator_capabilities", input: {} }, ctx),
+        );
+        assert.isUndefined(
+          await hook({ toolName: prefix + "workflow_phase", input: { action: "frame" } }, ctx),
         );
         assert.equal(
           (await hook({ toolName: prefix + "delegate_task", input: {} }, ctx))?.block,
@@ -541,12 +582,47 @@ describe("Pi tool discovery permissions", () => {
         true,
       );
       assert.equal(
+        (await hook({ toolName: "mcp__t3-code__workflow_phase", input: {} }, ctx))?.block,
+        true,
+      );
+      assert.equal(
         (await hook({ toolName: "mcp__other__orchestrator_capabilities", input: {} }, ctx))?.block,
         true,
       );
-      assert.equal(confirmations.length, 6);
+      assert.equal(confirmations.length, 7);
     },
   );
+
+  it("exposes workflow_phase as a direct bridge tool alongside core orchestration tools", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+      extraTools: [
+        {
+          name: "workflow_phase",
+          description: "Server-owned thread workflow.",
+          annotations: { readOnlyHint: false, destructiveHint: false },
+        },
+      ],
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "anthropic-messages" }, ui: { notify: () => undefined } },
+    );
+    assert.deepEqual(
+      bridge.tools
+        .filter((tool) => tool.name.startsWith("mcp__t3-code__"))
+        .map((tool) => [tool.name, tool.exposure]),
+      [
+        ["mcp__t3-code__orchestrator_capabilities", "direct"],
+        ["mcp__t3-code__delegate_task", "direct"],
+        ["mcp__t3-code__task_status", "direct"],
+        ["mcp__t3-code__preview_snapshot", "deferred"],
+        ["mcp__t3-code__workflow_phase", "direct"],
+      ],
+    );
+  });
 
   it("allows discovery without confirmation and still gates the discovered tool", async () => {
     type ToolCallHook = (

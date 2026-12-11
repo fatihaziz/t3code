@@ -236,8 +236,10 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
+  formatT3CodeWorkflowStatusBlock,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  threadWorkflowTurnReminderForTurn,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
@@ -2680,6 +2682,13 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
 
+// Claude Code defers MCP tools behind ToolSearch; load workflow_phase before first use.
+const CLAUDE_WORKFLOW_TOOL_INSTRUCTIONS = `
+### Thread workflow tool
+
+Load \`workflow_phase\` with ToolSearch \`select:mcp__t3-code__workflow_phase\`.
+`;
+
 // Native subagents start from their task, not this session's system prompt.
 const subagentDeviceInstructions: HookCallback = () =>
   Promise.resolve({
@@ -2875,6 +2884,7 @@ export function makeClaudeQueryOptions(input: {
             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+              CLAUDE_WORKFLOW_TOOL_INSTRUCTIONS +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
@@ -2993,6 +3003,7 @@ export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__orchestrator_capabilities",
+  "mcp__t3-code__workflow_phase",
   "mcp__t3-code__list_scheduled_tasks",
   "mcp__t3-code__t3_background_wait",
   "mcp__t3-code__t3_thread_list",
@@ -3685,6 +3696,34 @@ const unseenClaudeAppContext = (
 ): ClaudeAppContext => {
   const digests = claudeAppContextDigests(appContext);
   return appContext.filter((entry) => seen?.get(entry.key) !== digests.get(entry.key));
+};
+
+const withClaudeWorkflowReminder = (
+  message: SDKUserMessage,
+  workflowReminder: string | null,
+  reservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>,
+): SDKUserMessage => {
+  const content = message.message.content;
+  if (workflowReminder === null || (typeof content === "string" && content.startsWith("/"))) {
+    return message;
+  }
+  const block = {
+    type: "text" as const,
+    text: formatT3CodeWorkflowStatusBlock(workflowReminder),
+  };
+  const bytes = Buffer.byteLength(encodeClaudeJson([block]));
+  reservation.budget.pending.bytes += bytes;
+  reservation.bytes += bytes;
+  return {
+    ...message,
+    message: {
+      ...message.message,
+      content: [
+        block,
+        ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
+      ],
+    },
+  };
 };
 
 // MCP app notes are app-written, so they go as quoted user input like Codex's untrusted context.
@@ -15395,10 +15434,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !turnInput.resume &&
               (turnInput.message.attachments.length > 0 ||
                 hasClaudeSkillMention(turnInput.message.text));
-            const [skills, queryPolicy] = yield* Effect.all(
+            const [skills, queryPolicy, mcpSession] = yield* Effect.all(
               [
                 needsSkillsBeforeMessage ? loadTurnSkills : Effect.undefined,
                 queryPolicyForTurn(turnInput),
+                mcpSessions.read(turnInput.threadId),
               ],
               { concurrency: "unbounded" },
             );
@@ -15412,6 +15452,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             const appContext = turnInput.appContext ?? [];
             const delivered = deliveredAppContext.get(nativeThreadId);
+            const workflowReminder = threadWorkflowTurnReminderForTurn({
+              hasT3Mcp: mcpSession !== undefined,
+              appThread: turnInput.appThread,
+              messageText: turnInput.message.text,
+              resume: turnInput.resume,
+            });
             let appContextSent = false;
             const userMessage =
               promptUuid === null
@@ -15448,7 +15494,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                           pdfReservation,
                         );
                         appContextSent = withContext !== message;
-                        return withContext;
+                        return withClaudeWorkflowReminder(
+                          withContext,
+                          workflowReminder,
+                          pdfReservation,
+                        );
                       }),
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
