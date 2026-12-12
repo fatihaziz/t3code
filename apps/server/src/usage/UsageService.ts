@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure usage summary builder.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
@@ -2826,9 +2826,7 @@ export const make = Effect.gen(function* () {
       const malformedTimestamps: number[] = [];
 
       for (const file of filesByDir[index] ?? []) {
-        if (file.malformedRecords.length > 0) {
-          for (const ts of file.malformedRecords) malformedTimestamps.push(ts);
-        }
+        for (const ts of file.malformedRecords) malformedTimestamps.push(ts);
         if (file.records.length === 0) continue;
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();

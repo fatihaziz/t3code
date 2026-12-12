@@ -67,6 +67,17 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
 
+      const rename = db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?");
+      const fork = migrationManifest.filter(([id]) => id >= 134 && id <= 137);
+      const main = migrationManifest.filter(([id]) => id === 138 || id === 139);
+      for (const [index, [, name]] of [...main, ...fork].entries()) rename.run(name, 134 + index);
+      expect(preflight().status).toBe("ready");
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 135");
+      expect(preflight().status).toBe("blocked");
+      insert.run(135, "UsageQuotaSnapshots");
+      expect(preflight().status).toBe("blocked");
+      for (const [id, name] of [...fork, ...main]) rename.run(name, id);
+
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         "ForkMigration",
         BUILD_MIGRATION_HEAD,

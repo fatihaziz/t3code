@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the bundled KWin script in an isolated JS context.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the bundled KWin script in an isolated JS context.
+/// <reference types="node" />
 import * as NodeFSP from "node:fs/promises";
 import * as NodeVM from "node:vm";
 import { expect, it } from "vite-plus/test";

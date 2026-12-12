@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolve the native Windows shortcut target and its final filesystem path at the Electron relaunch boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolve the native Windows shortcut target and its final filesystem path at the Electron relaunch boundary.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

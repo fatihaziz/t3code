@@ -1254,6 +1254,30 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
 
 const encodeUsageInputForKey = (environmentId: EnvironmentId, input: UsageSummaryInput) =>
   `${environmentId}\0${JSON.stringify(input)}`;
+const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
+
+/**
+ * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
+ * turn-on builds on this client's previous write until it settles. Another device can still race.
+ */
+export async function writeAgentMcpServerOff<A>(
+  environmentId: EnvironmentId,
+  current: ReadonlyArray<string>,
+  change: { readonly server: string; readonly off: boolean },
+  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
+): Promise<A> {
+  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
+  const others = base.filter((name) => name !== change.server);
+  const next = change.off ? [...others, change.server] : others;
+  agentMcpServersOffWriting.set(environmentId, next);
+  try {
+    return await write(next);
+  } finally {
+    if (agentMcpServersOffWriting.get(environmentId) === next) {
+      agentMcpServersOffWriting.delete(environmentId);
+    }
+  }
+}
 
 export function createServerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
@@ -1574,88 +1598,87 @@ export function createServerEnvironmentAtoms<R, E>(
 
             const supportsProgress =
               currentConfig?.environment.capabilities.serverSelfUpdateProgress === true;
-            const updateResult: ServerSelfUpdateResult = supportsProgress
-              ? yield* Effect.gen(function* () {
-                  let receivedProgress = false;
-                  const terminal = yield* Ref.make<Option.Option<ServerSelfUpdateResult>>(
-                    Option.none(),
-                  );
-                  const streamExit = yield* environmentRegistry
-                    .runStream(
-                      target.environmentId,
-                      Stream.unwrap(
-                        acceptingSession.pipe(
-                          Effect.map((session) =>
-                            runStreamInSession(
-                              session,
-                              WS_METHODS.serverUpdateServerWithProgress,
-                              target.input,
-                            ),
-                          ),
+            let updateResult: ServerSelfUpdateResult;
+            if (supportsProgress) {
+              let receivedProgress = false;
+              const terminal = yield* Ref.make<Option.Option<ServerSelfUpdateResult>>(
+                Option.none(),
+              );
+              const streamExit = yield* environmentRegistry
+                .runStream(
+                  target.environmentId,
+                  Stream.unwrap(
+                    acceptingSession.pipe(
+                      Effect.map((session) =>
+                        runStreamInSession(
+                          session,
+                          WS_METHODS.serverUpdateServerWithProgress,
+                          target.input,
                         ),
                       ),
-                    )
-                    .pipe(
-                      Stream.runForEach((event) =>
-                        Effect.sync(() => {
-                          receivedProgress ||= event.type === "progress";
-                          const state = serverUpdateStateForProgressEvent(
-                            fromVersion,
-                            targetVersion,
-                            event,
-                          );
-                          currentStage = state.stage;
-                          atomRegistry.set(stateAtom, state);
-                        }).pipe(
-                          Effect.andThen(
-                            event.type === "complete"
-                              ? Ref.set(terminal, Option.some(event.result))
-                              : Effect.void,
-                          ),
-                        ),
+                    ),
+                  ),
+                )
+                .pipe(
+                  Stream.runForEach((event) =>
+                    Effect.sync(() => {
+                      receivedProgress ||= event.type === "progress";
+                      const state = serverUpdateStateForProgressEvent(
+                        fromVersion,
+                        targetVersion,
+                        event,
+                      );
+                      currentStage = state.stage;
+                      atomRegistry.set(stateAtom, state);
+                    }).pipe(
+                      Effect.andThen(
+                        event.type === "complete"
+                          ? Ref.set(terminal, Option.some(event.result))
+                          : Effect.void,
                       ),
-                      Effect.exit,
-                    );
-                  const selfUpdateMethod = currentConfig?.environment.capabilities.serverSelfUpdate;
-                  // Desktop preparation needs its terminal commit token.
-                  const accepted =
-                    receivedProgress &&
-                    (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
-                      ? { targetVersion, method: selfUpdateMethod }
-                      : undefined;
-                  return yield* resolveServerUpdateProgressResult(
-                    targetVersion,
-                    yield* Ref.get(terminal),
-                    streamExit,
-                    accepted,
-                  );
-                })
-              : yield* Effect.gen(function* () {
-                  const selfUpdateMethod = currentConfig?.environment.capabilities.serverSelfUpdate;
-                  const exit = yield* environmentRegistry
-                    .run(
-                      target.environmentId,
-                      acceptingSession.pipe(
-                        Effect.flatMap((session) =>
-                          requestInSession(session, WS_METHODS.serverUpdateServer, target.input),
-                        ),
-                      ),
-                    )
-                    .pipe(Effect.exit);
-                  if (Exit.isSuccess(exit)) {
-                    return exit.value;
-                  }
-                  if (
-                    (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn") &&
-                    isLegacyUpdateHandoffLoss(exit.cause)
-                  ) {
-                    // Older servers can tear down the transport before their
-                    // unary acknowledgement arrives. Treat only that transport
-                    // loss as a handoff, then prove it by waiting for target ready.
-                    return { targetVersion, method: selfUpdateMethod };
-                  }
-                  return yield* Effect.failCause(exit.cause);
-                });
+                    ),
+                  ),
+                  Effect.exit,
+                );
+              const selfUpdateMethod = currentConfig?.environment.capabilities.serverSelfUpdate;
+              // Desktop preparation needs its terminal commit token.
+              const accepted =
+                receivedProgress &&
+                (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
+                  ? { targetVersion, method: selfUpdateMethod }
+                  : undefined;
+              updateResult = yield* resolveServerUpdateProgressResult(
+                targetVersion,
+                yield* Ref.get(terminal),
+                streamExit,
+                accepted,
+              );
+            } else {
+              const selfUpdateMethod = currentConfig?.environment.capabilities.serverSelfUpdate;
+              const exit = yield* environmentRegistry
+                .run(
+                  target.environmentId,
+                  acceptingSession.pipe(
+                    Effect.flatMap((session) =>
+                      requestInSession(session, WS_METHODS.serverUpdateServer, target.input),
+                    ),
+                  ),
+                )
+                .pipe(Effect.exit);
+              if (Exit.isSuccess(exit)) {
+                updateResult = exit.value;
+              } else if (
+                (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn") &&
+                isLegacyUpdateHandoffLoss(exit.cause)
+              ) {
+                // Older servers can tear down the transport before their
+                // unary acknowledgement arrives. Treat only that transport
+                // loss as a handoff, then prove it by waiting for target ready.
+                updateResult = { targetVersion, method: selfUpdateMethod };
+              } else {
+                return yield* Effect.failCause(exit.cause);
+              }
+            }
 
             if (
               updateResult.method === "desktop-app" &&
@@ -1806,6 +1829,12 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
   );
+  /** Whether the environment's Labs → Thread groups setting is on. Off until its config loads. */
+  const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
+      Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
+    ),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1876,7 +1905,7 @@ export function createServerEnvironmentAtoms<R, E>(
             environmentId,
             (revokedUsageSeqByEnv.get(environmentId) ?? 0) + 1,
           );
-          // @effect-diagnostics-next-line globalDate:off
+          // oxlint-disable-next-line effecttsgo/global-date -- Compare the revocation with client read timestamps.
           revokedUsageReadAtMsByEnv.set(environmentId, Date.now());
           forcedFreshUsageEnvironments.add(environmentId);
         }
@@ -2158,6 +2187,7 @@ export function createServerEnvironmentAtoms<R, E>(
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
+    threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */

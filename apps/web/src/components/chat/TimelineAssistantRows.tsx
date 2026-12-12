@@ -152,7 +152,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </AssistantCitationSource>
         </div>
         <PlanReplyActions rowId={row.id} />
-        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
+        {!row.showAssistantMeta &&
+        !row.assistantMetaBelow &&
+        row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>

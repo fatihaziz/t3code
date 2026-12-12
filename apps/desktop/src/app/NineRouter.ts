@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This Windows launcher adapter bounds child output and hides its console.
+// oxlint-disable effecttsgo/node-builtin-import -- This Windows launcher adapter bounds child output and hides its console.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

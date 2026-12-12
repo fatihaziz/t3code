@@ -10,7 +10,9 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { configure as configureGuestHost } from "./methods/guestHosts.ts";
 import { DesktopGuestHosts, ownsGuestPort } from "../app/DesktopGuestHosts.ts";
-import { DesktopEnvironment } from "../app/DesktopEnvironment.ts";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopConfig from "../app/DesktopConfig.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 
 it.effect(
   "limits guest host setup to the installed local owner and validates the dedicated listener PID",
@@ -21,16 +23,34 @@ it.effect(
       );
       const input = { hostname: "one.example.test" };
       const invoke = (url: string, raw: unknown = input) =>
-        configureGuestHost
-          .handler(raw, { sender: { id: 1 }, senderFrame: { url } })
-          .pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(DesktopEnvironment, { platform: "win32", isPackaged: true }),
-                Layer.mock(DesktopGuestHosts, { configure }),
+        configureGuestHost.handler(raw, { sender: { id: 1 }, senderFrame: { url } }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              DesktopEnvironment.layer({
+                dirname: "/repo/apps/desktop/src",
+                homeDirectory: "/home/test",
+                platform: "win32",
+                processArch: "x64",
+                appVersion: "1.2.3",
+                appPath: "/repo",
+                isPackaged: true,
+                resourcesPath: "/resources",
+                runningUnderArm64Translation: false,
+              }).pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    DesktopConfig.layerTest({
+                      T3CODE_HOME: "/home/test",
+                      T3CODE_MODE: "desktop",
+                    }),
+                  ),
+                ),
               ),
+              Layer.mock(DesktopGuestHosts, { configure }),
             ),
-          );
+          ),
+        );
       for (const url of [
         "https://one.example.test/guest",
         "t3code://app/guest",

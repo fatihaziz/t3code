@@ -22,7 +22,6 @@ import { Checkbox } from "../ui/checkbox";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useQuietThreadProjection } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentPresentations } from "~/state/presentation";
@@ -31,6 +30,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -49,21 +49,20 @@ import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestAdmissionActions } from "./GuestAdmission";
 import { canManageGuestShare, useCanManageGuestShare } from "./guestShareAvailability";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
-import { guestShareDialogThreadAtom } from "./guestShareDialogState";
+import { guestShareDialog } from "./guestShareDialogState";
 
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
   return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
 }
 
 export function GuestShareDialogHost() {
-  const threadRef = useAtomValue(guestShareDialogThreadAtom);
-  if (threadRef === null) return null;
+  const request = useAtomValue(guestShareDialog.atom);
+  if (request === null) return null;
+  const close = () => guestShareDialog.close(request);
   return (
-    <GuestShareDialog
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
-      onClose={() => appAtomRegistry.set(guestShareDialogThreadAtom, null)}
-    />
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
+    </DialogWindow>
   );
 }
 

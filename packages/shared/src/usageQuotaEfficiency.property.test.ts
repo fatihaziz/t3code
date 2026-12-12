@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Property tests verify deterministic UTC timestamps across quota window boundaries.
 import type {
   EnvironmentId,
   QuotaTokenEfficiency,

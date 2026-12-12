@@ -114,6 +114,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "unsupported_file",
       "files_busy",
     ]),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
@@ -417,10 +418,12 @@ const make = Effect.gen(function* () {
       });
     }
     const now = yield* DateTime.now;
+    const readThread = orchestrator.getThreadRecords(input.threadId, []).pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
+      Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })),
+    );
     if (input.reuseExisting) {
-      const { thread } = yield* orchestrator
-        .getThreadRecords(input.threadId, [])
-        .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })));
+      const { thread } = yield* readThread;
       const share = thread.guestShare;
       if (
         !share ||
@@ -449,10 +452,11 @@ const make = Effect.gen(function* () {
         ...(route === "connect" ? {} : { route }),
         expiresAt,
       })
-      .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })));
-    const { thread } = yield* orchestrator
-      .getThreadRecords(input.threadId, [])
-      .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })));
+      .pipe(
+        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
+        Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })),
+      );
+    const { thread } = yield* readThread;
     if (!thread.guestShare || thread.guestShare.id !== shareId) {
       return yield* new GuestShareCreateError({ reason: "changed" });
     }

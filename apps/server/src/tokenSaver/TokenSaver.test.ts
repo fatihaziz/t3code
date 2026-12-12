@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test file creates temporary directories for isolated SQLite and Headroom state.
+// oxlint-disable effecttsgo/node-builtin-import -- Test file creates temporary directories for isolated SQLite and Headroom state.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

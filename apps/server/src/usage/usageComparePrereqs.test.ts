@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Integration prereq tests inspect temporary cache and SQLite database trees on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Integration prereq tests inspect temporary cache and SQLite database trees on disk.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

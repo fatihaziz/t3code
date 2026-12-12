@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Quota window bounds derive exact UTC instants via DateTime/Date.parse from ISO strings and numeric timestamps.
 import {
   DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
   MAX_USAGE_SUBSCRIPTION_PRICE_USD,

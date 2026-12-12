@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Property tests verify deterministic UTC/IANA calendar instants across DST boundaries.
+// oxlint-disable effecttsgo/global-date -- Property tests verify deterministic UTC/IANA calendar instants across DST boundaries.
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,

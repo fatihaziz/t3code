@@ -18,6 +18,7 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import refreshLinkLabelSearchText from "./Migrations/138_RefreshLinkLabelSearchText.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -39,6 +40,103 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each(["upstream", "fork"])(
+    "resumes every %s prefix without changing recorded rows",
+    (origin) => {
+      const upstream = origin === "upstream";
+      const fork = [
+        "PendingGuestConnections",
+        "UsageQuotaSnapshots",
+        "ThreadWorkflowPhase",
+        "TokenSaverHashOwners",
+      ];
+      const main = ["RefreshLinkLabelSearchText", "ScheduledTaskGateScript"];
+      const tail = (upstream ? [...main, ...fork] : [...fork, ...main]).map(
+        (name, index) => [134 + index, name] as const,
+      );
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 133 });
+        const before = yield* history;
+        if (upstream) {
+          yield* refreshLinkLabelSearchText;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (134, 'RefreshLinkLabelSearchText')`;
+        }
+        for (const [id, name] of tail.slice(upstream ? 1 : 0)) {
+          assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: id }), [[id, name]]);
+          assert.deepStrictEqual(yield* history, [...before, ...tail.slice(0, id - 133)]);
+        }
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* history, [...before, ...tail]);
+        const columns =
+          yield* sql`SELECT name FROM pragma_table_info('scheduled_tasks') WHERE name = 'gate_script'`;
+        assert.lengthOf(columns, 1);
+        const objects = yield* sql`SELECT name FROM sqlite_master WHERE name IN (
+          'orchestration_v2_pending_guest_connections_idx', 'usage_quota_snapshots',
+          'orchestration_v2_thread_workflow_stage_idx', 'token_saver_hash_owners'
+        )`;
+        assert.lengthOf(objects, 4);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+    },
+  );
+
+  it.effect("rejects a mixed ledger before running any missing transform", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (135, 'ScheduledTaskGateScript')`;
+      const before = yield* history;
+      const exit = yield* Effect.exit(runMigrations());
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "135_UsageQuotaSnapshots");
+      assert.deepStrictEqual(yield* history, before);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rejects a missing fork migration below a complete head", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 136`;
+      const before = yield* history;
+      const exit = yield* Effect.exit(runMigrations());
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "136_ThreadWorkflowPhase");
+      assert.deepStrictEqual(yield* history, before);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rolls back quota tables created before a later index fails", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* sql`CREATE TABLE usage_quota_snapshots (invalid TEXT)`;
+      const before = yield* history;
+      const schema = sql`SELECT name, sql FROM sqlite_master ORDER BY name`;
+      const original = yield* schema;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(yield* schema, original);
+      yield* sql`DROP TABLE usage_quota_snapshots`;
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 135 }), [
+        [135, "UsageQuotaSnapshots"],
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rolls back a failed gate migration and resumes at the same id", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 138 });
+      const before = yield* history;
+      yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN gate_script TEXT`;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+      assert.deepStrictEqual(yield* history, before);
+      yield* sql`ALTER TABLE scheduled_tasks DROP COLUMN gate_script`;
+      assert.deepStrictEqual(yield* runMigrations(), [[139, "ScheduledTaskGateScript"]]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -132,7 +230,7 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("still starts after a newer build recorded a later V2 migration", () =>
+  it.effect("rejects an unknown later migration even after a complete prefix", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
@@ -141,7 +239,9 @@ describe("runMigrations", () => {
         VALUES (${newerMigrationId}, 'NewerV2Migration')
       `;
 
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      const exit = yield* Effect.exit(runMigrations());
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "NewerV2Migration");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

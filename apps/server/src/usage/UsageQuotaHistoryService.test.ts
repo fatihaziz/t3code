@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Persistence restart test uses a temporary on-disk SQLite database.
+// oxlint-disable effecttsgo/node-builtin-import -- Persistence restart test uses a temporary on-disk SQLite database.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

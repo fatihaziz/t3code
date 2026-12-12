@@ -22,7 +22,7 @@ import {
 import { GuestAdmissionToasts } from "./GuestAdmission";
 import { ToastProvider, toastManager } from "../ui/toast";
 import { threadEnvironment } from "~/state/threads";
-import { guestShareDialogThreadAtom } from "./guestShareDialogState";
+import { guestShareDialog } from "./guestShareDialogState";
 import { environmentPresentations } from "~/state/presentation";
 
 const ref = { environmentId: EnvironmentId.make("primary"), threadId: ThreadId.make("shared") };
@@ -43,7 +43,7 @@ const state = vi.hoisted(() => ({
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
   useAtomValue: ((atom: unknown) => {
-    if (atom === guestShareDialogThreadAtom) return ref;
+    if (atom === guestShareDialog.atom) return { id: 1, threadRef: ref };
     if (atom === environmentPresentations.serverConfigsAtom)
       return new Map([
         [

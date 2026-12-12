@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Integration tests seed real transcript and sqlite trees on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Integration tests seed real transcript and sqlite trees on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

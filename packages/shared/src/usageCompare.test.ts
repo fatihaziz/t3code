@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Explicit wall-clock instants test timezone and DST boundaries deterministically.
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, UsageDay } from "@t3tools/contracts";
 

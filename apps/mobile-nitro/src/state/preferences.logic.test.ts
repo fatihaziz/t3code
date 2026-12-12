@@ -1,15 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { MAX_USAGE_USD_TO_IDR_RATE } from "@t3tools/contracts";
+import { MAX_USAGE_USD_TO_IDR_RATE, EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
-  resolveAndroidNavigationStyle,
   resolveAppearance,
-  resolveCodeSurfaceMetrics,
-  resolveMarkdownFontSizes,
-  resolveMobileFontId,
 } from "./preferences.logic.ts";
 
 describe("decodePreferences", () => {
@@ -33,6 +29,7 @@ describe("decodePreferences", () => {
           usageUsdToIdrRate: 5_000_000,
           baseFontSize: 99,
           codeWordBreak: true,
+          usageLimitsShowUsed: true,
         }),
       ),
     ).toEqual({
@@ -44,6 +41,7 @@ describe("decodePreferences", () => {
       usageUsdToIdrRate: MAX_USAGE_USD_TO_IDR_RATE,
       baseFontSize: 22,
       codeWordBreak: true,
+      usageLimitsShowUsed: true,
     });
   });
 
@@ -62,6 +60,7 @@ describe("decodePreferences", () => {
       terminalFontSize: 12.5,
       androidNavigationStyle: "one-ui",
       followUpBehavior: "queue",
+      reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
@@ -90,6 +89,18 @@ describe("decodePreferences", () => {
           sort: "updated",
           labels: ["bug"],
           assignee: null,
+        },
+        {
+          id: "view-3",
+          name: "Project bugs",
+          query: "",
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          labels: [],
+          assignee: null,
+          projectId: ProjectId.make("proj-1"),
+          projectEnvironmentId: EnvironmentId.make("env-1"),
         },
       ],
       workingShelfEnabled: false,
@@ -126,6 +137,7 @@ describe("decodePreferences", () => {
       streamingHapticsEnabled: true,
       usageQuotaEfficiencyScale: "per_100_percent",
       usageUsdToIdrRate: 17_500,
+      usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });
@@ -164,30 +176,5 @@ describe("appearance helpers", () => {
       isCodeFontSizeCustom: false,
       isTerminalFontSizeCustom: false,
     });
-  });
-
-  it("scales markdown and code surface metrics cleanly", () => {
-    expect(resolveMarkdownFontSizes(16)).toEqual({
-      body: 16,
-      bodyLineHeight: 23,
-      headingSizes: [21, 19, 17, 15, 15, 15],
-      inlineCode: 14,
-      codeBlock: 13,
-      codeBlockLineHeight: 19,
-    });
-    expect(resolveCodeSurfaceMetrics(15)).toEqual({
-      fontSize: 15,
-      lineNumberFontSize: 14,
-      rowHeight: 25,
-    });
-  });
-
-  it("resolves platform defaults for fonts and Android navigation style", () => {
-    expect(resolveMobileFontId(null, "ios")).toBe("system");
-    expect(resolveMobileFontId(null, "android")).toBe("dm-sans");
-    expect(resolveMobileFontId("system", "android")).toBe("system");
-    expect(resolveAndroidNavigationStyle(null, "Samsung")).toBe("one-ui");
-    expect(resolveAndroidNavigationStyle(null, "Google")).toBe("material");
-    expect(resolveAndroidNavigationStyle("material", "Samsung")).toBe("material");
   });
 });

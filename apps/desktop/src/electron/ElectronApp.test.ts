@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise native realpath and pin reads in a temporary release directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise native realpath and pin reads in a temporary release directory.
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";

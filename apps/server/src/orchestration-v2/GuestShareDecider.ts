@@ -157,7 +157,13 @@ export function decideGuestShareCommand(input: {
         return Result.fail("The current guest link changed. Reopen sharing to continue.");
       return share === null ? Result.succeed(thread) : withShare(null);
     case "thread.guest-share.redeem": {
-      if (share === null || share.id !== command.shareId || isExpired(share, now)) {
+      if (
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        share === null ||
+        share.id !== command.shareId ||
+        isExpired(share, now)
+      ) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
       if (share.guestName !== null) return Result.fail(GUEST_FAILURE.used);

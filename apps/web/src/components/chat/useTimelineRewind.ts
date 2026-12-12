@@ -154,6 +154,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }));
     setThreadError(activeThread.id, null);
     const draftInput = {
+      threadId: activeThread.id,
       message,
       environmentId,
       draftTarget: composerDraftTarget,
@@ -166,7 +167,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         : await rewindToMessage({
             ...draftInput,
             routeThreadRef,
-            threadId: activeThread.id,
             turnCount,
             restoreFiles: restoreFiles === true,
             // Keep the live checkpoint identity when command context refetches a bounded window.

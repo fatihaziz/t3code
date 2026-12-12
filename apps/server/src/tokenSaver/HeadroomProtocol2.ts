@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Low-level child-process bridge for the native omp-headroom protocol-2 binary.
+// oxlint-disable effecttsgo/node-builtin-import -- Low-level child-process bridge for the native omp-headroom protocol-2 binary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -214,7 +214,7 @@ function spawnHeadroom(
       return;
     }
 
-    // @effect-diagnostics-next-line globalTimers:off -- Raw child_process timeout in low-level Promise bridge.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Raw child_process timeout in low-level Promise bridge.
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;

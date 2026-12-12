@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Benchmark creates isolated temp directories for Headroom state.
+// oxlint-disable effecttsgo/node-builtin-import -- Benchmark creates isolated temp directories for Headroom state.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

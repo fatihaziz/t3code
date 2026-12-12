@@ -78,7 +78,13 @@ export function deriveThreadCheckpointSummaries(
   let nextMessageIndex = -1;
   const rewindCheckpoints = conversationRewindCheckpoints(projection);
   return rewindCheckpoints.flatMap((checkpoint) => {
-    if (checkpoint.appRunOrdinal === null || checkpoint.runId === null) return [];
+    // A revert keeps the checkpoints of the turns it discarded, marked stale.
+    if (
+      checkpoint.appRunOrdinal === null ||
+      checkpoint.runId === null ||
+      checkpoint.status === "stale"
+    )
+      return [];
     const messages = projection.messages;
     if (assistantMessageIdsByRun === undefined) {
       assistantMessageIdsByRun = new Map();

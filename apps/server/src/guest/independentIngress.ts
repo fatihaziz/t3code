@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- NodeHttpServer.make takes a Node server factory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.make takes a Node server factory.
 import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Cause from "effect/Cause";

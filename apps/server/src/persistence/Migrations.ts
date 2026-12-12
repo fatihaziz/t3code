@@ -148,8 +148,10 @@ import Migration0134 from "./Migrations/134_PendingGuestConnections.ts";
 import Migration0135 from "./Migrations/135_UsageQuotaSnapshots.ts";
 import Migration0136 from "./Migrations/136_ThreadWorkflowPhase.ts";
 import Migration0137 from "./Migrations/137_TokenSaverHashOwners.ts";
+import Migration0138 from "./Migrations/138_RefreshLinkLabelSearchText.ts";
+import Migration0139 from "./Migrations/139_ScheduledTaskGateScript.ts";
 
-const migrationEntries = [
+const sharedEntries = [
   [1, "OrchestrationEvents", Migration0001],
   [2, "OrchestrationCommandReceipts", Migration0002],
   [3, "CheckpointDiffBlobs", Migration0003],
@@ -284,19 +286,46 @@ const migrationEntries = [
   [131, "WorkflowRunResultPreviews", Migration0131],
   [132, "DropCommandReceiptSequenceIndex", Migration0132],
   [133, "StripStoredToolOutputImageBytes", Migration0133],
+] as const;
+
+// IDs 134–135 shipped independently. Never relabel installed rows: append the other branch's work.
+const forkTail = [
   [134, "PendingGuestConnections", Migration0134],
   [135, "UsageQuotaSnapshots", Migration0135],
   [136, "ThreadWorkflowPhase", Migration0136],
   [137, "TokenSaverHashOwners", Migration0137],
 ] as const;
+const upstreamTail = [
+  [134, "RefreshLinkLabelSearchText", Migration0138],
+  [135, "ScheduledTaskGateScript", Migration0139],
+] as const;
+const migrationEntries = [
+  ...sharedEntries,
+  ...forkTail,
+  ...upstreamTail.map(([id, name, migration]) => [id + forkTail.length, name, migration] as const),
+];
+const upstreamEntries = [
+  ...sharedEntries,
+  ...upstreamTail,
+  ...forkTail.map(([id, name, migration]) => [id + upstreamTail.length, name, migration] as const),
+];
+
+function entriesForHistory(
+  recorded: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+) {
+  const [firstId, firstName] = upstreamTail[0];
+  return recorded.some(({ id, name }) => id === firstId && name === firstName)
+    ? upstreamEntries
+    : migrationEntries;
+}
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
-const makeMigrationLoader = (throughId?: number) =>
+const makeMigrationLoader = (entries: ReturnType<typeof entriesForHistory>, throughId: number) =>
   Migrator.fromRecord(
     Object.fromEntries(
-      migrationEntries
-        .filter(([id]) => throughId === undefined || id <= throughId)
+      entries
+        .filter(([id]) => id <= throughId)
         .map(([id, name, migration]) => [`${id}_${name}`, migration]),
     ),
   );
@@ -309,7 +338,7 @@ export function skippedV2Migrations(
 ): string[] {
   const latestRecordedId = Math.max(0, ...recorded.map((row) => row.id));
   const recordedNames = new Map(recorded.map((row) => [row.id, row.name]));
-  return migrationManifest.flatMap(([id, name]) => {
+  const skipped = entriesForHistory(recorded).flatMap(([id, name]) => {
     if (
       id < FIRST_V2_MIGRATION_ID ||
       id > latestRecordedId ||
@@ -319,6 +348,12 @@ export function skippedV2Migrations(
     const recordedName = recordedNames.get(id);
     return recordedName === name ? [] : [`${id}_${name} (recorded: ${recordedName ?? "nothing"})`];
   });
+  for (const { id, name } of recorded) {
+    if (id > latestMigrationId && (throughId === undefined || id <= throughId)) {
+      skipped.push(`${id}_${name} (unknown to this build)`);
+    }
+  }
+  return skipped;
 }
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
@@ -329,17 +364,15 @@ const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function*
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return;
+  if (tables.length === 0) return migrationEntries;
   const recorded = yield* sql<{
     readonly migration_id: number;
     readonly name: string;
   }>`SELECT migration_id, name FROM effect_sql_migrations`;
-  const skipped = skippedV2Migrations(
-    recorded.map((row) => ({ id: row.migration_id, name: row.name })),
-    throughId,
-  );
+  const history = recorded.map((row) => ({ id: row.migration_id, name: row.name }));
+  const skipped = skippedV2Migrations(history, throughId);
   const latestRecordedId = Math.max(0, ...recorded.map((row) => row.migration_id));
-  if (skipped.length === 0) return;
+  if (skipped.length === 0) return entriesForHistory(history);
   return yield* new Migrator.MigrationError({
     kind: "BadState",
     message: `This database's migration history would skip required schema migrations: ${skipped.join(", ")}. The migrator skips every id up to the highest recorded id (${latestRecordedId}), regardless of name. It was probably written by a different build. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
@@ -382,9 +415,9 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
-  if (includesV2) {
-    yield* assertV2MigrationsCanRun(toMigrationInclusive);
-  }
+  const entries = includesV2
+    ? yield* assertV2MigrationsCanRun(toMigrationInclusive)
+    : migrationEntries;
   const sql = yield* SqlClient.SqlClient;
   const ledger = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
@@ -396,7 +429,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
           readonly id: number | null;
         }>`SELECT MAX(migration_id) AS id FROM effect_sql_migrations`;
   const latestRecordedId = latest?.id ?? 0;
-  const pending = migrationEntries.filter(
+  const pending = entries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
@@ -418,7 +451,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
           }),
         );
       }
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(entries, id) })));
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
@@ -432,7 +465,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     readonly migration_id: number;
     readonly name: string;
   }>`SELECT migration_id, name FROM effect_sql_migrations`;
-  const manifestNames = new Map<number, string>(migrationEntries.map(([id, name]) => [id, name]));
+  const manifestNames = new Map<number, string>(entries.map(([id, name]) => [id, name]));
   const divergent = recorded.flatMap((row) => {
     const expected = manifestNames.get(row.migration_id);
     if (expected === undefined) {

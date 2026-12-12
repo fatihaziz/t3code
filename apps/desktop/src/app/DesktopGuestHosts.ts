@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The connector's Node stdin handle is the lifetime lease shared with the Rust child.
+// oxlint-disable effecttsgo/node-builtin-import -- The connector's Node stdin handle is the lifetime lease shared with the Rust child.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import type * as NodeStream from "node:stream";
@@ -65,7 +65,7 @@ async function guestListenerReady(backend: Backend, host: Host) {
   if (host.port === backend.port) return false;
   const url = `http://127.0.0.1:${host.port}/guest`;
   try {
-    // @effect-diagnostics-next-line globalFetch:off -- Probe only the literal loopback address and forbid redirects.
+    // oxlint-disable-next-line effecttsgo/global-fetch -- Probe only the literal loopback address and forbid redirects.
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) });
     await response.body?.cancel();
     if (!response.ok || response.headers.get("x-t3-guest-origin") !== `https://${host.hostname}`)
@@ -127,7 +127,7 @@ export const layer = Layer.effect(
       backend = undefined;
       const closing = [...leases.values()];
       for (const lease of closing) lease.child.stdin.end();
-      await Promise.all(closing.map((lease) => lease.closed));
+      for (const lease of closing) await lease.closed;
       failed.clear();
     });
     yield* Effect.addFinalizer(() => stop);

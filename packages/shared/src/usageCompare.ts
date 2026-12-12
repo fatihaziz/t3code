@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Calendar comparison boundaries require explicit Intl wall-clock resolution.
+// oxlint-disable effecttsgo/global-date -- Calendar comparison boundaries require explicit Intl wall-clock resolution.
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
