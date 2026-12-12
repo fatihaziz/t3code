@@ -172,7 +172,11 @@ it("shows the reported CLI window separately from managed ChatGPT usage and clea
     .element(screen.getByText("ChatGPT Work on Desk, ChatGPT Personal on Desk"))
     .toBeVisible();
   await expect
-    .element(screen.getByText("View usage in ChatGPT with your connected account."))
+    .element(
+      screen.getByText(
+        "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+      ),
+    )
     .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Manage usage" })).toBeVisible();
   await screen.rerender(
