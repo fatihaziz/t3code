@@ -1,22 +1,28 @@
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
   type EnvironmentId,
-  type UsageBucket,
+  type UsageReportingBucket,
   type UsageProviderKind,
-  type UsageSource,
-  type UsageSourceFingerprint,
+  type UsageReportingKind,
+  type UsageReportingSource,
+  type UsageReportingSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
 } from "@t3tools/contracts";
 
-export interface EnvironmentUsage {
+export interface EnvironmentUsage<K extends UsageReportingKind = UsageProviderKind> {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly summary: UsageSummary;
+  readonly summary: Omit<UsageSummary, "buckets" | "sources"> & {
+    readonly buckets: readonly (UsageReportingBucket & { readonly provider: K })[];
+    readonly sources: readonly (UsageReportingSource & {
+      readonly fingerprint: { readonly provider: K };
+    })[];
+  };
 }
 
-export interface ProviderTotals {
-  readonly provider: UsageProviderKind;
+export interface ProviderTotals<K extends UsageReportingKind = UsageProviderKind> {
+  readonly provider: K;
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly records: number;
@@ -25,9 +31,9 @@ export interface ProviderTotals {
   readonly tokenShare: number;
 }
 
-export interface ModelTotals {
+export interface ModelTotals<K extends UsageReportingKind = UsageProviderKind> {
   readonly model: string;
-  readonly provider: UsageProviderKind;
+  readonly provider: K;
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly tokens: UsageTokenTotals;
@@ -39,23 +45,23 @@ export interface ModelTotals {
 }
 
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
-export function isModelCostUnknown(model: ModelTotals): boolean {
+export function isModelCostUnknown(model: ModelTotals<UsageReportingKind>): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
-export interface DailyTotals {
+export interface DailyTotals<K extends UsageReportingKind = UsageProviderKind> {
   readonly day: string;
   readonly costUsd: number;
   readonly totalTokens: number;
-  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  readonly byProvider: ReadonlyMap<K, { costUsd: number; totalTokens: number }>;
 }
 
-export interface HourlyTotals {
+export interface HourlyTotals<K extends UsageReportingKind = UsageProviderKind> {
   readonly day: string;
   readonly hourStart: string;
   readonly costUsd: number;
   readonly totalTokens: number;
-  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  readonly byProvider: ReadonlyMap<K, { costUsd: number; totalTokens: number }>;
 }
 
 export interface CostQuality {
@@ -86,7 +92,7 @@ export interface UsageContractMismatch {
   readonly contractVersion: number;
 }
 
-export interface MergedUsage {
+export interface MergedUsage<K extends UsageReportingKind = UsageProviderKind> {
   readonly costUsd: number;
   readonly uncachedInputTokens: number;
   readonly cachedInputTokens: number;
@@ -96,10 +102,10 @@ export interface MergedUsage {
   readonly totalTokens: number;
   readonly records: number;
   readonly sessions: number;
-  readonly providers: readonly ProviderTotals[];
-  readonly models: readonly ModelTotals[];
-  readonly daily: readonly DailyTotals[];
-  readonly hourly: readonly HourlyTotals[];
+  readonly providers: readonly ProviderTotals<K>[];
+  readonly models: readonly ModelTotals<K>[];
+  readonly daily: readonly DailyTotals<K>[];
+  readonly hourly: readonly HourlyTotals<K>[];
   readonly costQuality: CostQuality;
   readonly categoryCost: CategoryCost;
   readonly speedCost: SpeedCost;
@@ -109,7 +115,7 @@ export interface MergedUsage {
 }
 
 // volumeId distinguishes machines sharing a hostname and home path.
-function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
+function fingerprintKey(fingerprint: UsageReportingSourceFingerprint): string {
   return [
     fingerprint.hostId,
     fingerprint.provider,
@@ -122,8 +128,8 @@ function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
 // physicalSourceId joins a directory read natively by Windows and through a WSL mount (path
 // and dev:ino both differ); the legacy key still joins installs whose host scopes differ.
 export function sourceIdentity(
-  fingerprints: Iterable<UsageSourceFingerprint>,
-): (fingerprint: UsageSourceFingerprint) => string {
+  fingerprints: Iterable<UsageReportingSourceFingerprint>,
+): (fingerprint: UsageReportingSourceFingerprint) => string {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     const next = parent.get(key);
@@ -141,7 +147,10 @@ export function sourceIdentity(
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
 
-function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
+function bucketsForSource(
+  summary: EnvironmentUsage<UsageReportingKind>["summary"],
+  source: UsageReportingSource,
+): readonly UsageReportingBucket[] {
   const providerSources = summary.sources.filter(
     (entry) => entry.fingerprint.provider === source.fingerprint.provider,
   );
@@ -153,25 +162,28 @@ function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly 
   );
 }
 
-function bucketKey(bucket: UsageBucket): string {
+function bucketKey(bucket: UsageReportingBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
 function claimSources(
-  environments: readonly EnvironmentUsage[],
-  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+  environments: readonly EnvironmentUsage<UsageReportingKind>[],
+  sourceKey: (fingerprint: UsageReportingSourceFingerprint) => string,
 ): {
-  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
-  readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
+  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageReportingSource }>;
+  readonly supplementalBucketsByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    ReadonlySet<UsageReportingBucket>
+  >;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
   const ownerScanByFingerprint = new Map<
     string,
-    { environment: EnvironmentUsage; source: UsageSource }
+    { environment: EnvironmentUsage<UsageReportingKind>; source: UsageReportingSource }
   >();
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
-  const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
+  const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageReportingBucket>>();
   const sessionsByFingerprint = new Map<string, number>();
   const duplicates: string[] = [];
 
@@ -217,7 +229,8 @@ function claimSources(
         seenBucketKeysByFingerprint.set(key, seen);
       }
       const supplemental =
-        supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
+        supplementalBucketsByEnvironment.get(environment.environmentId) ??
+        new Set<UsageReportingBucket>();
       let added = false;
       for (const bucket of bucketsForSource(environment.summary, source)) {
         const cell = bucketKey(bucket);
@@ -243,19 +256,19 @@ function claimSources(
   };
 }
 
-function ownedContribution(
-  environment: EnvironmentUsage,
-  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
-  supplementalBuckets: ReadonlySet<UsageBucket>,
+function ownedContribution<K extends UsageReportingKind>(
+  environment: EnvironmentUsage<K>,
+  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageReportingSource }>,
+  supplementalBuckets: ReadonlySet<UsageReportingBucket>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
-  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+  sourceKey: (fingerprint: UsageReportingSourceFingerprint) => string,
 ): {
-  readonly buckets: readonly UsageBucket[];
-  readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
+  readonly buckets: EnvironmentUsage<K>["summary"]["buckets"];
+  readonly sessionsByProvider: ReadonlyMap<K, number>;
 } {
-  const ownedProviders = new Set<UsageProviderKind>();
+  const ownedProviders = new Set<K>();
   const ownedSources = new Set<string>();
-  const sessionsByProvider = new Map<UsageProviderKind, number>();
+  const sessionsByProvider = new Map<K, number>();
   for (const source of environment.summary.sources) {
     if (source.status === "missing") continue;
     const key = sourceKey(source.fingerprint);
@@ -285,7 +298,7 @@ function ownedContribution(
   };
 }
 
-function bucketTokens(bucket: UsageBucket): number {
+function bucketTokens(bucket: UsageReportingBucket): number {
   // reasoningTokens is a subset of outputTokens and must not be added again.
   return (
     bucket.totals.uncachedInputTokens +
@@ -299,7 +312,7 @@ export function isCompatibleUsageContractVersion(version: number, expected: numb
   return version >= USAGE_MERGE_COMPATIBLE_SINCE && version <= expected;
 }
 
-const EMPTY_MERGED: MergedUsage = {
+const EMPTY_MERGED: MergedUsage<never> = {
   costUsd: 0,
   uncachedInputTokens: 0,
   cachedInputTokens: 0,
@@ -326,13 +339,13 @@ const EMPTY_MERGED: MergedUsage = {
   contractMismatches: [],
 };
 
-export function mergeUsage(
-  environments: readonly EnvironmentUsage[],
+export function mergeUsage<K extends UsageReportingKind = UsageProviderKind>(
+  environments: readonly EnvironmentUsage<K>[],
   expectedContractVersion: number,
-): MergedUsage {
+): MergedUsage<K> {
   if (environments.length === 0) return EMPTY_MERGED;
 
-  const current: EnvironmentUsage[] = [];
+  const current: EnvironmentUsage<K>[] = [];
   const contractMismatches: UsageContractMismatch[] = [];
   for (const environment of environments) {
     if (
@@ -378,13 +391,13 @@ export function mergeUsage(
   const speedCost = { fast: 0, ultrafast: 0, premium: 0 };
 
   const providerAccumulator = new Map<
-    UsageProviderKind,
+    K,
     { costUsd: number; totalTokens: number; records: number; sessions: number }
   >();
   const modelAccumulator = new Map<
     string,
     {
-      provider: UsageProviderKind;
+      provider: K;
       costUsd: number;
       totalTokens: number;
       tokens: UsageTokenTotals;
@@ -398,7 +411,7 @@ export function mergeUsage(
     {
       costUsd: number;
       totalTokens: number;
-      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      byProvider: Map<K, { costUsd: number; totalTokens: number }>;
     }
   >();
   const hourlyAccumulator = new Map<
@@ -408,7 +421,7 @@ export function mergeUsage(
       hourStart: string;
       costUsd: number;
       totalTokens: number;
-      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      byProvider: Map<K, { costUsd: number; totalTokens: number }>;
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
@@ -507,7 +520,7 @@ export function mergeUsage(
       const day = dailyAccumulator.get(bucket.day) ?? {
         costUsd: 0,
         totalTokens: 0,
-        byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+        byProvider: new Map<K, { costUsd: number; totalTokens: number }>(),
       };
       day.costUsd += bucket.costUsd;
       day.totalTokens += tokens;
@@ -523,7 +536,7 @@ export function mergeUsage(
           hourStart: bucket.hourStart,
           costUsd: 0,
           totalTokens: 0,
-          byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+          byProvider: new Map<K, { costUsd: number; totalTokens: number }>(),
         };
         hour.costUsd += bucket.costUsd;
         hour.totalTokens += tokens;
@@ -541,7 +554,7 @@ export function mergeUsage(
 
   const totalTokens = uncachedInputTokens + cachedInputTokens + cacheCreationTokens + outputTokens;
 
-  const providers: ProviderTotals[] = [...providerAccumulator.entries()]
+  const providers: ProviderTotals<K>[] = [...providerAccumulator.entries()]
     .map(([provider, totals]) => ({
       provider,
       costUsd: totals.costUsd,
@@ -553,7 +566,7 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd);
 
-  const models: ModelTotals[] = [...modelAccumulator.entries()]
+  const models: ModelTotals<K>[] = [...modelAccumulator.entries()]
     .map(([key, totals]) => ({
       model: key.slice(key.indexOf(" ") + 1),
       provider: totals.provider,
@@ -568,7 +581,7 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
-  const daily: DailyTotals[] = [...dailyAccumulator.entries()]
+  const daily: DailyTotals<K>[] = [...dailyAccumulator.entries()]
     .map(([day, totals]) => ({
       day,
       costUsd: totals.costUsd,
@@ -577,7 +590,7 @@ export function mergeUsage(
     }))
     .sort((a, b) => a.day.localeCompare(b.day));
 
-  const hourly: HourlyTotals[] = [...hourlyAccumulator.values()].sort((a, b) =>
+  const hourly: HourlyTotals<K>[] = [...hourlyAccumulator.values()].sort((a, b) =>
     a.hourStart.localeCompare(b.hourStart),
   );
 

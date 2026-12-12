@@ -94,6 +94,80 @@ function makeSavedAccounting(): TokenSaverAccountingSummary {
 }
 
 describe("ThreadDetailsWorkflow browser rendering", () => {
+  it.each([390, 920])(
+    "shows actual worker models and separate turn usage at %i px",
+    async (width) => {
+      using _style = mountStylesheet();
+      await page.viewport(width, 780);
+      const changes: unknown[] = [];
+      const state = makeBuildWorkflowState({
+        assistantMode: { enabled: true, workerModel: "preferred" },
+        workers: [
+          {
+            workerId: "desktop-ui",
+            name: "Aster",
+            origin: "app_owned",
+            scope: "web",
+            role: "review",
+            provider: "codex",
+            selectedModel: "requested-model",
+            workerDecision: {
+              source: "jev",
+              selector: "ranked",
+              thinking: "medium",
+              spawnModel: "recommended",
+              quota: "available",
+            },
+            selectedEffort: "medium",
+            executedModel: "reported-model",
+            status: "active",
+            executionStatus: "running",
+            updatedAt: NOW,
+            usage: { usageStatus: "partial", inputTokens: 310, outputTokens: 20 },
+          },
+        ],
+        usageTurns: [
+          {
+            turnId: "parent-turn",
+            workerId: null,
+            usageStatus: "complete",
+            inputTokens: 40,
+            outputTokens: 2,
+          },
+        ],
+      });
+      await using _screen = await render(
+        <TooltipProvider>
+          <ThreadWorkflowStatusBar
+            workflowState={state}
+            tokenSaver={makeSavedAccounting()}
+            onAssistantModeChange={(mode) => changes.push(mode)}
+          />
+        </TooltipProvider>,
+      );
+      const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
+      const chip = bar.querySelector("[data-workflow-worker-chip]")!;
+      expect(chip.textContent).toContain("Aster · reported-model");
+      expect(chip.textContent).not.toContain("requested-model");
+      expect(bar.textContent).not.toContain("0 workers");
+      expect(bar.querySelector("[data-workflow-token-split]")?.textContent).toContain(
+        "Steering: 42 / Workers: 330 (Partial)",
+      );
+      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+      await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
+      const row = bar.querySelector("[data-workflow-worker-row]")!;
+      expect(row.textContent).toContain("requested-model@medium");
+      expect(row.textContent).toContain("codex/reported-model");
+      expect(row.textContent).toContain("W1 · Verify thread status");
+      expect(row.textContent).toContain("review");
+      expect(row.textContent).toContain("Running");
+      expect(row.textContent).toContain("JEV · ranked → recommended@medium");
+      await userEvent.click(page.getByRole("switch", { name: "Assistant mode" }));
+      expect(changes).toEqual([{ enabled: false, workerModel: "preferred" }]);
+      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+    },
+  );
+
   it("renders stage, auto, repair round, current task, worker counts, savings, and expands open acceptance check with owner and evidence", async () => {
     using _style = mountStylesheet();
     const screen = await render(

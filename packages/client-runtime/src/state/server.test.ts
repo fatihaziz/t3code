@@ -2055,9 +2055,10 @@ describe("usage summary revision deduplication", () => {
     // Matching revision hydrates cached buckets and strips notModified.
     const matched = hydrateUsageSummary(
       { ...base, buckets: [], revision: "rev-2", notModified: true },
-      base,
+      { ...base, importedBuckets: [{ ...bucket, provider: "9router" }] },
     );
     expect(matched.buckets).toEqual([bucket]);
+    expect(matched.importedBuckets).toEqual([{ ...bucket, provider: "9router" }]);
     expect(matched.notModified).toBeUndefined();
 
     // Mismatched revision must NOT attach base's buckets from a different revision.

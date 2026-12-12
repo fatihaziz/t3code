@@ -1,0 +1,234 @@
+import { expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  ThreadWorkflowState,
+  threadWorkflowSummary,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Subagent,
+  type ThreadWorkflowPhaseOperation,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { decideThreadWorkflowState } from "./ThreadWorkflowDecider.ts";
+import { projectWorkflowTelemetry, workflowTaskId } from "./WorkflowTelemetry.ts";
+
+const decodeState = Schema.decodeUnknownSync(ThreadWorkflowState);
+const now = DateTime.makeUnsafe("2026-12-12T10:00:00Z");
+const main = RunId.make("main");
+const instanceId = ProviderInstanceId.make("codex");
+const task: OrchestrationV2Subagent = {
+  id: NodeId.make("worker-a"),
+  threadId: ThreadId.make("parent"),
+  runId: main,
+  parentNodeId: NodeId.make("root"),
+  origin: "app_owned",
+  workerRole: "review",
+  workerDecision: {
+    source: "jev",
+    selector: "candidate",
+    thinking: "medium",
+    spawnModel: "recommended",
+    quota: "available",
+  },
+  createdBy: "agent",
+  driver: ProviderDriverKind.make("codex"),
+  providerInstanceId: instanceId,
+  providerThreadId: null,
+  childThreadId: ThreadId.make("child"),
+  nativeTaskRef: null,
+  prompt: "Act as the review sub-agent for this task.\n\nReview",
+  title: "Aster",
+  model: "requested",
+  modelSelection: {
+    instanceId,
+    model: "requested",
+    options: [{ id: "reasoningEffort", value: "medium" }],
+  },
+  status: "running",
+  result: null,
+  startedAt: now,
+  completedAt: null,
+  updatedAt: now,
+};
+const turn: OrchestrationV2ProviderTurn = {
+  id: ProviderTurnId.make("child-turn"),
+  providerThreadId: ProviderThreadId.make("child-session"),
+  nodeId: task.id,
+  runAttemptId: null,
+  nativeTurnRef: null,
+  ordinal: 1,
+  status: "completed",
+  startedAt: now,
+  completedAt: now,
+  model: "actual",
+  turnTokenUsage: {
+    usageScope: "main_agent",
+    usageStatus: "complete",
+    hasSubagents: true,
+    inputTokens: 30,
+    outputTokens: 7,
+    otherUsage: { inputTokens: 400, outputTokens: 500 },
+  },
+};
+
+function phase(
+  current: ThreadWorkflowState | null,
+  operation: ThreadWorkflowPhaseOperation,
+  actorRunId = main,
+) {
+  const result = decideThreadWorkflowState({
+    current,
+    operation,
+    actorRole: "main",
+    actorRunId,
+    now,
+    authority: { currentMainRunId: actorRunId, inactiveRunIds: new Set(), hasRuns: true },
+  });
+  if (Result.isFailure(result)) throw new Error(result.failure);
+  return result.success;
+}
+const framed = phase(null, {
+  action: "frame",
+  assistantMode: { enabled: true, workerModel: "preferred" },
+  outcome: "Telemetry",
+  scope: "server",
+  acceptanceChecks: [{ id: "proof", description: "Review", owner: task.id }],
+});
+
+it("charges the original fork and tagged follow-ups but not independent child prompts", () => {
+  const followUp = NodeId.make("next");
+  expect(workflowTaskId({ ordinal: 1 }, task.id)).toBe(task.id);
+  expect(workflowTaskId({ ordinal: 2 }, task.id)).toBeUndefined();
+  expect(workflowTaskId({ ordinal: 2, delegatedTaskId: followUp }, task.id)).toBe(followUp);
+  expect(workflowTaskId(undefined, task.id)).toBeUndefined();
+});
+
+it("keeps executions distinct across block, resume and handoff without promoting a selection", () => {
+  let state = projectWorkflowTelemetry(framed, task);
+  expect(state.workers[0]).toMatchObject({
+    selectedModel: "requested",
+    selectedEffort: "medium",
+    role: "review",
+  });
+  expect(state.workers[0]?.executedModel).toBeUndefined();
+  state = phase(state, { action: "block", reason: "pending", resumeCondition: "reply" });
+  state = projectWorkflowTelemetry(state, task, turn);
+  state = projectWorkflowTelemetry(state, {
+    ...task,
+    origin: "provider_native",
+    id: NodeId.make("worker-b"),
+    model: null,
+  });
+  expect(state.stage).toBe("BLOCKED");
+  const resumed = phase(state, { action: "resume" }, RunId.make("successor"));
+  const decoded = decodeState(JSON.parse(JSON.stringify(resumed)));
+  expect(decoded.workers).toHaveLength(2);
+  expect(decoded.workers[0]?.workerDecision).toEqual(task.workerDecision);
+  expect(decoded.assistantMode).toEqual(framed.assistantMode);
+  expect(decoded.workers[0]?.executedModel).toBe("actual");
+  expect(threadWorkflowSummary(decoded)?.workerUsage).toEqual({
+    usageStatus: "partial",
+    inputTokens: 30,
+    outputTokens: 7,
+  });
+});
+
+it("persists an explicit assistant preference through reframe and blocked updates", () => {
+  const reframed = phase(framed, {
+    action: "frame",
+    outcome: "New outcome",
+    scope: "server",
+    acceptanceChecks: [{ id: "proof", description: "Review" }],
+  });
+  expect(reframed.assistantMode).toEqual(framed.assistantMode);
+  const blocked = phase(reframed, { action: "block", reason: "pending", resumeCondition: "reply" });
+  const disabled = phase(blocked, {
+    action: "set_assistant_mode",
+    assistantMode: { enabled: false, workerModel: null },
+  });
+  expect(disabled.stage).toBe("BLOCKED");
+  expect(threadWorkflowSummary(phase(disabled, { action: "resume" }))?.assistantMode).toEqual({
+    enabled: false,
+    workerModel: null,
+  });
+});
+
+it("records remote completion without inventing usage or reusing the selected model", () => {
+  const remote = {
+    ...task,
+    childThreadId: null,
+    remoteChild: {
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make("remote-child"),
+      label: "Remote",
+    },
+  };
+  const pending = projectWorkflowTelemetry(framed, remote);
+  const done = projectWorkflowTelemetry(pending, {
+    ...remote,
+    status: "completed",
+    executedModel: "reported",
+  });
+  expect(done.workers).toHaveLength(1);
+  expect(done.workers[0]).toMatchObject({
+    status: "completed",
+    selectedModel: "requested",
+    executedModel: "reported",
+    usage: { usageStatus: "unavailable" },
+  });
+});
+
+it("replaces turn snapshots, excludes compaction and marks bounded totals partial", () => {
+  let state = projectWorkflowTelemetry(framed, task, turn);
+  state = projectWorkflowTelemetry(state, task, turn);
+  state = projectWorkflowTelemetry(state, task, {
+    ...turn,
+    turnTokenUsage: {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      inputTokens: 12,
+      outputTokens: 5,
+    },
+  });
+  state = projectWorkflowTelemetry(state, undefined, {
+    ...turn,
+    id: ProviderTurnId.make("parent-turn"),
+  });
+  expect(threadWorkflowSummary(state)).toMatchObject({
+    steeringUsage: { usageStatus: "complete", inputTokens: 30, outputTokens: 7 },
+    workerUsage: { usageStatus: "complete", inputTokens: 12, outputTokens: 5 },
+  });
+  for (let i = 0; i < 150; i++) {
+    state = projectWorkflowTelemetry(
+      state,
+      { ...task, status: "completed", id: NodeId.make("worker-" + i) },
+      { ...turn, id: ProviderTurnId.make("turn-" + i) },
+    );
+  }
+  expect(state.workers.length).toBe(32);
+  expect(state.workers.find((worker) => worker.workerId === task.id)?.status).toBe("active");
+  expect(threadWorkflowSummary(state)?.workerUsage?.inputTokens).toBe(12 + 126 * 30);
+  expect(state.usageTurns).toHaveLength(128);
+  expect(threadWorkflowSummary(state)?.workerUsage?.usageStatus).toBe("partial");
+});
+
+it("retains the assistant preference but clears old evidence and workers on a changed task", () => {
+  const next = phase(projectWorkflowTelemetry(framed, task, turn), {
+    action: "frame",
+    scope: "another task",
+    outcome: "Another outcome",
+    acceptanceChecks: [{ id: "next", description: "Next check" }],
+  });
+  expect(next.assistantMode).toEqual(framed.assistantMode);
+  expect(next.workers).toEqual([]);
+  expect(next.usageTurns).toBeUndefined();
+});

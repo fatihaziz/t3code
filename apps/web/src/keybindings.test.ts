@@ -25,6 +25,19 @@ import {
   type ShortcutEventLike,
 } from "./keybindings";
 
+it("reserves effort cycling for a focused composer in both directions", () => {
+  for (const shiftKey of [false, true]) {
+    const tab = event({ key: "Tab", shiftKey });
+    assert.equal(
+      resolveShortcutCommand(tab, DEFAULT_RESOLVED_KEYBINDINGS, {
+        context: { composerFocus: true },
+      }),
+      "composer.cycleEffort",
+    );
+    assert.isNull(resolveShortcutCommand(tab, DEFAULT_RESOLVED_KEYBINDINGS));
+  }
+});
+
 function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   return {
     key: "j",

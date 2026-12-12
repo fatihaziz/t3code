@@ -55,6 +55,7 @@ import {
   dismissThreadUserInput,
   revertThreadCheckpoint,
   setThreadInteractionMode,
+  setThreadAssistantMode,
   setThreadRuntimeMode,
   setThreadGroup,
   setThreadToolOverrides,
@@ -431,6 +432,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setRuntimeMode: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-runtime-mode",
       execute: setThreadRuntimeMode,
+      scheduler,
+      concurrency,
+    }),
+    setAssistantMode: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-assistant-mode",
+      execute: setThreadAssistantMode,
       scheduler,
       concurrency,
     }),

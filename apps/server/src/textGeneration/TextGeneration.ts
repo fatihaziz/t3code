@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import {
   isProviderAvailable,
@@ -9,7 +10,11 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import {
+  fallbackTextGenerationModelSelection,
+  isDeepSeekModel,
+  isDefaultBackgroundSelection,
+} from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
@@ -83,13 +88,18 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
+    const background =
+      operation !== "generateReviewGuide" && operation !== "generateTranscriptionPostProcessing";
+    let failure: TextGenerationError | undefined;
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
-      return yield* invoke(
-        TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
-        selection,
+      const generated = yield* Effect.result(
+        invoke(TextGenerationOperations.fromRunner("TextGenerator", textGenerator), selection),
       );
+      if (Result.isSuccess(generated)) return generated.success;
+      if (!background) return yield* generated.failure;
+      failure = generated.failure;
     }
     const instances = yield* registry.listInstances;
     const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
@@ -115,7 +125,16 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const runProvider = (target: ModelSelection) =>
+      installationGate.execute(
+        target.instanceId,
+        resolveInstance(registry, operation, target.instanceId).pipe(
+          Effect.flatMap((service) => invoke(service, target)),
+        ),
+      );
+    const rejected = selection;
+    const needsFallback = unusable || exhaustedUsageWindow(selected, now, selection.model);
+    if (background || needsFallback) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -126,31 +145,80 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      const rejected = selection;
+      const ready = (instanceId: ProviderInstanceId, model: string) => {
+        const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+        return (
+          provider?.enabled === true &&
+          resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
+          provider.installed &&
+          provider.auth.status !== "unauthenticated" &&
+          provider.status !== "error" &&
+          isProviderAvailable(provider) &&
+          isProviderTextGenerationCapable(provider) &&
+          provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+            false &&
+          !exhaustedUsageWindow(provider, now, model)
+        );
+      };
+      const automatic = isDefaultBackgroundSelection(
+        settings,
+        projectId ?? null,
+        selection,
+        operation !== "generateThreadTitle",
+      );
+      const order = automatic ? ["deepseek", "primary"] : ["primary", "deepseek"];
+      for (const route of background ? order : []) {
+        if (route === "primary") {
+          if (needsFallback || failure) continue;
+          const primary = yield* Effect.result(runProvider(selection));
+          if (Result.isSuccess(primary)) return primary.success;
+          failure = primary.failure;
+          continue;
+        }
+        const generator = yield* TextGenerators.deepSeekSelection(
+          textGenerators,
+          settings.textGenerators,
+          rejected.instanceId,
+        );
+        if (generator) {
+          const runner = yield* textGenerators.runner(generator.instanceId);
+          if (runner) {
+            const result = yield* Effect.result(
+              invoke(TextGenerationOperations.fromRunner("TextGenerator", runner), generator),
+            );
+            if (Result.isSuccess(result)) return result.success;
+          }
+        }
+        const router = snapshots.find((provider) => provider.instanceId === "vault-9router");
+        const model = router?.models.find(
+          ({ slug }) =>
+            isDeepSeekModel(slug) &&
+            ready(router.instanceId, slug) &&
+            (router.instanceId !== rejected.instanceId || slug !== rejected.model),
+        );
+        if (router && model && !Object.hasOwn(settings.textGenerators, router.instanceId)) {
+          const result = yield* Effect.result(
+            runProvider({ instanceId: router.instanceId, model: model.slug }),
+          );
+          if (Result.isSuccess(result)) return result.success;
+        }
+      }
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
           (instanceId, _driver, model) => {
-            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
-              !exhaustedUsageWindow(provider, now, model)
+              ready(instanceId, model) &&
+              (operation !== "generateReviewGuide" || investigates(instanceId))
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      const fallback = fallbackWhere(false) ?? fallbackWhere(true);
+      if (!fallback && failure) return yield* failure;
+      selection = fallback ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -166,12 +234,7 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
-      ),
-    );
+    return yield* runProvider(selection);
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {

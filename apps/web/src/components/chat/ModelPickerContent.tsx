@@ -363,7 +363,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
+  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string, commit?: boolean) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
@@ -395,6 +395,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
+  const [railKey, setRailKey] = useState<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
@@ -533,6 +534,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelSlug: string,
     instanceId: ProviderInstanceId,
     additive = false,
+    commit = false,
   ): string | null => {
     if (getModelDisabledReason?.(instanceId, modelSlug)) {
       return null;
@@ -550,7 +552,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
-      onInstanceModelChange(instanceId, resolvedModel);
+      onInstanceModelChange(instanceId, resolvedModel, commit);
     }
     return resolvedModel;
   };
@@ -846,10 +848,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : [];
   });
 
-  const modelJumpModelKeys = visibleModels
+  const selectableModelKeys = visibleModels
     .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
-    .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
     .map((model) => modelPickerModelKey(model.instanceId, model.slug));
+  const modelJumpModelKeys = selectableModelKeys.slice(
+    0,
+    MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length,
+  );
   const allItemKeys = ((): string[] => [
     ...flatModels.map((model) => modelPickerModelKey(model.instanceId, model.slug)),
     ...new Set(
@@ -885,6 +890,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
     ))();
 
+  const railIndex = Math.max(0, selectableModelKeys.indexOf(railKey ?? activeModelKey ?? ""));
+  const railModel = filteredModelByKey.get(selectableModelKeys[railIndex] ?? "");
+  const railProgress = railIndex / Math.max(1, selectableModelKeys.length - 1);
   const modelJumpLabelByKey = modelJumpLabelsByKey(
     modelJumpModelKeys,
     keybindings,
@@ -1012,6 +1020,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
+            if (props.docked) setRailKey(highlightedModelKeyRef.current);
             if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
               void modelListRef.current?.scrollIndexIntoView?.({
                 index: eventDetails.index,
@@ -1117,10 +1126,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   if (!pickedNew) props.onFocusEffort();
                   return;
                 }
-                if (e.key === "Enter" && highlightedModelKeyRef.current) {
+                if (e.key === "Enter") {
                   (e as typeof e & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
                   e.preventDefault();
                   e.stopPropagation();
+                  if (
+                    !highlightedModelKeyRef.current ||
+                    !filteredItemKeys.includes(highlightedModelKeyRef.current)
+                  )
+                    return;
                   const legacyInstanceId = parseModelPickerLegacySectionKey(
                     highlightedModelKeyRef.current,
                   );
@@ -1134,7 +1148,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   }
                   const model = parseModelPickerModelKey(highlightedModelKeyRef.current);
                   if (model) {
-                    handleModelSelect(model.slug, model.instanceId, e.shiftKey);
+                    handleModelSelect(model.slug, model.instanceId, e.shiftKey, true);
                   }
                   return;
                 }
@@ -1144,6 +1158,56 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {props.docked && railModel && selectableModelKeys.length > 1 ? (
+              <div className="flex items-center gap-3 border-b border-border/60 bg-background/40 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                  {railModel.shortName ?? railModel.name}
+                </span>
+                <input
+                  aria-label={gt`Choose model`}
+                  aria-valuetext={`${railModel.instanceDisplayName} · ${railModel.name}`}
+                  type="range"
+                  className="settings-slider w-2/5 min-w-0"
+                  style={
+                    {
+                      "--settings-slider-progress": `${railProgress * 100}%`,
+                      "--settings-slider-fill-offset": `${0.5 - railProgress}rem`,
+                    } as React.CSSProperties
+                  }
+                  min={0}
+                  max={selectableModelKeys.length - 1}
+                  value={railIndex}
+                  onChange={(event) => {
+                    const key = selectableModelKeys[event.currentTarget.valueAsNumber];
+                    if (!key) return;
+                    setRailKey(key);
+                    void modelListRef.current?.scrollIndexIntoView?.({
+                      index: filteredItemKeys.indexOf(key),
+                      animated: false,
+                    });
+                  }}
+                  onPointerUp={(event) => {
+                    const key = selectableModelKeys[event.currentTarget.valueAsNumber];
+                    const model = key && filteredModelByKey.get(key);
+                    if (model) handleModelSelect(model.slug, model.instanceId);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== "Enter" ||
+                      event.nativeEvent.isComposing ||
+                      event.keyCode === 229
+                    )
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    handleModelSelect(railModel.slug, railModel.instanceId, event.shiftKey, true);
+                  }}
+                />
+                <span className="text-2xs text-muted-foreground tabular-nums">
+                  {railIndex + 1}/{selectableModelKeys.length}
+                </span>
+              </div>
+            ) : null}
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}

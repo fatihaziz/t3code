@@ -1,13 +1,15 @@
 import {
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
-  type ProviderInstanceId,
+  ProviderInstanceId,
+  type ServerSettings as Settings,
   TextGenerationError,
   type TextGeneratorConfig,
   TextGeneratorError,
   type TextGeneratorModel,
   textGeneratorForSelection,
 } from "@t3tools/contracts";
+import { isDeepSeekModel } from "@t3tools/shared/serverSettings";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
@@ -40,6 +42,30 @@ export class TextGenerators extends Context.Service<
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
   }
 >()("t3/textGeneration/TextGenerators") {}
+
+export const deepSeekSelection = Effect.fn("TextGenerators.deepSeekSelection")(function* (
+  generators: TextGenerators["Service"],
+  configs: Settings["textGenerators"],
+  skip: ProviderInstanceId,
+) {
+  for (const [id, config] of Object.entries(configs)) {
+    if (!config.enabled || id === skip) continue;
+    // A generic model marketplace listing DeepSeek is not an opt-in to send it project data.
+    if (
+      id !== "vault-9router" &&
+      !/(^|[^a-z0-9])deepseek([^a-z0-9]|$)/i.test(`${id} ${config.label ?? ""}`) &&
+      new URL(config.baseUrl).hostname !== "api.deepseek.com"
+    )
+      continue;
+    const instanceId = ProviderInstanceId.make(id);
+    const catalog = yield* generators
+      .listModels({ id: instanceId })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const model = catalog?.models.find((entry) => isDeepSeekModel(entry.id));
+    if (model) return { instanceId, model: model.id };
+  }
+  return undefined;
+});
 
 interface CachedModels {
   readonly config: TextGeneratorConfig;

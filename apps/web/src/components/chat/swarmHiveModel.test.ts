@@ -8,7 +8,52 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
-import { hiveEvents, hiveFrame, swarmGroups, verifier } from "./swarmHiveModel";
+import { hiveEvents, hiveFrame, swarmGroups, verifier, workerHiveEvents } from "./swarmHiveModel";
+
+it("keeps delegate reports attributed without turning prompts, titles or status into posts", () => {
+  const agent = {
+    id: NodeId.make("task"),
+    origin: "app_owned" as const,
+    driver: ProviderDriverKind.make("codex"),
+    childThreadId: ThreadId.make("child"),
+    title: "Parser",
+    prompt: "Private assignment",
+    status: "failed" as const,
+    progress: "  Checked 3 files  ",
+    result: "Build failed",
+    startedAt: DateTime.makeUnsafe(1),
+    updatedAt: DateTime.makeUnsafe(2),
+    completedAt: DateTime.makeUnsafe(3),
+  };
+  const events = workerHiveEvents([agent], () => "Reader", "Agent");
+  const frame = hiveFrame(events, null);
+  expect(frame.board).toMatchObject([
+    {
+      id: "task/progress",
+      at: 2,
+      from: { name: "Reader" },
+      channel: "progress",
+      text: "Checked 3 files",
+    },
+    {
+      id: "task/result",
+      at: 3,
+      from: { name: "Reader" },
+      channel: "failure",
+      text: "Build failed",
+    },
+  ]);
+  expect(frame.members).toMatchObject([{ status: "failed" }]);
+  const reports = (progress: string, result: string) =>
+    hiveFrame(
+      workerHiveEvents([{ ...agent, progress, result }], () => "Reader", "Agent"),
+      null,
+    ).board;
+  expect(reports("Reader", "Parser")).toEqual([]);
+  expect(reports("  ", "Private assignment")).toEqual([]);
+  expect(reports("same", " same ")).toMatchObject([{ id: "task/result" }]);
+  expect(hiveFrame([], { events, position: 2 }).board).toEqual(frame.board.slice(0, 1));
+});
 
 it("replays launches, the board and a verifier's request at their observed positions", () => {
   const coordinator = ProviderThreadId.make("native-coordinator");

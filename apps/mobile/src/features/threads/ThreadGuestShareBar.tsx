@@ -92,7 +92,7 @@ export function ThreadGuestShareBar(props: {
     }
     inFlight.current = true;
     setBusy(true);
-    try {
+    const submit = async () => {
       const result =
         action === "allow"
           ? await approveGuestShare({
@@ -111,10 +111,11 @@ export function ThreadGuestShareBar(props: {
             : gt`Could not stop sharing`,
         result,
       );
-    } finally {
+    };
+    await submit().finally(() => {
       inFlight.current = false;
       setBusy(false);
-    }
+    });
   };
 
   const stopSharing = () =>

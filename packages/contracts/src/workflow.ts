@@ -488,8 +488,47 @@ export const ThreadWorkflowWorkerStatus = Schema.Literals([
 ]);
 export type ThreadWorkflowWorkerStatus = typeof ThreadWorkflowWorkerStatus.Type;
 
+const WorkflowUsage = Schema.Struct({
+  inputTokens: Schema.optional(NonNegativeInt),
+  outputTokens: Schema.optional(NonNegativeInt),
+  usageStatus: Schema.Literals(["complete", "partial", "unavailable"]),
+});
+export type WorkflowUsage = typeof WorkflowUsage.Type;
+
+const WorkflowTurn = Schema.Struct({
+  ...WorkflowUsage.fields,
+  turnId: Schema.String,
+  workerId: Schema.NullOr(Schema.String),
+});
+
+export const ThreadWorkflowAssistantMode = Schema.Struct({
+  enabled: Schema.Boolean,
+  workerModel: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type ThreadWorkflowAssistantMode = typeof ThreadWorkflowAssistantMode.Type;
+
+export const ThreadWorkflowWorkerDecision = Schema.Struct({
+  source: Schema.Literal("jev"),
+  selector: TrimmedNonEmptyString,
+  thinking: TrimmedNonEmptyString,
+  spawnModel: TrimmedNonEmptyString,
+  quota: Schema.Literals(["available", "unknown"]),
+});
+export type ThreadWorkflowWorkerDecision = typeof ThreadWorkflowWorkerDecision.Type;
+
 export const ThreadWorkflowWorker = Schema.Struct({
   workerId: TrimmedNonEmptyString,
+  workerDecision: Schema.optional(ThreadWorkflowWorkerDecision),
+  name: Schema.optional(Schema.String),
+  origin: Schema.optional(Schema.Literals(["provider_native", "app_owned"])),
+  provider: Schema.optional(Schema.String),
+  selectedProvider: Schema.optional(Schema.String),
+  selectedModel: Schema.optional(Schema.String),
+  executedModel: Schema.optional(Schema.String),
+  selectedEffort: Schema.optional(Schema.String),
+  executedEffort: Schema.optional(Schema.String),
+  executionStatus: Schema.optional(Schema.String),
+  usage: Schema.optional(WorkflowUsage),
   scope: TrimmedNonEmptyString,
   role: Schema.optional(TrimmedNonEmptyString),
   status: ThreadWorkflowWorkerStatus,
@@ -557,6 +596,7 @@ export const ThreadWorkflowWorkerCounts = Schema.Struct({
 export type ThreadWorkflowWorkerCounts = typeof ThreadWorkflowWorkerCounts.Type;
 
 export const ThreadWorkflowState = Schema.Struct({
+  assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
   stage: ThreadWorkflowStage,
   /** Preserved stage when `stage === "BLOCKED"`, so resume returns to it. */
   interruptedStage: Schema.NullOr(ThreadWorkflowCoreStage),
@@ -578,6 +618,8 @@ export const ThreadWorkflowState = Schema.Struct({
   /** BUILD */
   deliverable: Schema.NullOr(TrimmedNonEmptyString),
   workers: Schema.Array(ThreadWorkflowWorker),
+  usageTurns: Schema.optional(Schema.Array(WorkflowTurn)),
+  usageTruncated: Schema.optional(Schema.Boolean),
   /** Previously accepted plans satisfying the stages they already cover. */
   acceptedPlans: Schema.Array(ThreadWorkflowAcceptedPlan),
   /** Stages completed or satisfied by an accepted plan. */
@@ -592,6 +634,7 @@ export const ThreadWorkflowState = Schema.Struct({
 export type ThreadWorkflowState = typeof ThreadWorkflowState.Type;
 
 export const ThreadWorkflowSummary = Schema.Struct({
+  assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
   stage: ThreadWorkflowStage,
   interruptedStage: Schema.NullOr(ThreadWorkflowCoreStage),
   auto: Schema.Boolean,
@@ -600,6 +643,9 @@ export const ThreadWorkflowSummary = Schema.Struct({
   ownerRunId: Schema.NullOr(RunId),
   planOnly: Schema.Boolean,
   workerCounts: ThreadWorkflowWorkerCounts,
+  executions: Schema.optional(Schema.Array(ThreadWorkflowWorker)),
+  steeringUsage: Schema.optional(WorkflowUsage),
+  workerUsage: Schema.optional(WorkflowUsage),
   openCheckCount: NonNegativeInt,
   passedCheckCount: NonNegativeInt,
   totalCheckCount: NonNegativeInt,
@@ -655,7 +701,12 @@ export type ThreadWorkflowAcceptedPlanInput = typeof ThreadWorkflowAcceptedPlanI
 
 export const ThreadWorkflowPhaseOperation = Schema.Union([
   Schema.Struct({
+    action: Schema.Literal("set_assistant_mode"),
+    assistantMode: ThreadWorkflowAssistantMode,
+  }),
+  Schema.Struct({
     action: Schema.Literal("frame"),
+    assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
     outcome: TrimmedNonEmptyString,
     scope: TrimmedNonEmptyString,
     acceptanceChecks: Schema.Array(ThreadWorkflowCheckInput),
@@ -724,6 +775,31 @@ function threadWorkflowWorkerCounts(
   };
 }
 
+export function workflowUsage(
+  rows: readonly (WorkflowUsage | undefined)[],
+  truncated = false,
+): WorkflowUsage {
+  let inputTokens: number | undefined;
+  let outputTokens: number | undefined;
+  let partial = truncated;
+  for (const row of rows) {
+    if (row?.usageStatus !== "complete") partial = true;
+    if (!row || row.usageStatus === "unavailable") continue;
+    if (row.inputTokens !== undefined) inputTokens = (inputTokens ?? 0) + row.inputTokens;
+    if (row.outputTokens !== undefined) outputTokens = (outputTokens ?? 0) + row.outputTokens;
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    usageStatus:
+      inputTokens === undefined && outputTokens === undefined
+        ? "unavailable"
+        : partial
+          ? "partial"
+          : "complete",
+  };
+}
+
 export function threadWorkflowSummary(
   state: ThreadWorkflowState | null | undefined,
 ): ThreadWorkflowSummary | undefined {
@@ -741,8 +817,25 @@ export function threadWorkflowSummary(
       }
     }
   }
+  const executions = state.workers.filter((worker) => worker.origin !== undefined);
+  const workerTurns = state.usageTurns?.filter((row) => row.workerId !== null);
   return {
     stage: state.stage,
+    ...(state.assistantMode ? { assistantMode: state.assistantMode } : {}),
+    ...(executions.length || state.usageTurns?.length
+      ? {
+          executions,
+          steeringUsage: workflowUsage(
+            state.usageTurns?.filter((row) => row.workerId === null) ?? [],
+            state.usageTruncated,
+          ),
+          workerUsage: workflowUsage(
+            workerTurns?.length ? workerTurns : executions.map((worker) => worker.usage),
+            state.usageTruncated ||
+              executions.some((worker) => worker.usage?.usageStatus !== "complete"),
+          ),
+        }
+      : {}),
     interruptedStage: state.interruptedStage,
     auto: state.auto,
     repairRound: state.repairRound,

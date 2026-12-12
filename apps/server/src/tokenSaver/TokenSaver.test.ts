@@ -19,6 +19,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import { vi } from "vite-plus/test";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as GitManager from "../git/GitManager.ts";
@@ -33,7 +35,7 @@ import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReview
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import { resolveHeadroomBinary, sha256Hex } from "./HeadroomProtocol2.ts";
+import { HeadroomProtocol2Client, resolveHeadroomBinary, sha256Hex } from "./HeadroomProtocol2.ts";
 import * as TokenSaverService from "./TokenSaverService.ts";
 
 const PROJECT_ID = ProjectId.make("project-tokensaver");
@@ -668,6 +670,69 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
       }),
   );
 
+  it.effect("publishes only owned parts and withholds retrieval until the debit succeeds", () =>
+    Effect.gen(function* () {
+      const service = yield* TokenSaverService.TokenSaverService;
+      const sql = yield* SqlClient.SqlClient;
+      const check = (name: string) => ({
+        name,
+        url: null,
+        log: makeCompressibleCiLog(name),
+        truncated: false,
+        detail: null,
+      });
+      const checks = [check("first"), check("second")];
+      yield* sql`CREATE TRIGGER reject_owner BEFORE INSERT ON token_saver_hash_owners
+        WHEN NEW.session_id = 'reject' OR EXISTS (SELECT 1 FROM token_saver_hash_owners)
+        BEGIN SELECT RAISE(ABORT, 'injected ownership failure'); END`;
+      const rejected = yield* service.compressCiLogs({
+        sessionId: "reject",
+        callId: "reject",
+        checks: checks.slice(0, 1),
+      });
+      expect(rejected.helperAvailable).toBe(true);
+      expect(rejected.checks).toEqual(checks.slice(0, 1));
+      expect(rejected.candidates).toEqual([]);
+      expect(rejected.confirmed).toBe(false);
+      expect((yield* service.getThreadStats("reject")).confirmedCount).toBe(0);
+      const sessionId = "mixed";
+      const mixed = yield* service.compressCiLogs({ sessionId, callId: "mixed", checks });
+      expect(mixed.checks[1]).toEqual(checks[1]);
+      expect(mixed.candidates.map((c) => c.part)).toEqual([0]);
+      expect(mixed.confirmed).toBe(true);
+      const candidate = mixed.candidates[0]!;
+      const hash = candidate.hash!;
+      const debit = vi.spyOn(HeadroomProtocol2Client.prototype, "recordRetrieved");
+      try {
+        debit.mockRejectedValueOnce(new Error("injected debit failure"));
+        const failure = yield* Effect.flip(service.retrieveForSession({ sessionId, hash }));
+        expect(failure.code).toBe("helper_unavailable");
+        const before = yield* service.getThreadStats(sessionId);
+        expect(before.confirmedCount).toBe(1);
+        expect(before.retrievedTokens).toBe(0);
+        for (let replay = 0; replay < 2; replay++) {
+          expect((yield* service.retrieveForSession({ sessionId, hash })).text).toBe(
+            checks[0]!.log,
+          );
+          expect(yield* service.getThreadStats(sessionId)).toMatchObject({
+            status: "available",
+            retrievedTokens: candidate.originalTokens,
+            netSavedTokens: -candidate.compressedTokens,
+            retrievalSuccessCount: 1,
+          });
+        }
+      } finally {
+        debit.mockRestore();
+      }
+    }).pipe(
+      Effect.provide(
+        TokenSaverService.layer({
+          stateDir: makeTempDir("t3-tokensaver-failure-"),
+        }).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      ),
+    ),
+  );
+
   it.effect(
     "Invariant model check (bounded event orderings): at-most-once savings credit & session-scoped retrieval isolation",
     () =>
@@ -744,11 +809,11 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
                 const res = yield* tokenSaver.retrieveForSession({ sessionId: s1, hash });
                 expect(res.text).toBe(log);
               } else if (event === "retrieve_s2") {
-                const exit = yield* Effect.exit(
+                const denied = yield* Effect.flip(
                   tokenSaver.retrieveForSession({ sessionId: s2, hash }),
                 );
                 // Invariant I3: foreign session ALWAYS denied
-                expect(exit._tag).toBe("Failure");
+                expect(denied.code).toBe("access_denied");
               }
             }
 
@@ -762,8 +827,16 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
               expect(stats.confirmedCount).toBe(0);
               expect(stats.grossSavedTokens).toBe(0);
             }
-            // Invariant I2: retrieval charged at most once
-            expect(stats.retrievalSuccessCount).toBeLessThanOrEqual(1);
+            const debit = trace.includes("retrieve_s1") ? candidate.originalTokens : 0;
+            expect(stats.retrievalSuccessCount).toBe(Number(trace.includes("retrieve_s1")));
+            expect(stats.retrievedTokens).toBe(debit);
+            expect(stats.netSavedTokens).toBe((firstConfirmWasMatch ? expectedDelta : 0) - debit);
+            expect(yield* tokenSaver.getThreadStats(s2)).toMatchObject({
+              status: "available",
+              netSavedTokens: 0,
+              retrievedTokens: 0,
+              confirmedCount: 0,
+            });
           }
         }).pipe(Effect.provide(serviceLayer));
       }),

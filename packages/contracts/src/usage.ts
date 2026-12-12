@@ -27,6 +27,14 @@ export const UsageProviderKind = Schema.Literals([
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
+/** Import fallbacks are reporting labels, never provider drivers. */
+export const UsageReportingKind = Schema.Literals([
+  ...UsageProviderKind.literals,
+  "omp",
+  "9router",
+]);
+export type UsageReportingKind = typeof UsageReportingKind.Type;
+
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export const UsageDay = TrimmedNonEmptyString.check(Schema.isPattern(USAGE_DAY_PATTERN)).pipe(
@@ -113,6 +121,24 @@ export const UsageSource = Schema.Struct({
 });
 export type UsageSource = typeof UsageSource.Type;
 
+export const UsageReportingBucket = Schema.Struct({
+  ...UsageBucket.fields,
+  provider: UsageReportingKind,
+});
+export type UsageReportingBucket = typeof UsageReportingBucket.Type;
+
+export const UsageReportingSourceFingerprint = Schema.Struct({
+  ...UsageSourceFingerprint.fields,
+  provider: UsageReportingKind,
+});
+export type UsageReportingSourceFingerprint = typeof UsageReportingSourceFingerprint.Type;
+
+export const UsageReportingSource = Schema.Struct({
+  ...UsageSource.fields,
+  fingerprint: UsageReportingSourceFingerprint,
+});
+export type UsageReportingSource = typeof UsageReportingSource.Type;
+
 export const UsagePricingStatus = Schema.Literals(["fresh", "cached", "unavailable"]);
 export type UsagePricingStatus = typeof UsagePricingStatus.Type;
 
@@ -178,6 +204,8 @@ export const UsageSummary = Schema.Struct({
   untilDay: UsageDay,
   buckets: ForwardCompatibleArray(UsageBucket),
   sources: ForwardCompatibleArray(UsageSource),
+  importedBuckets: Schema.optional(ForwardCompatibleArray(UsageReportingBucket)),
+  importedSources: Schema.optional(ForwardCompatibleArray(UsageReportingSource)),
   pricing: UsagePricing,
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */

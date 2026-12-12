@@ -28,7 +28,11 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
-import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
+import {
+  isInsideComposerFloatingLayer,
+  takeOpenTarget,
+  useComposerMenuProps,
+} from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -113,6 +117,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   triggerLabel?: string;
   triggerAriaLabel?: string;
   onOpenChange?: (open: boolean) => void;
+  onReturnToComposer?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
@@ -224,10 +229,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ?.click();
   };
 
-  const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
+  const handleInstanceModelChange = (
+    instanceId: ProviderInstanceId,
+    model: string,
+    commit = false,
+  ) => {
     if (props.disabled) return;
     props.onInstanceModelChange(instanceId, model);
-    if (!docked) {
+    if (!docked || commit) {
       setIsMenuOpen(false);
       return;
     }
@@ -480,7 +489,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
+        initialFocus={(interaction) =>
+          isCoarsePointer && interaction !== "keyboard" ? popupRef.current : searchInputRef.current
+        }
+        finalFocus={(interaction) => {
+          if (!props.onReturnToComposer || (isCoarsePointer && interaction !== "keyboard")) {
+            return props.isComposerOwned
+              ? (composerFloatingLayerProps.finalFocus?.() ?? true)
+              : true;
+          }
+          const active = triggerRef.current?.ownerDocument.activeElement;
+          if (
+            active &&
+            active !== active.ownerDocument.body &&
+            !isInsideComposerFloatingLayer(active)
+          )
+            return false;
+          props.onReturnToComposer();
+          return false;
+        }}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
@@ -493,7 +520,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       >
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-            <div className="flex max-h-(--available-height) flex-col">
+            <div className="flex max-h-(--available-height) flex-col max-sm:w-[min(22rem,calc(100vw-2rem))]">
               {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}
               <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">

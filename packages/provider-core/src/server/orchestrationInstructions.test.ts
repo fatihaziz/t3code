@@ -186,10 +186,9 @@ describe("T3 session hygiene and handoff instructions", () => {
   it("clarifies workflow_phase vs t3_workflow and instructs unconditional main-thread tracking", () => {
     for (const nativeSubagents of [true, false]) {
       const joined = t3CodeOrchestrationSections(nativeSubagents).join("\n\n");
-      assert.include(
-        joined,
-        "Ordinary coding tasks need no other T3 tools beyond `workflow_phase`.",
-      );
+      assert.include(joined, "steer exactly one assistant via `delegate_task`");
+      assert.include(joined, "Never start another assistant or subagent.");
+      assert.include(joined, "If Assistant mode is off");
       assert.include(joined, "Durable Labs workflows (`t3_workflow`) only when asked.");
       assert.include(
         joined,
@@ -225,6 +224,14 @@ describe("thread workflow turn reminder", () => {
   });
 
   it("formats not-started, active stage, and DONE states consistently", () => {
+    assert.include(
+      formatThreadWorkflowTurnReminder({
+        stage: "DONE",
+        repairRound: 0,
+        assistantMode: { enabled: false },
+      }) ?? "",
+      "Assistant mode is off",
+    );
     assert.equal(formatThreadWorkflowTurnReminder(null), THREAD_WORKFLOW_NOT_STARTED_REMINDER);
     assert.equal(formatThreadWorkflowTurnReminder(undefined), THREAD_WORKFLOW_NOT_STARTED_REMINDER);
     assert.equal(

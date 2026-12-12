@@ -1,3 +1,4 @@
+import type { UsageReportingKind } from "@t3tools/contracts";
 import { T, useGT, useLocale, Var, plural, part } from "gt-react";
 import {
   computeMetricDelta,
@@ -8,7 +9,7 @@ import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFor
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { ProviderMark } from "./ProviderMark";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -30,7 +31,7 @@ import {
   speedCostSegments,
   tokenTypeSegments,
 } from "./usageBreakdown";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { REPORTING_PRESENTATION } from "./usageProviders";
 
 export interface UsageChartWindow {
   readonly days: readonly string[];
@@ -47,7 +48,7 @@ export interface UsageModelComparisonContext {
   readonly windows: UsageComparisonWindowsResult;
   readonly baselineReady: boolean;
   readonly baselineUnavailable: boolean;
-  readonly baselineModel: ModelTotals | null;
+  readonly baselineModel: ModelTotals<UsageReportingKind> | null;
 }
 
 export function UsageModelDialog({
@@ -59,7 +60,7 @@ export function UsageModelDialog({
   onSetPrice,
   onClose,
 }: {
-  readonly model: ModelTotals;
+  readonly model: ModelTotals<UsageReportingKind>;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly metric: UsageChartMetric;
   readonly chartWindow: UsageChartWindow;
@@ -85,7 +86,7 @@ export function UsageModelDialog({
   const baselineModel = comparison?.baselineModel ?? null;
 
   const providers = [model.provider];
-  const presentation = PROVIDER_PRESENTATION[model.provider];
+  const presentation = REPORTING_PRESENTATION[model.provider];
   const costUnknown = isModelCostUnknown(model);
   const baselineCostUnknown = baselineModel !== null && isModelCostUnknown(baselineModel);
   const hitRate = cacheHitRate(model);
@@ -186,11 +187,7 @@ export function UsageModelDialog({
       <DialogPopup className="max-w-3xl">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <ProviderInstanceIcon
-              driverKind={presentation.driverKind}
-              displayName={presentation.label}
-              iconClassName="size-5"
-            />
+            <ProviderMark provider={model.provider} className="size-5" />
             <DialogTitle>{model.model}</DialogTitle>
           </div>
           <DialogDescription>

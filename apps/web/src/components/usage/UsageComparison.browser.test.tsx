@@ -439,6 +439,43 @@ describe("UsagePage comparison & quota cycle history (Chromium)", () => {
   const env1 = EnvironmentId.make("env-1");
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
+  it("charts imported fallbacks and combines mapped usage with its native provider", async () => {
+    using _scope = createUsageTestScope(Date.UTC(2026, 7, 15, 12));
+    configureEnvironments([{ environmentId: env1, label: "Desk" }]);
+    mocks.summaryResolver = (_id, window) => {
+      const summary = makeMockSummary({
+        window,
+        buckets: [makeBucket({ day: window.untilDay, sourcePath: "/home/demo/.claude" })],
+      });
+      const source = summary.sources[0]!;
+      const providers = ["omp", "9router", "claude"] as const;
+      return AsyncResult.success({
+        ...summary,
+        importedBuckets: providers.map((provider) => ({
+          ...makeBucket({ day: window.untilDay, sourcePath: "/import", model: provider }),
+          provider,
+        })),
+        importedSources: providers.map((provider) => ({
+          ...source,
+          fingerprint: { ...source.fingerprint, provider, resolvedHomePath: "/import" },
+        })),
+      });
+    };
+    seedPreferences({ metric: "cost", windowDays: 7, comparePreset: "off" });
+    await using _screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <UsagePage />
+      </RegistryContext.Provider>,
+    );
+    const chart = page
+      .getByRole("table")
+      .filter({ has: page.getByRole("columnheader", { name: "OMP" }) });
+    await expect.element(chart.getByRole("columnheader", { name: "9Router" })).toBeInTheDocument();
+    expect(chart.getByRole("row").last().element().textContent).toMatch(
+      /20\.00.*10\.00.*10\.00.*40\.00/,
+    );
+  });
+
   it("verifies Today vs Yesterday matched elapsed, Full yesterday toggle, 00:05 early bar, 00:00:20 valid sub-minute window, and <1s guard", async () => {
     await page.viewport(1280, 800);
     const todayDay = "2026-08-15" as UsageDay;
@@ -936,6 +973,56 @@ describe("UsagePage comparison & quota cycle history (Chromium)", () => {
     await expect.element(dialog.getByText("vs $150.00")).toBeVisible();
     await expect.element(dialog.getByText("+100%").first()).toBeVisible();
     await userEvent.keyboard("{Escape}");
+  });
+
+  it("shows OMP percentages without a live meter, token attribution or a native account", async () => {
+    const observedAt = "2026-08-15T12:00:00.000Z";
+    using _scope = createUsageTestScope(Date.parse(observedAt));
+    configureEnvironments([{ environmentId: env1, label: "Desk" }]);
+    mocks.quotaResolver = () =>
+      AsyncResult.success<UsageQuotaHistory>({
+        trackingSince: observedAt,
+        capacityStatus: "unavailable",
+        generatedAt: observedAt,
+        scopes: [],
+        snapshots: [],
+        cycles: [
+          {
+            id: 1,
+            sourceKind: "provider",
+            scopeTargetKey: "omp:codex:abc12345deadbeef",
+            accountScopeKey: "omp:abc12345deadbeef",
+            driver: ProviderDriverKind.make("codex"),
+            windowId: "omp:1234",
+            windowKind: "weekly",
+            windowLabel: "Weekly",
+            resetsAt: null,
+            windowDurationMins: 10080,
+            startedAt: observedAt,
+            closedAt: null,
+            peakUsedPercent: 37,
+            lastUsedPercent: 37,
+            lastObservedAt: observedAt,
+            sampleCount: 1,
+            completeness: "partial",
+            msBeforeReset: null,
+            observationBadgeKind: "lastObserved",
+            observationLabel: "Last observed",
+            capacityStatus: "unavailable",
+          },
+        ],
+      });
+    seedPreferences({ metric: "limits", windowDays: 30 });
+    await using _screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <UsagePage />
+      </RegistryContext.Provider>,
+      { router: "/usage" },
+    );
+    await page.getByRole("button", { name: /OMP · Cycle history/ }).click();
+    await expect.element(page.getByText(/abc12345 · Weekly · Desk/)).toBeVisible();
+    await expect.element(page.getByText("37% used")).toBeVisible();
+    expect(document.body.innerText).not.toMatch(/View tokens|T3-recorded usage only|\/1%|deadbeef/);
   });
 
   it("renders Limits Cycle history disclosure with observation timing, pp delta, Capacity: Unavailable, and View tokens jump", async () => {

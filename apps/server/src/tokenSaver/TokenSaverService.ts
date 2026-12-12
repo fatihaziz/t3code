@@ -27,7 +27,7 @@ import {
  * Matches `headroom.rs`'s minimum tool_policy gate (`CHECK(gate IN (2048, 8192))`), where
  * inputs shorter than 2048 code units return `unchanged` without recording an attempt.
  */
-export const HEADROOM_MIN_COMPRESS_CHARS = 2048;
+const HEADROOM_MIN_COMPRESS_CHARS = 2048;
 
 const COMPRESS_CONCURRENCY = 4;
 
@@ -178,7 +178,7 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
     originalTokens: number,
     createdAt: number,
   ) =>
-    sql`INSERT OR IGNORE INTO token_saver_hash_owners (
+    sql`INSERT INTO token_saver_hash_owners (
         session_id, hash, occurrence_id, original_tokens, created_at
       ) VALUES (
         ${normalizedSessionId},
@@ -186,7 +186,7 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
         ${occurrenceId},
         ${Math.max(0, originalTokens)},
         ${createdAt}
-      )`.pipe(Effect.asVoid);
+      ) ON CONFLICT(session_id, hash) DO NOTHING`.pipe(Effect.asVoid);
 
   const findHashOwner = (normalizedSessionId: string, hash: string) =>
     sql<{
@@ -281,6 +281,27 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
         continue;
       }
 
+      if (compressed.hash !== null) {
+        if (!isValidCcrHash(compressed.hash)) continue;
+        const owned = yield* recordHashOwner(
+          normalizedSessionId,
+          compressed.hash,
+          occurrenceId,
+          compressed.originalTokens,
+          ts,
+        ).pipe(
+          Effect.as(true),
+          Effect.catch((error) =>
+            Effect.logWarning("Failed to persist TokenSaver hash ownership", {
+              error: String(error),
+            }).pipe(Effect.as(false)),
+          ),
+        );
+        if (!owned) continue;
+      } else if (compressed.lossy) {
+        continue;
+      }
+
       if (deliveredChecks === null) {
         deliveredChecks = [...input.checks];
       }
@@ -298,22 +319,6 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
         lossy: compressed.lossy,
       });
       candidateTexts.push(compressed.text);
-
-      if (compressed.hash !== null && isValidCcrHash(compressed.hash)) {
-        yield* recordHashOwner(
-          normalizedSessionId,
-          compressed.hash,
-          occurrenceId,
-          compressed.originalTokens,
-          ts,
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Failed to persist TokenSaver hash ownership", {
-              error: String(error),
-            }),
-          ),
-        );
-      }
     }
 
     if (deliveredChecks === null) {
@@ -485,14 +490,11 @@ const makeTokenSaverService = Effect.fn("TokenSaverService.make")(function* (
           returnedTokens,
         }),
       catch: (error) =>
-        new TokenSaverHelperError({
-          message: error instanceof Error ? error.message : String(error),
+        new TokenSaverRetrieveError({
+          code: "helper_unavailable",
+          message: `Failed to record retrieval: ${String(error)}`,
         }),
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("TokenSaver recordRetrieved failed", { error: error.message }),
-      ),
-    );
+    });
 
     return {
       hash,

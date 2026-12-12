@@ -1,8 +1,14 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
-
-import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
+import { Schema } from "effect";
+import {
+  UsageReportingKind,
+  UsageProviderKind,
+  PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 
 import type { UsageMetric } from "./usageShortcuts";
+
+export const isNativeUsageProvider = Schema.is(UsageProviderKind);
 
 type UsageProviderPresentation = {
   readonly label: string;
@@ -53,15 +59,21 @@ export const PROVIDER_PRESENTATION = {
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
-export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
+export const REPORTING_PRESENTATION = {
+  ...PROVIDER_PRESENTATION,
+  omp: { label: "OMP", color: "#c28a23", driverKind: null },
+  "9router": { label: "9Router", color: "#ca568c", driverKind: null },
+};
+
+export const PROVIDER_ORDER = UsageReportingKind.literals;
 
 export function providersWithUsage(
   totals: readonly {
-    readonly provider: UsageProviderKind;
+    readonly provider: UsageReportingKind;
     readonly costUsd: number;
     readonly totalTokens: number;
   }[],
-): readonly UsageProviderKind[] {
+): readonly UsageReportingKind[] {
   const active = new Set(
     totals
       .filter((entry) => entry.totalTokens > 0 || entry.costUsd > 0)
@@ -71,16 +83,16 @@ export function providersWithUsage(
 }
 
 export function rankProvidersByMetric(
-  providers: readonly UsageProviderKind[],
+  providers: readonly UsageReportingKind[],
   totals: readonly {
-    readonly provider: UsageProviderKind;
+    readonly provider: UsageReportingKind;
     readonly costUsd: number;
     readonly totalTokens: number;
   }[],
   metric: UsageMetric,
-): readonly UsageProviderKind[] {
+): readonly UsageReportingKind[] {
   const field = metric === "cost" ? "costUsd" : "totalTokens";
-  const value = (provider: UsageProviderKind) =>
+  const value = (provider: UsageReportingKind) =>
     totals.find((entry) => entry.provider === provider)?.[field] ?? 0;
   return providers.toSorted((left, right) => value(right) - value(left));
 }

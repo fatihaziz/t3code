@@ -262,17 +262,17 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
     />,
   );
   await expect
-    .element(screen.getByRole("button", { name: "Hive", exact: true }))
+    .element(screen.getByRole("button", { name: "Swarm", exact: true }))
     .not.toBeInTheDocument();
   await using hive = await render(
     <SwarmHive threadRef={scopeThreadRef(environmentId, projection.thread.id)} />,
   );
-  await hive.getByRole("button", { name: "Hive", exact: true }).click();
+  await hive.getByRole("button", { name: "Swarm", exact: true }).click();
   await page
-    .getByRole("dialog", { name: "Hive" })
-    .getByRole("button", { name: /Idle child.*Done/ })
+    .getByRole("dialog", { name: "Swarm" })
+    .getByRole("button", { name: "Idle child", exact: true })
     .click();
-  await expect.element(page.getByRole("dialog", { name: "Hive" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog", { name: "Swarm" })).not.toBeInTheDocument();
   await screen.getByRole("button", { name: /Previous agents/ }).click();
   const child = screen.getByRole("button", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();

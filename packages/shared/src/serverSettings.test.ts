@@ -18,6 +18,7 @@ import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
   fallbackTextGenerationModelSelection,
+  isDefaultBackgroundSelection,
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
@@ -34,6 +35,15 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 
 describe("fallbackTextGenerationModelSelection", () => {
+  it("honors a source control pin even when it matches the title default", () => {
+    const selection = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection;
+    const settings = { ...DEFAULT_SERVER_SETTINGS, sourceControlWriterModelSelection: selection };
+    expect(isDefaultBackgroundSelection(settings, null, selection, true)).toBe(false);
+    expect(isDefaultBackgroundSelection(settings, null, selection, false)).toBe(true);
+    expect(isDefaultBackgroundSelection(settings, null, { ...selection, options: [] }, false)).toBe(
+      false,
+    );
+  });
   it("uses Big Pickle when only OpenCode is enabled", () => {
     expect(
       fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "opencode"),

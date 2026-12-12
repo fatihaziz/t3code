@@ -496,6 +496,116 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it.each([390, 920])("keyboard model rail at %i", async (width) => {
+  await using stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(width, 844);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = threadWithHistory("model-rail-" + width, 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        models: CODEX_PROVIDER.models.map((model) => ({
+          ...model,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                type: "select",
+                label: "Reasoning",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        })),
+      },
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    effortDisplay: "label",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  if (width === 390) {
+    const expand = page.getByRole("button", { name: "Expand composer" });
+    await expect.element(expand).toBeVisible();
+    (expand.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+  }
+  await expect.element(editor).toBeVisible();
+  (editor.element() as HTMLElement).focus();
+  await userEvent.keyboard(
+    "Keep  safe{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}/model",
+  );
+  await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
+  await userEvent.keyboard(" ");
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("none-such{Escape}");
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("/model gpt");
+  await expect.element(search).toHaveValue("gpt");
+  await expect.element(page.getByRole("option", { name: /GPT-5.5/ })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  const slider = page.getByRole("slider", { name: "Choose model" });
+  await expect.element(slider).toHaveValue("1");
+  if (width === 920) {
+    await userEvent.keyboard("{Tab}");
+    await expect.element(slider).toHaveFocus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(slider).toHaveValue("0");
+    await userEvent.keyboard("{ArrowRight}");
+  }
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveFocus();
+  const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!trigger) throw new Error("Missing model trigger");
+  await vi.waitFor(() => expect(trigger.textContent).toContain("GPT-5.5"));
+  const levels = ["Low", "Medium", "High"];
+  const current = levels.findIndex((level) => trigger.textContent.includes(level));
+  expect(current).toBeGreaterThanOrEqual(0);
+  for (const shift of [false, true]) {
+    for (let i = 1; i <= 3; i++) {
+      await userEvent.keyboard(shift ? "{Shift>}{Tab}{/Shift}" : "{Tab}");
+      await expect.element(editor).toHaveFocus();
+      await vi.waitFor(() =>
+        expect(trigger.textContent).toContain(levels[(current + (shift ? -i : i) + 3) % 3]),
+      );
+    }
+  }
+  await userEvent.keyboard("draft{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "message.dispatch",
+          text: "Keep draft safe",
+          modelSelection: expect.objectContaining({ model: "gpt-5.5" }),
+        }),
+      ]),
+    ),
+  );
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{Escape}{Tab}");
+  await expect.element(editor).not.toHaveFocus();
+});
+
 it("sends the draft once at the fastest speed, then sends normally and leaves the queue head available", async () => {
   const history = threadWithHistory("speed-shortcut", 2);
   const head = { ...history.runs[1]!, status: "queued" as const, queueHeld: true };
@@ -661,7 +771,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   });
 });
 
-it("starts a swarm from an empty Hive by prefilling the existing draft", async () => {
+it.each([390, 920])("keeps workflow and Swarm on drafts and threads at %i px", async (width) => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -669,32 +779,61 @@ it("starts a swarm from an empty Hive by prefilling the existing draft", async (
   await using viewport = new AsyncDisposableStack();
   const { innerWidth, innerHeight } = window;
   viewport.defer(() => page.viewport(innerWidth, innerHeight));
-  await page.viewport(1100, 720);
-  const thread = threadWithHistory("hive-command", 1);
+  await page.viewport(width, 844);
+  const thread = threadWithHistory(`hive-command-${width}`, 0);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
+  const draftId = DraftId.make(`draft-hive-${width}`);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make(`draft-hive-${width}`),
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  const checkBar = async (surface: string) => {
+    await page.screenshot({ path: `__screenshots__/workflow-${surface}-${width}.png` });
+    const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]");
+    expect(bar?.dataset.workflowState).toBe("uninitialized");
+    expect(bar!.scrollWidth).toBeLessThanOrEqual(bar!.clientWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    const shell = editor.element().closest<HTMLElement>('[data-slot="composer-shell"]')!;
+    expect(shell.scrollWidth).toBeLessThanOrEqual(shell.clientWidth);
+    return {
+      composer: shell.querySelector('[data-slot="composer-host"]')!.getBoundingClientRect().height,
+      bar: bar!.offsetHeight,
+    };
+  };
+  const height = await checkBar("draft");
+  const hive = page.getByRole("button", { name: "Swarm", exact: true });
+  await hive.click();
+  const start = page.getByRole("button", { name: /Start.*\/swarm/ });
+  await expect.element(start).toBeEnabled();
+  const dialog = page.getByRole("dialog", { name: "Swarm" }).element();
+  expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
+  await page.screenshot({ path: `__screenshots__/swarm-idle-${width}.png` });
+  await start.click();
+  await expect.element(editor).toHaveTextContent("/swarm");
+  await expect.element(editor).toHaveFocus();
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await expect.element(editor).not.toHaveTextContent("/swarm");
+  await expect.element(page.getByText("Syncing messages…")).not.toBeInTheDocument();
+  expect(await checkBar("thread")).toEqual(height);
   await editor.click();
   await insertText("Inspect this change");
-  const hive = page.getByRole("button", { name: "Hive", exact: true });
-  await expect.element(hive).toBeVisible();
-  expect(hive.element().previousElementSibling?.getAttribute("aria-label")).toMatch(/Attach files/);
-  await page.screenshot({
-    path: "__screenshots__/hive-composer.png",
-    element: hive.element().closest("form")!,
-  });
+  await expect.element(editor).toHaveTextContent("Inspect this change");
   await hive.click();
   await expect.element(page.getByText("No agents yet")).toBeVisible();
   await page.getByRole("button", { name: /Start.*\/swarm/ }).click();
   await expect.element(editor).toHaveTextContent("/swarm Inspect this change");
+  await expect.element(editor).toHaveFocus();
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
 
@@ -838,7 +977,7 @@ it.each(["Accept", "Accept as Orchestrator", "Accept as Worker", "Rethink", "Fee
     const accept = page.getByRole("button", { name: "Accept", exact: true });
     const rethink = page.getByRole("button", { name: "Rethink", exact: true });
     const chooser = page.getByRole("button", { name: "Plan acceptance options" });
-    const hive = page.getByRole("dialog", { name: "Hive" });
+    const hive = page.getByRole("dialog", { name: "Swarm" });
     await expect.element(rethink).toBeVisible();
     expect(accept.elements()).toHaveLength(1);
     expect(rethink.elements()).toHaveLength(1);
@@ -952,7 +1091,7 @@ it.each(["Accept", "Accept as Orchestrator", "Accept as Worker", "Rethink", "Fee
         updatedAt: latest.requestedAt,
       };
       await act(() => emitThreadEvent(thread.id, { type: "subagent.updated", payload: agent }));
-      await hive.getByRole("button", { name: /Agents/ }).click();
+      await hive.getByRole("button", { name: /^Members/ }).click();
       await expect.element(hive.getByRole("button", { name: /Check imports/ })).toBeVisible();
       await userEvent.keyboard("{Escape}");
       await act(() =>
@@ -987,7 +1126,7 @@ it("keeps Hive closed and the draft in Plan when acceptance is refused", async (
     useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
       ?.interactionMode,
   ).toBe("plan");
-  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+  expect(page.getByRole("dialog", { name: "Swarm" }).elements()).toHaveLength(0);
 });
 
 const ANTIGRAVITY_INSTANCE_ID = ProviderInstanceId.make("antigravity");
@@ -1138,7 +1277,7 @@ it.each([
     const modes = dispatchedCommands().filter(
       (command) => command.type === "thread.interaction-mode.set",
     );
-    const hive = page.getByRole("dialog", { name: "Hive" });
+    const hive = page.getByRole("dialog", { name: "Swarm" });
     if (action === "Rethink") {
       expect(modes).toEqual([]);
       expect(message.sourcePlanRef).toBeUndefined();
@@ -1253,7 +1392,7 @@ it("exposes Accept and Rethink on a completed Antigravity plan reply", async () 
       .filter((command) => command.type === "thread.interaction-mode.set")
       .map((command) => command.interactionMode),
   ).toEqual(["default"]);
-  await expect.element(page.getByRole("dialog", { name: "Hive" })).toBeVisible();
+  await expect.element(page.getByRole("dialog", { name: "Swarm" })).toBeVisible();
 });
 
 it("keeps Hive closed and the draft in Plan when Antigravity handoff acceptance is refused", async () => {
@@ -1282,7 +1421,7 @@ it("keeps Hive closed and the draft in Plan when Antigravity handoff acceptance 
     useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
       ?.interactionMode,
   ).toBe("plan");
-  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+  expect(page.getByRole("dialog", { name: "Swarm" }).elements()).toHaveLength(0);
 });
 
 it("surfaces providerSendBlockReason when an unauthenticated Antigravity destination blocks Plan acceptance", async () => {
@@ -1318,7 +1457,7 @@ it("surfaces providerSendBlockReason when an unauthenticated Antigravity destina
         command.type === "message.dispatch" || command.type === "thread.interaction-mode.set",
     ),
   ).toEqual([]);
-  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+  expect(page.getByRole("dialog", { name: "Swarm" }).elements()).toHaveLength(0);
 });
 
 it("stays on the new thread when an earlier plan acceptance finishes", async () => {
@@ -1357,7 +1496,7 @@ it("stays on the new thread when an earlier plan acceptance finishes", async () 
         ?.interactionMode,
     ).toBe("default"),
   );
-  expect(page.getByRole("dialog", { name: "Hive" }).elements()).toHaveLength(0);
+  expect(page.getByRole("dialog", { name: "Swarm" }).elements()).toHaveLength(0);
   await expect.element(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
 });
 

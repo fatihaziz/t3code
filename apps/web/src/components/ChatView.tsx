@@ -163,7 +163,10 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestRootProviderFailureItem,
+  orchestrationV2WorktreePending,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -639,6 +642,7 @@ export default function ChatView(props: ChatViewProps) {
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
+  const setThreadAssistantMode = useOrchestrationCommand(threadEnvironment.setAssistantMode);
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
@@ -3762,15 +3766,20 @@ export default function ChatView(props: ChatViewProps) {
   const failedResumeRun = serverProjection?.runs.find(
     (run) => run.id === resumableRunId && run.status === "failed",
   );
+  const retryItem =
+    failedResumeRun && serverProjection
+      ? latestRootProviderFailureItem(failedResumeRun, serverProjection.turnItems)
+      : null;
   const onRetryFailedRunStable = useStableCallback(() => {
     if (canOperateThread && failedResumeRun && missingWorkspace === null) {
       void onResume(failedResumeRun.modelSelection);
     }
   });
   const failedRunRetry =
-    canOperateThread && failedResumeRun
+    canOperateThread && failedResumeRun && retryItem
       ? {
           runId: failedResumeRun.id,
+          itemId: retryItem.id,
           disabled:
             !canResume ||
             isResuming ||
@@ -4187,22 +4196,24 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
-  const hiveControl = isServerThread ? (
-    <SwarmHive
-      key={scopedThreadKey(routeThreadRef)}
-      openRef={openHiveRef}
-      threadRef={routeThreadRef}
-      onPrepareSwarm={
-        composerMounted &&
-        canOperateThread &&
-        !pendingUserInputs.length &&
-        !pendingApprovals.length &&
-        !queuedRunEdit.isEditing
-          ? () => composerRef.current?.prepareSwarmDraft(routeThreadRef) ?? false
-          : undefined
-      }
-    />
-  ) : null;
+  const hiveControl =
+    !embedded || isServerThread ? (
+      <SwarmHive
+        key={scopedThreadKey(routeThreadRef)}
+        openRef={openHiveRef}
+        threadRef={isServerThread ? routeThreadRef : null}
+        onFocusComposer={() => composerRef.current?.focusAtEnd()}
+        onPrepareSwarm={
+          composerMounted &&
+          canOperateThread &&
+          !pendingUserInputs.length &&
+          !pendingApprovals.length &&
+          !queuedRunEdit.isEditing
+            ? () => composerRef.current?.prepareSwarmDraft(routeThreadRef) ?? false
+            : undefined
+        }
+      />
+    ) : null;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -4550,7 +4561,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onOpenParent={parentThreadLink?.open ?? null}
                                 actions={
                                   <>
-                                    {hiveControl}
+                                    {embedded ? hiveControl : null}
                                     {selectedProviderEntry?.driverKind === "antigravity" ? (
                                       <NativeChildWorkDialog
                                         environmentId={environmentId}
@@ -4563,7 +4574,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
-                                hiveControl={hiveControl}
+                                hiveControl={embedded ? hiveControl : null}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
@@ -4587,7 +4598,8 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistory}
                                 forceExpandedOnMobile={
-                                  forceExpandedMobileComposer && isDraftHeroState
+                                  (forceExpandedMobileComposer && isDraftHeroState) ||
+                                  (!embedded && isServerThread && serverThread.latestRun === null)
                                 }
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
@@ -4790,8 +4802,22 @@ export default function ChatView(props: ChatViewProps) {
                                 />
                               </div>
                             )}
-                            {isServerThread && !embedded ? (
+                            {!embedded ? (
                               <ThreadWorkflowStatusBar
+                                action={hiveControl}
+                                {...(canOperateThread && serverProjection?.thread.workflowState
+                                  ? {
+                                      onAssistantModeChange: (assistantMode) => {
+                                        void setThreadAssistantMode({
+                                          environmentId,
+                                          input: {
+                                            threadId: serverProjection.thread.id,
+                                            assistantMode,
+                                          },
+                                        });
+                                      },
+                                    }
+                                  : {})}
                                 workflowState={serverProjection?.thread.workflowState ?? null}
                                 workflowSummary={serverThread?.workflow ?? null}
                                 tokenSaver={threadTokenSaver.accounting}

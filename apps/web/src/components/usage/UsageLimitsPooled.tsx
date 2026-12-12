@@ -72,7 +72,7 @@ import {
   formatCompactPercent,
 } from "./UsageQuotaEfficiencyDisplay";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { PROVIDER_PRESENTATION, REPORTING_PRESENTATION } from "./usageProviders";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -1003,6 +1003,7 @@ function CycleHistoryDisclosure({
 
   if (targets.length === 0) return null;
 
+  const imported = targets[0]?.scopeTargetKey.startsWith("omp:");
   const series = resolveAccountCycleSeries(targets, quotaHistoryByEnvironment);
   const totalCycles = series.reduce((sum, entry) => sum + entry.cycles.length, 0);
   const anyPending = targets.some(
@@ -1017,7 +1018,10 @@ function CycleHistoryDisclosure({
           render={<Button variant="ghost-muted" size="xs" className="w-full justify-start" />}
         >
           <HistoryIcon className="size-3.5" aria-hidden />
-          <span>{gt`Cycle history`}</span>
+          <span>
+            {imported ? `${REPORTING_PRESENTATION.omp.label} · ` : null}
+            {gt`Cycle history`}
+          </span>
           {totalCycles > 0 ? (
             <Badge variant="secondary" size="sm">
               <span className="tabular-nums">{totalCycles}</span>
@@ -1048,11 +1052,14 @@ function CycleHistoryDisclosure({
                 const previous = previousClosedCycles(entry.cycles);
                 return (
                   <div key={entry.key} className="flex flex-col gap-2">
-                    {series.length > 1 || entry.trackingSince || entry.hasPriorEpochs ? (
+                    {imported ||
+                    series.length > 1 ||
+                    entry.trackingSince ||
+                    entry.hasPriorEpochs ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
                         <span className="font-medium text-foreground">
                           {entry.accountLabel}
-                          {targets.length > 1 ? ` · ${entry.environmentLabel}` : ""}
+                          {imported || targets.length > 1 ? ` · ${entry.environmentLabel}` : ""}
                         </span>
                         <span className="flex flex-wrap items-center gap-2">
                           {entry.trackingSince ? (
@@ -1074,7 +1081,7 @@ function CycleHistoryDisclosure({
                       </p>
                     ) : null}
 
-                    <CycleEfficiencySparkline cycles={entry.cycles} />
+                    {!imported ? <CycleEfficiencySparkline cycles={entry.cycles} /> : null}
 
                     <div className="flex flex-col gap-1.5">
                       {entry.cycles.map((cycle, index) => {
@@ -1127,10 +1134,9 @@ function CycleHistoryDisclosure({
                                   return gt`Last observed: ${{ percent: formatCompactPercent(cycle.lastUsedPercent) }}% (${{ age }})`;
                                 })();
 
-                        const cycleEfficiency = resolveCycleEfficiency(
-                          cycle,
-                          entry.liveWindowEfficiency,
-                        );
+                        const cycleEfficiency = imported
+                          ? null
+                          : resolveCycleEfficiency(cycle, entry.liveWindowEfficiency);
                         const cycleComparison = resolveCycleComparison(
                           cycle,
                           prevClosedCycle,
@@ -1244,9 +1250,11 @@ function CycleHistoryDisclosure({
 
             <div className="flex flex-col gap-0.5 rounded-md bg-muted/40 px-2.5 py-2 text-2xs text-muted-foreground">
               <span className="font-medium text-foreground">{gt`Capacity: Unavailable`}</span>
-              <span>
-                {gt`T3-recorded usage only: external traffic is excluded, and provider capacity cannot be inferred from percentage or token changes.`}
-              </span>
+              {!imported ? (
+                <span>
+                  {gt`T3-recorded usage only: external traffic is excluded, and provider capacity cannot be inferred from percentage or token changes.`}
+                </span>
+              ) : null}
             </div>
           </div>
         </CollapsiblePanel>
@@ -1509,11 +1517,13 @@ function PoolSection({
 
 export function UsageLimitsPooled({
   presentations,
+  showOmpHistory = true,
   now,
   quotaHistoryByEnvironment,
   onViewTokensForCycle,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly showOmpHistory?: boolean;
   readonly now: number;
   readonly quotaHistoryByEnvironment?:
     | ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>
@@ -1537,12 +1547,34 @@ export function UsageLimitsPooled({
   const quotaSources = collectDisplayQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const importedTargets: QuotaScopeTarget[] = [];
 
   const sourceEnvironmentByKey = new Map<
     string,
     { readonly environmentId: EnvironmentId; readonly environmentLabel: string }
   >();
   for (const [environmentId, presentation] of presentations) {
+    if (showOmpHistory) {
+      const seen = new Set<string>();
+      for (const cycle of resolvedQuotaHistory.get(environmentId)?.history?.cycles ?? []) {
+        const { scopeTargetKey, windowId, driver, windowLabel } = cycle;
+        if (!scopeTargetKey.startsWith(`omp:${driver}:`) || !windowId.startsWith("omp:")) continue;
+        const key = `${scopeTargetKey}:${windowId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        importedTargets.push({
+          environmentId,
+          driver,
+          windowKind: cycle.windowKind,
+          windowLabel,
+          accountKey: cycle.accountScopeKey,
+          environmentLabel: presentation.entry.target.label,
+          scopeTargetKey,
+          windowId,
+          accountLabel: `${driver} · ${scopeTargetKey.split(":")[2]?.slice(0, 8)} · ${windowLabel}`,
+        });
+      }
+    }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.kind === "codexCli") {
         sourceEnvironmentByKey.set(`${environmentId}:${source.id}`, {
@@ -1561,6 +1593,7 @@ export function UsageLimitsPooled({
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
+      importedTargets.length === 0 &&
       quotaSources.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
@@ -1578,6 +1611,11 @@ export function UsageLimitsPooled({
           />
         ))}
       </SegmentPopoverContext>
+      <CycleHistoryDisclosure
+        targets={importedTargets}
+        quotaHistoryByEnvironment={resolvedQuotaHistory}
+        now={now}
+      />
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>
           payload ? (

@@ -56,6 +56,7 @@ import {
   ThreadWorkflowPhaseOperation,
   ThreadWorkflowState,
   ThreadWorkflowSummary,
+  ThreadWorkflowWorkerDecision,
 } from "./workflow.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -1173,6 +1174,8 @@ export const OrchestrationV2SwarmTool = Schema.Struct({
 export type OrchestrationV2SwarmTool = typeof OrchestrationV2SwarmTool.Type;
 
 export const OrchestrationV2Subagent = Schema.Struct({
+  workerDecision: Schema.optional(ThreadWorkflowWorkerDecision),
+  workerRole: Schema.optional(TrimmedNonEmptyString),
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -4265,6 +4268,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    workerDecision: Schema.optional(ThreadWorkflowWorkerDecision),
+    workerRole: Schema.optional(TrimmedNonEmptyString),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
@@ -4451,6 +4456,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.request"),
+    workerDecision: Schema.optional(ThreadWorkflowWorkerDecision),
+    workerRole: Schema.optional(TrimmedNonEmptyString),
     commandId: CommandId,
     parentThreadId: ThreadId,
     parentRunId: RunId,

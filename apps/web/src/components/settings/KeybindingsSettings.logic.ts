@@ -531,6 +531,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "composer.host": msg("Composer: Host"),
   "composer.cycleHost": msg("Composer: Cycle Host"),
   "composer.effort": msg("Composer: Effort"),
+  "composer.cycleEffort": msg("Composer: Cycle effort"),
   "composer.increaseEffort": msg("Composer: Increase Effort"),
   "composer.decreaseEffort": msg("Composer: Decrease Effort"),
   "composer.mode": msg("Composer: Mode"),

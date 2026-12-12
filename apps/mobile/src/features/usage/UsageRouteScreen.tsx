@@ -921,13 +921,11 @@ function ProviderSection(props: {
   const locale = useFormattingLocale();
   if (comparison && comparison.providers.length > 0 && comparison.costUsd.state !== "unavailable") {
     // Hermes lacks toSorted.
-    const ordered = [...comparison.providers].sort((a, b) =>
-      metric === "cost"
-        ? (b.current?.costUsd ?? 0) - (a.current?.costUsd ?? 0) ||
-          (b.baseline?.costUsd ?? 0) - (a.baseline?.costUsd ?? 0)
-        : (b.current?.totalTokens ?? 0) - (a.current?.totalTokens ?? 0) ||
-          (b.baseline?.totalTokens ?? 0) - (a.baseline?.totalTokens ?? 0),
-    );
+    const field = metric === "cost" ? "costUsd" : "totalTokens";
+    const ordered = [...comparison.providers].sort((a, b) => {
+      const current = (b.current?.[field] ?? 0) - (a.current?.[field] ?? 0);
+      return current || (b.baseline?.[field] ?? 0) - (a.baseline?.[field] ?? 0);
+    });
     const unpricedLabel = gt({ context: "unpriced model delta badge" })`Unpriced`;
     const unavailableLabel = gt({ context: "unavailable baseline delta badge" })`Unavailable`;
     return (
@@ -1322,13 +1320,11 @@ function ModelsSection(props: {
   const locale = useFormattingLocale();
   if (comparison && comparison.models.length > 0 && comparison.costUsd.state !== "unavailable") {
     // Hermes lacks toSorted.
-    const ordered = [...comparison.models].sort((a, b) =>
-      metric === "cost"
-        ? (b.current?.costUsd ?? 0) - (a.current?.costUsd ?? 0) ||
-          (b.current?.totalTokens ?? 0) - (a.current?.totalTokens ?? 0)
-        : (b.current?.totalTokens ?? 0) - (a.current?.totalTokens ?? 0) ||
-          (b.current?.costUsd ?? 0) - (a.current?.costUsd ?? 0),
-    );
+    const ordered = [...comparison.models].sort((a, b) => {
+      const cost = (b.current?.costUsd ?? 0) - (a.current?.costUsd ?? 0);
+      const tokens = (b.current?.totalTokens ?? 0) - (a.current?.totalTokens ?? 0);
+      return metric === "cost" ? cost || tokens : tokens || cost;
+    });
     return (
       <SettingsSection title={gt`By model`}>
         <View className="flex-row flex-wrap">

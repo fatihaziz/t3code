@@ -334,7 +334,8 @@ export function ComposerModelPicker({
         : {})}
       onInstanceModelChange={(instanceId, model) => {
         onMultipleModelSelectionsChange(null);
-        onProviderModelSelect(instanceId, model);
+        // The popup restores the insertion point. A scheduled focus-at-end would race it.
+        onProviderModelSelect(instanceId, model, { focusComposer: false });
       }}
     />
   );

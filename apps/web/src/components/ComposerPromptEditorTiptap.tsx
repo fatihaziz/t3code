@@ -1679,6 +1679,12 @@ function ComposerPromptEditorTiptapInner(
               return true;
             }
           }
+          if (
+            event.key === "Tab" &&
+            (view.composing || event.isComposing || event.keyCode === 229)
+          ) {
+            return false;
+          }
           // Native tab order skips citation comment buttons inside the editor.
           if (
             event.key === "Tab" &&
@@ -1801,7 +1807,20 @@ function ComposerPromptEditorTiptapInner(
             });
           }
           if (!handler) return false;
-          const handled = handler(event.key, event);
+          const { $from, empty } = view.state.selection;
+          const editingStructure =
+            (event.key === "Tab" ||
+              event.key === " " ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey) &&
+            (!empty ||
+              hasAncestor($from, "listItem") ||
+              hasAncestor($from, "taskItem") ||
+              selectionInOneCodeBlock(view.state) ||
+              $from.nodeBefore?.type.name.startsWith("composer-") ||
+              $from.nodeAfter?.type.name.startsWith("composer-") === true);
+          const handled = handler(event.key, event, editingStructure);
           if (handled) {
             event.preventDefault();
             event.stopPropagation();

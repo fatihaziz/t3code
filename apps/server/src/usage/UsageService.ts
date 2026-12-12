@@ -10,6 +10,8 @@ import {
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
+  type UsageReportingKind,
+  type UsageReportingSource,
   type UsageSource,
   type UsagePricing,
   UsageSummary,
@@ -34,6 +36,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import { makeReconciler, purgeUsageImports, readUsageImports } from "./usageImports.ts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -368,6 +371,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const importSql = Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
@@ -1832,10 +1836,26 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    // On a restarted server before the large scan cache is parsed, answer a provisional daily
-    // read straight from the persisted summary snapshot (validated against scan/rates cache stat)
-    // and warm the raw caches in the background for the follow-up exact scan.
-    if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
+    const retentionCutoffMs =
+      settings.usageHistoryRetentionDays === "unlimited"
+        ? 0
+        : Math.max(0, startedAtMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
+    const windowStartMs =
+      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
+    const windowEndMs =
+      hourlyWindow?.untilTimeMs ??
+      Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 + MTIME_SLACK_MS;
+    const imports = yield* readUsageImports(
+      importSql,
+      windowStartMs,
+      windowEndMs,
+      retentionCutoffMs,
+      detectRevokedUsageChanges(undefined, settings).affectedProviders,
+    );
+    const matcher = imports.length ? makeReconciler() : undefined;
+    // Imported histories can change independently of the scan/rates cache files.
+    // Only native-only summaries are eligible for these snapshots.
+    if (!matcher && provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
       const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
       if (saved !== undefined && persistedSummaryMeta !== null) {
@@ -1887,7 +1907,7 @@ export const make = Effect.gen(function* () {
     }
 
     yield* ensureScanCacheLoaded;
-    const maxStaleMs = provisional ? undefined : input.maxStaleMs;
+    const maxStaleMs = provisional || matcher ? undefined : input.maxStaleMs;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
@@ -1901,18 +1921,7 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const windowStartMs =
-      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
-
-    const retentionCutoffMs =
-      settings.usageHistoryRetentionDays === "unlimited"
-        ? 0
-        : Math.max(0, startedAtMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
-
     const inWindow = usageTimestampFilter({ ...input, ...hourlyWindow });
-    const windowEndMs =
-      hourlyWindow?.untilTimeMs ??
-      Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 + MTIME_SLACK_MS;
     const strictTzMarginMs = 15 * 60 * 60 * 1000;
     const strictWindowMinMs =
       hourlyWindow?.sinceTimeMs ?? Date.parse(`${input.sinceDay}T00:00:00Z`) + strictTzMarginMs;
@@ -2084,7 +2093,7 @@ export const make = Effect.gen(function* () {
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
-    const aggregator = new UsageAggregator({
+    const aggregationOptions = {
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
@@ -2095,7 +2104,8 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: rateModelResolver,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
-    });
+    };
+    const aggregator = new UsageAggregator(aggregationOptions);
 
     let resolvedAny = false;
     for (const { reader } of transcriptReaders) {
@@ -2250,6 +2260,7 @@ export const make = Effect.gen(function* () {
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
         const canUseRollup =
+          !matcher &&
           isDaily &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
@@ -2313,6 +2324,7 @@ export const make = Effect.gen(function* () {
             eventOccurrences,
           );
           if (aggregator.add(usageRecord, dir)) {
+            matcher?.native(usageRecord);
             counted = true;
             if (usageRecord.sessionId.length > 0) sessionIds.add(usageRecord.sessionId);
           }
@@ -2385,6 +2397,37 @@ export const make = Effect.gen(function* () {
         ),
       );
 
+    const importedSources: UsageReportingSource[] = [];
+    const importAggregator = matcher
+      ? new UsageAggregator<UsageReportingKind>(aggregationOptions)
+      : null;
+    if (matcher && importAggregator) {
+      const { groups } = matcher.imports(imports);
+      for (const [dir, records] of groups) {
+        const sessions = new Set<string>();
+        let counted = false;
+        for (const record of records) {
+          if (!importAggregator.add(record, dir)) continue;
+          counted = true;
+          if (record.sessionId) sessions.add(record.sessionId);
+        }
+        if (counted)
+          importedSources.push({
+            fingerprint: {
+              hostId,
+              provider: records[0]!.provider,
+              resolvedHomePath: dir,
+              volumeId: dir,
+            },
+            status: "ok",
+            scannedFiles: 1,
+            skippedFiles: 0,
+            malformedRecords: 0,
+            distinctSessions: sessions.size,
+            message: null,
+          });
+      }
+    }
     const aggregated = aggregator.finish();
     // Reused scans keep their scan time: clients let the newest read win when two servers share a directory.
     const readAt =
@@ -2395,7 +2438,11 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
-    const revision = computeUsageSummaryRevision(input, aggregated.buckets);
+    const importedBuckets = importAggregator?.finish().buckets;
+    const revision = computeUsageSummaryRevision(
+      input,
+      importedBuckets?.length ? [aggregated.buckets, importedBuckets] : aggregated.buckets,
+    );
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2405,6 +2452,7 @@ export const make = Effect.gen(function* () {
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
       sources,
+      ...(importedBuckets?.length ? { importedBuckets, importedSources } : {}),
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
@@ -2421,7 +2469,7 @@ export const make = Effect.gen(function* () {
         (source) =>
           source.refreshing === true || source.status === "partial" || source.status === "failed",
       );
-    if (isSettledSummary) {
+    if (isSettledSummary && !matcher) {
       rememberSummary(
         summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
         summary,
@@ -2562,6 +2610,9 @@ export const make = Effect.gen(function* () {
     const optionalSql = yield* Effect.serviceOption(SqlClient.SqlClient);
     if (optionalSql._tag === "Some") {
       yield* purgeQuotaHistoryRows(optionalSql.value, collectRevokedScopeTargetKeys(changes));
+      yield* purgeUsageImports(optionalSql.value, changes.affectedProviders).pipe(
+        Effect.catch(() => Effect.logWarning("Could not purge revoked imported usage.")),
+      );
     }
 
     yield* awaitPersisted;
@@ -2663,7 +2714,8 @@ export const make = Effect.gen(function* () {
       summary.revision !== undefined &&
       ifRevision === summary.revision
     ) {
-      return { ...summary, buckets: [], notModified: true } satisfies UsageSummary;
+      const { importedBuckets: _importedBuckets, ...metadata } = summary;
+      return { ...metadata, buckets: [], notModified: true } satisfies UsageSummary;
     }
     return summary;
   });
@@ -2818,6 +2870,14 @@ export const make = Effect.gen(function* () {
       }
     >();
     const directRecords: UsageAttributedRecord[] = [];
+    const imports = yield* readUsageImports(
+      importSql,
+      input.minWindowStartMs,
+      input.maxWindowEndMs,
+      retentionCutoffMs,
+      detectRevokedUsageChanges(undefined, settings).affectedProviders,
+    );
+    const matcher = imports.length ? makeReconciler() : undefined;
     const sources: UsageAttributedSource[] = [];
 
     for (const [index, scannedDir] of collected.scanned.entries()) {
@@ -2854,6 +2914,7 @@ export const make = Effect.gen(function* () {
               instanceIds: dirInstances,
             });
           } else if (inWindow(usageRecord.timestampMs)) {
+            matcher?.native(usageRecord);
             directRecords.push(toAttributed(usageRecord, scannedDir.dir, dirInstances));
           }
         }
@@ -2878,6 +2939,7 @@ export const make = Effect.gen(function* () {
     const records: UsageAttributedRecord[] = [...directRecords];
     for (const held of seenKeyed.values()) {
       if (held.inWindow) {
+        matcher?.native(held.record);
         records.push(toAttributed(held.record, held.sourceDir, held.instanceIds));
       }
     }
@@ -2886,6 +2948,23 @@ export const make = Effect.gen(function* () {
       yield* schedulePersist.pipe(Effect.ignore);
     }
 
+    if (matcher) {
+      for (const [dir, batch] of matcher.imports(imports).groups) {
+        const provider = batch[0]!.provider;
+        if (provider === "omp" || provider === "9router") continue;
+        if (providersFilter && !providersFilter.has(provider)) continue;
+        for (const record of batch) records.push(toAttributed({ ...record, provider }, dir, []));
+        sources.push({
+          provider,
+          dir,
+          status: "ok",
+          scannedFiles: 1,
+          malformedRecords: [],
+          refreshing: false,
+          instanceIds: [],
+        });
+      }
+    }
     return { records, sources, dirsByInstanceId };
   });
 

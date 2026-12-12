@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   TextGeneratorConfig,
+  TextGeneratorError,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,46 @@ import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
+const decodeConfig = Schema.decodeEffect(TextGeneratorConfig);
+
+it.effect("only discovers enabled DeepSeek routes and continues after a failed catalog", () =>
+  Effect.gen(function* () {
+    const lookedUp: string[] = [];
+    const config = yield* decodeConfig({
+      kind: "openaiCompatible",
+      baseUrl: "https://api.test/v1",
+    });
+    const generators = TextGenerators.TextGenerators.of({
+      runner: () => Effect.die("unused"),
+      listModels: ({ id }) => {
+        lookedUp.push(id);
+        return id === "deepseek"
+          ? Effect.fail(new TextGeneratorError({ detail: "offline" }))
+          : Effect.succeed({
+              models: [
+                { id: "other", name: "Other" },
+                { id: "9router/cmc/deepseek/deepseek-v4.1-flash-fast", name: "DeepSeek" },
+              ],
+            });
+      },
+    });
+    const selection = yield* TextGenerators.deepSeekSelection(
+      generators,
+      {
+        [ProviderInstanceId.make("generic")]: config,
+        [ProviderInstanceId.make("deepseek-off")]: { ...config, enabled: false },
+        [ProviderInstanceId.make("deepseek")]: config,
+        [ProviderInstanceId.make("vault-9router")]: config,
+      },
+      ID,
+    );
+    expect(lookedUp).toEqual(["deepseek", "vault-9router"]);
+    expect(selection).toEqual({
+      instanceId: "vault-9router",
+      model: "9router/cmc/deepseek/deepseek-v4.1-flash-fast",
+    });
+  }),
+);
 
 const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
   Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(

@@ -150,6 +150,7 @@ import Migration0136 from "./Migrations/136_ThreadWorkflowPhase.ts";
 import Migration0137 from "./Migrations/137_TokenSaverHashOwners.ts";
 import Migration0138 from "./Migrations/138_RefreshLinkLabelSearchText.ts";
 import Migration0139 from "./Migrations/139_ScheduledTaskGateScript.ts";
+import Migration0140 from "./Migrations/140_UsageImports.ts";
 
 const sharedEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -299,15 +300,19 @@ const upstreamTail = [
   [134, "RefreshLinkLabelSearchText", Migration0138],
   [135, "ScheduledTaskGateScript", Migration0139],
 ] as const;
+// The histories converge at 139. Append future migrations once, without shifting either tail.
+const commonTail = [[140, "UsageImports", Migration0140]] as const;
 const migrationEntries = [
   ...sharedEntries,
   ...forkTail,
   ...upstreamTail.map(([id, name, migration]) => [id + forkTail.length, name, migration] as const),
+  ...commonTail,
 ];
 const upstreamEntries = [
   ...sharedEntries,
   ...upstreamTail,
   ...forkTail.map(([id, name, migration]) => [id + upstreamTail.length, name, migration] as const),
+  ...commonTail,
 ];
 
 function entriesForHistory(

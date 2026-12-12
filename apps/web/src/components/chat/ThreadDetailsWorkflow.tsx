@@ -1,8 +1,10 @@
 import type {
   ThreadWorkflowAcceptanceCheck,
+  ThreadWorkflowAssistantMode,
   ThreadWorkflowStage,
   ThreadWorkflowState,
   ThreadWorkflowSummary,
+  WorkflowUsage,
   TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
@@ -36,6 +38,7 @@ import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Switch } from "../ui/switch";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   formatTokenSavingsAmount,
@@ -48,6 +51,8 @@ import {
 } from "./ThreadDetailsWorkflow.logic";
 
 export interface ThreadWorkflowStatusBarProps {
+  readonly onAssistantModeChange?: (mode: ThreadWorkflowAssistantMode) => void;
+  readonly action?: ReactNode;
   readonly workflowState?: ThreadWorkflowState | null;
   readonly workflowSummary?: ThreadWorkflowSummary | null;
   readonly tokenSaver?: TokenSaverAccountingSummary | null;
@@ -212,6 +217,7 @@ function TokenSaverPill({
     >
       <Badge variant={pill.variant} size="sm">
         {pill.icon}
+        {pill.state === "saved" || pill.state === "negative" ? <span>{gt`Estimated`}</span> : null}
         <span className={pill.tabular === false ? undefined : "tabular-nums"}>{pill.label}</span>
       </Badge>
     </SharedTooltipTrigger>
@@ -388,6 +394,151 @@ function WorkflowStatusBadges({
   );
 }
 
+function WorkflowExecutions({
+  workflow,
+  expanded = false,
+}: {
+  readonly workflow: WorkflowDisplayState;
+  readonly expanded?: boolean;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const { executions } = workflow;
+  if (!executions.length) return null;
+  const usageLabel = (usage: WorkflowUsage | undefined) => {
+    if (!usage || usage.usageStatus === "unavailable") return gt`Unavailable`;
+    const total = ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)).toLocaleString(locale);
+    return usage.usageStatus === "partial" ? `${total} (${gt`Partial`})` : total;
+  };
+  const statuses: Record<string, string> = {
+    idle: gt`Idle`,
+    pending: gt`Pending`,
+    running: gt`Running`,
+    waiting: gt`Waiting`,
+    completed: gt`Completed`,
+    failed: gt`Failed`,
+    cancelled: gt`Cancelled`,
+    interrupted: gt`Interrupted`,
+  };
+  const visible = expanded
+    ? executions
+    : executions
+        .toSorted((a, b) => Number(b.status === "active") - Number(a.status === "active"))
+        .slice(0, 2);
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 gap-1.5 text-2xs",
+        expanded ? "flex-col" : "flex-wrap items-center",
+      )}
+    >
+      {visible.map((worker) => {
+        const name = worker.name || worker.workerId;
+        const model = worker.executedModel
+          ? worker.executedModel + (worker.executedEffort ? "@" + worker.executedEffort : "")
+          : gt`Unknown`;
+        const selected =
+          worker.selectedModel &&
+          [
+            worker.selectedProvider,
+            worker.selectedModel + (worker.selectedEffort ? "@" + worker.selectedEffort : ""),
+          ]
+            .filter(Boolean)
+            .join("/");
+        const status = statuses[worker.executionStatus ?? ""] ?? gt`Unknown`;
+        if (!expanded)
+          return (
+            <SharedTooltipTrigger
+              key={worker.workerId}
+              label={`${name} · ${model} · ${status}`}
+              render={
+                <span
+                  tabIndex={0}
+                  data-workflow-worker-chip
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-0.5"
+                />
+              }
+            >
+              <CircleDotIcon
+                aria-hidden
+                className={cn(
+                  "size-3 shrink-0",
+                  worker.status === "active" ? "text-primary" : "text-muted-foreground",
+                )}
+              />
+              <span className="max-w-28 truncate">{name}</span> ·{" "}
+              <span className="truncate font-medium">
+                {worker.executedModel || !selected ? model : `${gt`Selected`}: ${selected}`}
+              </span>
+            </SharedTooltipTrigger>
+          );
+        const owned = workflow.acceptanceChecks.filter(
+          (check) =>
+            check.owner === worker.workerId ||
+            (check.owner === name && executions.filter((row) => row.name === name).length === 1),
+        );
+        return (
+          <div
+            data-workflow-worker-row
+            key={worker.workerId}
+            className="min-w-0 border-b border-border/50 pb-1.5 wrap-anywhere"
+          >
+            <div className="flex flex-wrap justify-between gap-x-2 font-medium">
+              <span>
+                {name}
+                {worker.role ? ` · ${worker.role}` : null}
+              </span>
+              <span>{status}</span>
+            </div>
+            <div>
+              {gt`Execution`}: {[worker.provider, model].filter(Boolean).join("/")}
+            </div>
+            {selected && worker.origin === "app_owned" ? (
+              <div className="text-muted-foreground">
+                {gt`Selected`}: {selected}
+              </div>
+            ) : null}
+            {worker.workerDecision ? (
+              <div data-workflow-worker-decision className="text-muted-foreground">
+                {worker.workerDecision.source.toUpperCase()} · {worker.workerDecision.selector} →{" "}
+                {worker.workerDecision.spawnModel}
+                {worker.workerDecision.spawnModel.endsWith(":" + worker.workerDecision.thinking)
+                  ? null
+                  : "@" + worker.workerDecision.thinking}
+                {" · "}
+                {worker.workerDecision.quota === "available" ? gt`Available` : gt`Unknown`}
+              </div>
+            ) : null}
+            <div className="tabular-nums">
+              {gt`Tokens`}: {usageLabel(worker.usage)}
+              {worker.usage?.inputTokens !== undefined
+                ? ` · ${gt`Input`} ${worker.usage.inputTokens.toLocaleString(locale)}`
+                : null}
+              {worker.usage?.outputTokens !== undefined
+                ? ` · ${gt`Output`} ${worker.usage.outputTokens.toLocaleString(locale)}`
+                : null}
+            </div>
+            {owned.map((check) => (
+              <div key={check.id}>
+                {check.id} · {check.description}
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      {!expanded && executions.length > visible.length ? (
+        <span>+{executions.length - visible.length}</span>
+      ) : null}
+      {!expanded ? (
+        <span data-workflow-token-split className="text-muted-foreground tabular-nums">
+          {gt`Tokens`} · {gt`Steering`}: {usageLabel(workflow.steeringUsage)} / {gt`Workers`}:{" "}
+          {usageLabel(workflow.workerUsage)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function WorkflowWorkerCounts({
   counts,
   inline = false,
@@ -485,7 +636,9 @@ function WorkflowDetailsBody({
   workflow,
   savings,
   locale,
+  onAssistantModeChange,
 }: {
+  readonly onAssistantModeChange: ThreadWorkflowStatusBarProps["onAssistantModeChange"];
   readonly workflow: WorkflowDisplayState;
   readonly savings: TokenSaverDisplayState;
   readonly locale: string | undefined;
@@ -498,6 +651,24 @@ function WorkflowDetailsBody({
 
   return (
     <>
+      {onAssistantModeChange ? (
+        <label className="flex min-w-0 items-center gap-1.5 text-2xs">
+          <UsersIcon aria-hidden className="size-3 shrink-0" />
+          <span>{gt`Assistant mode`}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {workflow.assistantMode?.workerModel}
+          </span>
+          <Switch
+            size="sm"
+            aria-label={gt`Assistant mode`}
+            checked={workflow.assistantMode?.enabled ?? true}
+            onCheckedChange={(enabled) =>
+              onAssistantModeChange({ ...workflow.assistantMode, enabled })
+            }
+          />
+        </label>
+      ) : null}
+      <WorkflowExecutions workflow={workflow} expanded />
       {workflow.stage === "BLOCKED" && workflow.blocker ? (
         <div
           data-workflow-blocker
@@ -617,6 +788,7 @@ export function ThreadDetailsWorkflow({ compact, ...baseProps }: ThreadDetailsWo
 
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-2xs">
           <WorkflowWorkerCounts counts={workflow.workerCounts} />
+          <WorkflowExecutions workflow={workflow} />
           <TokenSaverPill display={savings} locale={locale} />
         </div>
 
@@ -625,7 +797,12 @@ export function ThreadDetailsWorkflow({ compact, ...baseProps }: ThreadDetailsWo
             data-thread-details-workflow-list
             className="flex max-h-64 flex-col gap-2 overflow-y-auto border-t border-border/55 pt-2"
           >
-            <WorkflowDetailsBody workflow={workflow} savings={savings} locale={locale} />
+            <WorkflowDetailsBody
+              workflow={workflow}
+              savings={savings}
+              locale={locale}
+              onAssistantModeChange={baseProps.onAssistantModeChange}
+            />
           </div>
         ) : null}
       </div>
@@ -650,7 +827,10 @@ export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
           <span aria-hidden>·</span>
           <span className="truncate">{gt`Starts on first phase`}</span>
         </span>
-        <TokenSaverPill display={savings} locale={locale} />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <TokenSaverPill display={savings} locale={locale} />
+          {props.action}
+        </div>
       </div>
     );
   }
@@ -666,7 +846,12 @@ export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
           data-thread-workflow-status-bar-details
           className="flex max-h-56 flex-col gap-2 overflow-y-auto border-b border-border/45 bg-background/60 px-2.5 py-2 text-xs"
         >
-          <WorkflowDetailsBody workflow={workflow} savings={savings} locale={locale} />
+          <WorkflowDetailsBody
+            workflow={workflow}
+            savings={savings}
+            locale={locale}
+            onAssistantModeChange={props.onAssistantModeChange}
+          />
         </div>
       ) : null}
 
@@ -679,9 +864,15 @@ export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
 
         <div className="flex shrink-0 items-center gap-1.5">
           <TokenSaverPill display={savings} locale={locale} />
+          {props.action}
           <WorkflowExpandButton expanded={expanded} workflow={workflow} onToggle={toggleExpanded} />
         </div>
       </div>
+      {workflow.executions.length ? (
+        <div className="min-w-0 px-2.5 pb-1">
+          <WorkflowExecutions workflow={workflow} />
+        </div>
+      ) : null}
     </div>
   );
 }

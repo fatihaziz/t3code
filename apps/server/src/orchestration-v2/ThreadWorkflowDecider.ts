@@ -293,6 +293,15 @@ export function decideThreadWorkflowState(input: {
   const op = input.operation;
 
   switch (op.action) {
+    case "set_assistant_mode": {
+      if (state === null) return Result.fail("Cannot set assistant mode before workflow starts.");
+      return Result.succeed({
+        ...state,
+        assistantMode: op.assistantMode,
+        updatedAt: DateTime.formatIso(input.now),
+      });
+    }
+
     case "set_auto": {
       const nowIso = DateTime.formatIso(input.now);
       const base = state ?? createInitialWorkflowState(nowIso, ownerRunId, op.auto);
@@ -325,7 +334,19 @@ export function decideThreadWorkflowState(input: {
         return Result.fail("FRAME requires at least one acceptance check.");
       }
       const nowIso = DateTime.formatIso(input.now);
-      const base = state ?? createInitialWorkflowState(nowIso, ownerRunId, op.auto ?? true);
+      const changed =
+        state?.outcome != null && (state.outcome !== op.outcome || state.scope !== op.scope);
+      const base =
+        state === null || changed
+          ? {
+              ...createInitialWorkflowState(nowIso, ownerRunId, state?.auto),
+              ...(state?.assistantMode ? { assistantMode: state.assistantMode } : {}),
+              repairRound: state?.repairRound ?? 0,
+            }
+          : state;
+      if (base.stage === "DONE") {
+        return Result.fail("Workflow is DONE; frame a new outcome or scope to start another task.");
+      }
       let priorById: Map<string, ThreadWorkflowAcceptanceCheck> | null = null;
       if (base.acceptanceChecks.length > 0) {
         priorById = new Map();
@@ -368,10 +389,10 @@ export function decideThreadWorkflowState(input: {
       const { plans, coveredMask } = mergeAcceptedPlan(base.acceptedPlans, op.acceptedPlan, nowIso);
       return Result.succeed({
         ...base,
-        stage: "FRAME",
         interruptedStage: null,
         blocker: null,
         auto: op.auto ?? base.auto,
+        ...(op.assistantMode ? { assistantMode: op.assistantMode } : {}),
         planOnly: op.planOnly ?? base.planOnly,
         ownerRunId,
         outcome: op.outcome,
@@ -389,6 +410,9 @@ export function decideThreadWorkflowState(input: {
       }
       if (state.stage === "BLOCKED") {
         return Result.fail("Workflow is BLOCKED; resume before entering EXPLORE.");
+      }
+      if (state.stage === "BUILD" || state.stage === "PROVE" || state.stage === "DONE") {
+        return Result.fail("Cannot return to EXPLORE without a blocking review or a new frame.");
       }
       const satisfiedMask = stagesMask(state.satisfiedStages);
       if ((satisfiedMask & STAGE_BIT_FRAME) === 0) {
@@ -424,6 +448,9 @@ export function decideThreadWorkflowState(input: {
       if (state.stage === "BLOCKED") {
         return Result.fail("Workflow is BLOCKED; resume before entering BUILD.");
       }
+      if (state.stage === "PROVE" || state.stage === "DONE") {
+        return Result.fail("Cannot return to BUILD without a blocking review or a new frame.");
+      }
       const satisfiedMask = stagesMask(state.satisfiedStages);
       if (
         (satisfiedMask & (STAGE_BIT_FRAME | STAGE_BIT_EXPLORE)) !==
@@ -441,12 +468,27 @@ export function decideThreadWorkflowState(input: {
         }
         for (let i = 0; i < op.workers.length; i += 1) {
           const worker = op.workers[i]!;
+          const prior = workersById.get(worker.workerId);
+          const role = worker.role ?? prior?.role;
+          if (prior?.origin) {
+            workersById.set(worker.workerId, {
+              ...prior,
+              scope: worker.scope,
+              role,
+            });
+            continue;
+          }
           workersById.set(worker.workerId, {
             workerId: worker.workerId,
             scope: worker.scope,
-            ...(worker.role === undefined ? {} : { role: worker.role }),
+            ...(role === undefined ? {} : { role }),
             status: worker.status,
-            ownerRunId: worker.ownerRunId === undefined ? ownerRunId : worker.ownerRunId,
+            ownerRunId:
+              worker.ownerRunId !== undefined
+                ? worker.ownerRunId
+                : prior === undefined
+                  ? ownerRunId
+                  : prior.ownerRunId,
             updatedAt: nowIso,
           });
         }
@@ -469,6 +511,9 @@ export function decideThreadWorkflowState(input: {
       }
       if (state.stage === "BLOCKED") {
         return Result.fail("Workflow is BLOCKED; resume before entering PROVE.");
+      }
+      if (state.stage === "DONE") {
+        return Result.fail("Workflow is already DONE.");
       }
       const satisfiedMask = stagesMask(state.satisfiedStages);
       if (
@@ -628,6 +673,12 @@ export function decideThreadWorkflowState(input: {
         });
       }
       const routeToExplore = hasDesignInvalidation || state.planOnly;
+      if (
+        !state.satisfiedStages.includes("FRAME") ||
+        (!routeToExplore && !state.satisfiedStages.includes("EXPLORE"))
+      ) {
+        return Result.fail("Cannot reopen a repair phase before its prerequisites are satisfied.");
+      }
       const targetStage: ThreadWorkflowCoreStage = routeToExplore ? "EXPLORE" : "BUILD";
       const invalidatedMask = routeToExplore
         ? STAGE_BIT_EXPLORE | STAGE_BIT_BUILD | STAGE_BIT_PROVE

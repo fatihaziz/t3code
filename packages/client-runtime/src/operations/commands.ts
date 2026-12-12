@@ -30,6 +30,7 @@ import {
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
+  type ThreadWorkflowAssistantMode,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
@@ -834,6 +835,18 @@ export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRunt
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       runtimeMode: input.runtimeMode,
+    });
+  },
+);
+
+export const setThreadAssistantMode = Effect.fn("EnvironmentCommands.setThreadAssistantMode")(
+  function* (input: ThreadCommandInput & { readonly assistantMode: ThreadWorkflowAssistantMode }) {
+    return yield* dispatch({
+      type: "thread.workflow-phase",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      actorRole: "user",
+      operation: { action: "set_assistant_mode", assistantMode: input.assistantMode },
     });
   },
 );

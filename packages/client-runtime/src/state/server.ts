@@ -235,7 +235,11 @@ export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | nu
   ) {
     return reply;
   }
-  const hydrated = { ...reply, buckets: base.buckets };
+  const hydrated = {
+    ...reply,
+    buckets: base.buckets,
+    ...(base.importedBuckets ? { importedBuckets: base.importedBuckets } : {}),
+  };
   delete hydrated.notModified;
   return hydrated;
 }

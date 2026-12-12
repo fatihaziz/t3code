@@ -305,6 +305,12 @@ const layerService = (input: {
     ),
   );
 
+// Keep the database open for reads made after service construction.
+const openUsageService = (layer: ReturnType<typeof layerService>) =>
+  Effect.flatMap(Layer.build(layer), (context) =>
+    Effect.provideContext(UsageService.make, context),
+  );
+
 function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens: number } }[] }) {
   return summary.buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
 }
@@ -478,6 +484,81 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect(
+    "reconciles imported occurrences before summary and attribution, including after deletion",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, claudeLine(1, 2) + claudeLine(2, 2)),
+        );
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* UsageService.make;
+          const timestampMs = Date.parse("2026-08-01T10:00:00Z");
+          const record = encodeUnknownJsonString({
+            provider: "claude",
+            timestampMs,
+            model: "claude-fable-5",
+            sessionId: "",
+            totals: {
+              uncachedInputTokens: 10,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 2,
+              reasoningTokens: 0,
+            },
+            reportedCostUsd: null,
+            speed: "standard",
+            dedupeKey: null,
+          });
+          const window = { ...WINDOW, maxStaleMs: 60000 };
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(window)), 4);
+          for (const source of ["omp", "9router"]) {
+            for (let n = 0; n < (source === "omp" ? 3 : 2); n++) {
+              yield* sql`INSERT INTO usage_imports VALUES(${source},${String(n)},'fingerprint','claude',${timestampMs},12,${record})`;
+            }
+          }
+          const combined = yield* service.readSummary(window);
+          assert.strictEqual(totalOutputTokens(combined), 4);
+          assert.strictEqual(combined.importedBuckets?.length, 1);
+          assert.strictEqual(combined.importedBuckets?.[0]?.totals.outputTokens, 2);
+          assert.strictEqual(
+            combined.importedBuckets?.[0]?.sourcePath,
+            combined.importedSources?.[0]?.fingerprint.resolvedHomePath,
+          );
+          const unchanged = yield* service.readSummary({
+            ...window,
+            ifRevision: combined.revision,
+          });
+          assert.isTrue(unchanged.notModified);
+          assert.isUndefined(unchanged.importedBuckets);
+          const attribution = yield* service.queryTokenAttribution({
+            minWindowStartMs: timestampMs,
+            maxWindowEndMs: timestampMs + 1,
+            providers: ["claude"],
+            awaitRefresh: true,
+          });
+          assert.strictEqual(
+            attribution.records.reduce((sum, r) => sum + r.tokens, 0),
+            36,
+          );
+          yield* sql`DELETE FROM usage_imports WHERE source='omp'`;
+          const reduced = yield* service.readSummary({ ...window, ifRevision: combined.revision });
+          assert.strictEqual(totalOutputTokens(reduced), 4);
+          assert.isUndefined(reduced.importedBuckets);
+          assert.notStrictEqual(reduced.revision, combined.revision);
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-imports",
+              home,
+              settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+            }),
+          ),
+        );
+      }),
+  );
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
@@ -1413,14 +1494,12 @@ describe("UsageService", () => {
             db.close();
           }
         });
-        const service = yield* UsageService.make.pipe(
-          Effect.provide(
-            layerService({
-              prefix: "usage-service-opencode",
-              home,
-              settings: withDefaultInstances(settings, "opencode", "cursor"),
-            }),
-          ),
+        const service = yield* openUsageService(
+          layerService({
+            prefix: "usage-service-opencode",
+            home,
+            settings: withDefaultInstances(settings, "opencode", "cursor"),
+          }),
         );
         const summary = yield* service.readSummary(WINDOW);
         assert.strictEqual(summary.buckets[0]?.provider, "opencode");
@@ -1572,49 +1651,47 @@ describe("UsageService", () => {
           }) + "\n",
         );
       });
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(
-          layerService({
-            prefix: "usage-service-accounts-test",
-            home,
-            settings: {
-              ...settings,
-              providerInstances: {
-                ...settings.providerInstances,
-                [ProviderInstanceId.make("claude-work")]: {
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  enabled: false,
-                  environment: [{ name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false }],
-                },
-                [ProviderInstanceId.make("codex-work")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { shadowHomePath: NodePath.join(home, "work-shadow") },
-                  environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
-                },
-                [ProviderInstanceId.make("codex-alias")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: alias },
-                },
-                [ProviderInstanceId.make("codex-shadow")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: codexHome, shadowHomePath: NodePath.join(home, "shadow") },
-                  environment: [
-                    {
-                      name: "CODEX_HOME",
-                      value: NodePath.join(home, "ignored"),
-                      sensitive: false,
-                    },
-                  ],
-                },
-                [ProviderInstanceId.make("grok-work")]: {
-                  driver: ProviderDriverKind.make("grok"),
-                  config: { customModels: "not-a-list" },
-                  environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
-                },
+      const service = yield* openUsageService(
+        layerService({
+          prefix: "usage-service-accounts-test",
+          home,
+          settings: {
+            ...settings,
+            providerInstances: {
+              ...settings.providerInstances,
+              [ProviderInstanceId.make("claude-work")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: false,
+                environment: [{ name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false }],
+              },
+              [ProviderInstanceId.make("codex-work")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { shadowHomePath: NodePath.join(home, "work-shadow") },
+                environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
+              },
+              [ProviderInstanceId.make("codex-alias")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { homePath: alias },
+              },
+              [ProviderInstanceId.make("codex-shadow")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { homePath: codexHome, shadowHomePath: NodePath.join(home, "shadow") },
+                environment: [
+                  {
+                    name: "CODEX_HOME",
+                    value: NodePath.join(home, "ignored"),
+                    sensitive: false,
+                  },
+                ],
+              },
+              [ProviderInstanceId.make("grok-work")]: {
+                driver: ProviderDriverKind.make("grok"),
+                config: { customModels: "not-a-list" },
+                environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
               },
             },
-          }),
-        ),
+          },
+        }),
       );
       const summary = yield* service.readSummary(WINDOW);
       // claude-work is disabled, so its 7 tokens are neither read nor offered for access.
@@ -2526,7 +2603,7 @@ describe("UsageService", () => {
             );
           },
         });
-        const service = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const service = yield* openUsageService(serviceLayer);
 
         const summary = yield* service.readSummary(WINDOW);
         assert.strictEqual(summary.pricing.status, "fresh");
@@ -2541,7 +2618,7 @@ describe("UsageService", () => {
         );
         assert.strictEqual(requests[1]?.headers.accept, "application/vnd.github.raw+json");
 
-        const restarted = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const restarted = yield* openUsageService(serviceLayer);
         const cached = yield* restarted.readSummary(WINDOW);
         assert.strictEqual(cached.pricing.status, "cached");
         assert.deepStrictEqual(cached.buckets, summary.buckets);
@@ -2552,8 +2629,8 @@ describe("UsageService", () => {
   it.effect("does not orphan an in-flight scan when its first caller is interrupted", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(layerService({ prefix: "usage-service-interruption-test", home, settings })),
+      const service = yield* openUsageService(
+        layerService({ prefix: "usage-service-interruption-test", home, settings }),
       );
 
       let orphanedAt: number | undefined;
@@ -2641,8 +2718,8 @@ describe("UsageService", () => {
             claudeLine(2, 7).replace("2026-08-01T10:00:00Z", "2026-08-02T12:00:00Z"),
           );
         });
-        const service = yield* UsageService.make.pipe(
-          Effect.provide(layerService({ prefix: "usage-service-max-stale", home, settings })),
+        const service = yield* openUsageService(
+          layerService({ prefix: "usage-service-max-stale", home, settings }),
         );
 
         const wide = yield* service.readSummary(WINDOW);
@@ -2724,7 +2801,7 @@ describe("UsageService", () => {
           },
         });
 
-        const first = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const first = yield* openUsageService(serviceLayer);
         const initial = yield* first.readSummary(WINDOW);
         assert.strictEqual(initial.pricing.status, "fresh");
         assert.closeTo(initial.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
@@ -2787,14 +2864,12 @@ describe("UsageService", () => {
             "model-b": { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 },
           },
         };
-        const service = yield* UsageService.make.pipe(
-          Effect.provide(
-            layerService({
-              prefix: "usage-service-rollup-equivalence",
-              home,
-              settings: configuredSettings,
-            }),
-          ),
+        const service = yield* openUsageService(
+          layerService({
+            prefix: "usage-service-rollup-equivalence",
+            home,
+            settings: configuredSettings,
+          }),
         );
 
         const full = yield* service.readSummary(WINDOW);
@@ -2915,7 +2990,11 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, cursorSecret);
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
-          assert.include(persistedText, piSessionDir);
+          // The cache key is itself JSON, so Windows separators are escaped twice on disk.
+          assert.include(
+            persistedText,
+            encodeUnknownJsonString(encodeUnknownJsonString(piSessionDir)).slice(1, -1),
+          );
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
@@ -2993,14 +3072,12 @@ describe("UsageService", () => {
             },
           },
         };
-        const service = yield* UsageService.make.pipe(
-          Effect.provide(
-            layerService({
-              prefix: "usage-service-max-stale-shared-dir",
-              home,
-              settings: sharedSettings,
-            }),
-          ),
+        const service = yield* openUsageService(
+          layerService({
+            prefix: "usage-service-max-stale-shared-dir",
+            home,
+            settings: sharedSettings,
+          }),
         );
 
         const initial = yield* service.readSummary(WINDOW);

@@ -311,6 +311,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         {...props}
         timelineEntries={entries}
         supportsConversationRollback
+        canOperateThread
         availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
         onRevertToTurnCount={(turnCount, messageId) =>
           openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
@@ -1196,17 +1197,23 @@ describe("MessagesTimeline usage limit notice", () => {
     async (failureClass) => {
       setup();
       const runId = RunId.make("retry-400");
+      const itemId = TurnItemId.make("latest-failure");
       const onRetry = vi.fn();
       const entries = deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
           v2Item("error", {
             runId,
+            id: itemId,
+            title: failureClass === "provider_error" ? "Provider error" : "Usage limit reached",
             startedAt: DateTime.makeUnsafe(CREATED_AT),
             updatedAt: DateTime.makeUnsafe(CREATED_AT),
             status: "failed",
             failure: {
               class: failureClass,
-              message: failureClass === "usage_limit" ? "Usage limit reached." : "Bad Request",
+              message:
+                failureClass === "usage_limit"
+                  ? "Usage limit reached."
+                  : "Resource not found: expired",
               code:
                 failureClass === "usage_limit"
                   ? "subscription_sharing_usage_limit_exceeded"
@@ -1218,7 +1225,7 @@ describe("MessagesTimeline usage limit notice", () => {
         optimisticMessages: [],
       });
       await using enabled = await renderTimeline(entries, {
-        failedRunRetry: { runId, disabled: false, onRetry },
+        failedRunRetry: { runId, itemId, disabled: false, onRetry },
       });
       if (failureClass === "usage_limit") {
         expect(enabled.text()).toContain("Usage limit reached.");
@@ -1227,15 +1234,19 @@ describe("MessagesTimeline usage limit notice", () => {
       await click(enabled.button("Retry"));
       expect(onRetry).toHaveBeenCalledOnce();
       await using disabled = await renderTimeline(entries, {
-        failedRunRetry: { runId, disabled: true, onRetry },
+        failedRunRetry: { runId, itemId, disabled: true, onRetry },
       });
       expect(disabled.button("Retry").hasAttribute("disabled")).toBe(true);
       await click(disabled.button("Retry"));
       expect(onRetry).toHaveBeenCalledOnce();
       await using old = await renderTimeline(entries, {
-        failedRunRetry: { runId: RunId.make("newer"), disabled: false, onRetry },
+        failedRunRetry: { runId: RunId.make("newer"), itemId, disabled: false, onRetry },
       });
       expect(old.buttons("Retry")).toHaveLength(0);
+      await using superseded = await renderTimeline(entries, {
+        failedRunRetry: { runId, itemId: TurnItemId.make("newer"), disabled: false, onRetry },
+      });
+      expect(superseded.buttons("Retry")).toHaveLength(0);
     },
   );
 
@@ -1524,7 +1535,9 @@ describe("MessagesTimeline automation prompts", () => {
     );
     const edit = screen.button("Edit from here");
     expect(edit.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
-    expect(edit.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+    await expect
+      .poll(() => edit.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      .toBe(true);
     await click(edit);
     await click(screen.button("Undo"));
     expect(onRevertToTurnCount).toHaveBeenNthCalledWith(1, 0, MessageId.make("message-1"));
@@ -1536,7 +1549,9 @@ describe("MessagesTimeline automation prompts", () => {
     );
     const cancel = active.button("Cancel");
     const icon = cancel.querySelector("svg.lucide-x");
-    expect(icon?.checkVisibility({ opacityProperty: true, visibilityProperty: true })).toBe(true);
+    await expect
+      .poll(() => icon?.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      .toBe(true);
     expect(icon?.getBoundingClientRect().width).toBeGreaterThan(0);
     await click(cancel);
     expect(onCancel).toHaveBeenCalledOnce();

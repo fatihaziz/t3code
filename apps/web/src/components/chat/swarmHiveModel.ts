@@ -18,16 +18,26 @@ export interface HiveMember {
   model?: string | undefined;
 }
 
+type DelegateReport = "progress" | "result" | "failure";
+
 export interface HiveEvent {
   id: string;
   at: number;
   change:
     | { kind: "status"; members: HiveMember[]; status: Status | null }
-    | { kind: "post"; from: HiveMember | null; mentions: string[]; channel: string; text: string }
+    | {
+        kind: "post";
+        from: HiveMember | null;
+        mentions: string[];
+        channel: string;
+        text: string;
+        report?: DelegateReport;
+      }
     | { kind: "tool"; from: HiveMember | null; title: string; waiting: boolean };
 }
 
 export interface HiveBoardPost {
+  report?: DelegateReport;
   id: string;
   seq: number;
   at: number;
@@ -225,7 +235,11 @@ export function extractSwarmPlan(
 }
 
 export function workerHiveEvents(
-  agents: readonly OrchestrationV2Subagent[],
+  agents: readonly (Agent &
+    Pick<
+      OrchestrationV2Subagent,
+      "status" | "startedAt" | "updatedAt" | "completedAt" | "result" | "prompt"
+    >)[],
   workerTitle: (id: ThreadId) => string | undefined,
   agentLabel: string,
 ) {
@@ -235,16 +249,26 @@ export function workerHiveEvents(
     if (!agent.childThreadId || isNativeSwarmMember(agent)) continue;
     const number = numbers.get(agent.childThreadId) ?? numbers.size + 1;
     numbers.set(agent.childThreadId, number);
+    const title = workerTitle(agent.childThreadId)?.trim();
+    const prompt = agent.prompt.trim();
     const name =
-      workerDisplayTitle(workerTitle(agent.childThreadId), agent.childThreadId) ??
-      workerDisplayTitle(agent.title, agent.childThreadId);
+      workerDisplayTitle(title === prompt ? null : title, agent.childThreadId) ??
+      workerDisplayTitle(agent.title?.trim() === prompt ? null : agent.title, agent.childThreadId);
+    const reportText = (value: string | null | undefined) => {
+      const text = value?.trim();
+      return text && text !== prompt && text !== title && text !== agent.title?.trim()
+        ? text
+        : null;
+    };
+    const progress = reportText(agent.progress);
+    const result = reportText(agent.result);
     const members: HiveMember[] = [
       {
         id: agent.childThreadId,
         threadId: agent.childThreadId,
         name: name ?? `${agentLabel} ${number}`,
         role: "",
-        task: agent.progress?.trim() || workerDisplayTitle(agent.title, agent.childThreadId),
+        task: progress ?? name,
       },
     ];
     const at = DateTime.toEpochMillis(agent.completedAt ?? agent.updatedAt);
@@ -260,6 +284,16 @@ export function workerHiveEvents(
       });
     }
     events.push({ id: agent.id, at, change: { kind: "status", members, status: agent.status } });
+    const post = (report: DelegateReport, text: string, observedAt: number) => {
+      events.push({
+        id: agent.id + (report === "progress" ? "/progress" : "/result"),
+        at: observedAt,
+        change: { kind: "post", report, from: members[0]!, mentions: [], channel: report, text },
+      });
+    };
+    if (progress && progress !== result)
+      post("progress", progress, DateTime.toEpochMillis(agent.updatedAt));
+    if (result) post(agent.status === "failed" ? "failure" : "result", result, at);
   }
   return events.sort((a, b) => a.at - b.at);
 }
@@ -387,7 +421,7 @@ export function hiveFrame(live: readonly HiveEvent[], replay: HiveReplay) {
           members.set(change.from.id, {
             ...prev,
             ...change.from,
-            status: "running",
+            status: change.report ? (prev?.status ?? null) : "running",
             lastPostSeq: seq,
             lastPostText: change.text,
             lastActiveAt: entry.at,

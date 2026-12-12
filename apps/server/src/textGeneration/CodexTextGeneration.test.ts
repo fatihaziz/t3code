@@ -1,4 +1,6 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
+  TextGenerationError,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
@@ -31,6 +33,7 @@ import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { decodeJsonReply } from "@t3tools/provider-core/server/textGenerationOperations";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -538,6 +541,13 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 });
 
 const PREFLIGHT_PRIMARY_STATES = [
+  "automatic",
+  "project pinned",
+  "primary failed",
+  "generator disabled",
+  "generator failed",
+  "router",
+  "router blocked",
   "ready",
   "pending",
   "exhausted",
@@ -556,7 +566,13 @@ const PREFLIGHT_PRIMARY_STATES = [
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
-    const fallback = ProviderInstanceId.make("claude_work");
+    const router = primaryState.startsWith("router");
+    const fallback = ProviderInstanceId.make(router ? "vault-9router" : "claude_work");
+    const deepSeek = {
+      instanceId: ProviderInstanceId.make("deepseek"),
+      model: "ds/deepseek-v4-flash",
+    };
+    const automatic = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection;
     const projectId = ProjectId.make("project-a");
     const selection = {
       instanceId: primary,
@@ -580,7 +596,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         auth: { status: "authenticated" },
         version: null,
         checkedAt: "1970-01-01T00:00:00Z",
-        models: [],
+        models:
+          router && instanceId === fallback
+            ? [{ slug: deepSeek.model, name: "DeepSeek", isCustom: true, capabilities: null }]
+            : [],
         slashCommands: [],
         skills: [],
         ...(primaryState === "pending" && instanceId === primary
@@ -653,8 +672,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               calls.push(input.modelSelection);
+              if (primaryState === "primary failed" && instanceId === primary) {
+                return yield* new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail: "offline",
+                });
+              }
               return { title: "Generated title" };
             }),
         }),
@@ -669,6 +694,28 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               Effect.succeed(instances.find((instance) => instance.instanceId === id)),
           }),
           ServerSettings.layerTest({
+            textGenerators: router
+              ? {}
+              : {
+                  [deepSeek.instanceId]: {
+                    kind: "openaiCompatible",
+                    baseUrl: "https://api.test/v1",
+                    enabled: [
+                      "automatic",
+                      "project pinned",
+                      "primary failed",
+                      "generator failed",
+                      "ready",
+                    ].includes(primaryState),
+                  },
+                },
+            ...(primaryState === "project pinned"
+              ? {
+                  projectSettingsOverrides: {
+                    [projectId]: { textGenerationModelSelection: automatic },
+                  },
+                }
+              : {}),
             providerInstances: {
               [fallback]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
@@ -676,7 +723,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               },
             },
             defaultModelSelection: threadDefault,
-            ...(primaryState.endsWith("fallback disabled for project")
+            ...(primaryState.endsWith("fallback disabled for project") ||
+            primaryState === "router blocked"
               ? {
                   projectSettingsOverrides: {
                     [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
@@ -684,7 +732,25 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 }
               : {}),
           }),
-          Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+          Layer.mock(TextGenerators.TextGenerators)({
+            listModels: () =>
+              Effect.succeed({ models: [{ id: deepSeek.model, name: "DeepSeek" }] }),
+            runner: (id) =>
+              Effect.succeed(
+                id !== deepSeek.instanceId
+                  ? undefined
+                  : (request) => {
+                      calls.push(request.modelSelection);
+                      return decodeJsonReply(
+                        request,
+                        "DeepSeek",
+                        primaryState === "generator failed"
+                          ? "invalid"
+                          : '{"title":"Generated title"}',
+                      );
+                    },
+              ),
+          }),
           Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
             resolveLink: () => Effect.die("unused"),
           }),
@@ -698,9 +764,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         message: "hello",
         linkedContext: "",
         modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
-            ? threadDefault
-            : selection,
+          router ||
+          ["automatic", "project pinned", "generator disabled", "generator failed"].includes(
+            primaryState,
+          )
+            ? automatic
+            : primaryState === "disabled, thread default model cannot generate text"
+              ? threadDefault
+              : selection,
         projectId,
       })
       .pipe(Effect.exit);
@@ -710,6 +781,22 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    if (primaryState === "primary failed" || primaryState === "generator failed") {
+      expect(calls).toEqual(
+        primaryState === "primary failed" ? [selection, deepSeek] : [deepSeek, automatic],
+      );
+      return;
+    }
+    if (router || ["automatic", "project pinned", "generator disabled"].includes(primaryState)) {
+      expect(calls).toEqual([
+        primaryState === "router"
+          ? { ...deepSeek, instanceId: fallback }
+          : primaryState === "automatic"
+            ? deepSeek
+            : automatic,
+      ]);
+      return;
+    }
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||

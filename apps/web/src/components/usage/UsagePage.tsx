@@ -8,7 +8,7 @@ import {
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type UsageDay,
-  type UsageProviderKind,
+  type UsageReportingKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
@@ -91,7 +91,7 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { ProviderMark } from "./ProviderMark";
 import {
   Menu,
   MenuCheckboxItem,
@@ -145,7 +145,8 @@ import {
 } from "./usageShortcuts";
 import {
   PROVIDER_ORDER,
-  PROVIDER_PRESENTATION,
+  REPORTING_PRESENTATION,
+  isNativeUsageProvider,
   providersWithUsage,
   rankProvidersByMetric,
 } from "./usageProviders";
@@ -163,7 +164,7 @@ function isUsageWindowDays(value: number): value is UsagePagePreferences["window
   return WINDOW_OPTIONS.some((option) => option.days === value);
 }
 
-const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
+const providerLabel = (provider: UsageReportingKind) => REPORTING_PRESENTATION[provider].label;
 
 function quotaHistoryTimeBounds(summaryWindow: UsageSummaryInput): {
   readonly sinceTime: string;
@@ -186,13 +187,15 @@ function usageLoading(
   showingKept: boolean,
   selectedEnvironments: Parameters<typeof usageLoadingState>[0],
   refreshingUsage: boolean,
-  hiddenProviders: ReadonlySet<UsageProviderKind>,
+  hiddenProviders: ReadonlySet<UsageReportingKind>,
 ) {
   if (showingKept) {
-    return { partial: true, everyProvider: true, providers: new Set<UsageProviderKind>() };
+    return { partial: true, everyProvider: true, providers: new Set<UsageReportingKind>() };
   }
   const state = usageLoadingState(selectedEnvironments, refreshingUsage);
-  const providers = new Set([...state.providers].filter((p) => !hiddenProviders.has(p)));
+  const providers = new Set<UsageReportingKind>(
+    [...state.providers].filter((p) => !hiddenProviders.has(p)),
+  );
   return {
     partial: state.everyProvider || providers.size > 0,
     everyProvider: state.everyProvider,
@@ -245,13 +248,13 @@ function withBaselineStatus(
   };
 }
 
-function isAllWindowUnpriced(merged: MergedUsage): boolean {
+function isAllWindowUnpriced(merged: MergedUsage<UsageReportingKind>): boolean {
   return merged.records > 0 && merged.costQuality.unpricedShare >= 1;
 }
 
 function isProviderCostUnknown(
-  models: readonly ModelTotals[],
-  provider: UsageProviderKind,
+  models: readonly ModelTotals<UsageReportingKind>[],
+  provider: UsageReportingKind,
 ): boolean {
   const owned = models.filter((model) => model.provider === provider);
   return owned.length > 0 && owned.every(isModelCostUnknown);
@@ -264,7 +267,7 @@ function formatSignedValue(delta: number | null, format: (value: number) => stri
   return delta > 0 ? `+${abs}` : `-${abs}`;
 }
 
-function emptyModelTotals(model: ModelTotals): ModelTotals {
+function emptyModelTotals(model: ModelTotals<UsageReportingKind>): ModelTotals<UsageReportingKind> {
   return {
     model: model.model,
     provider: model.provider,
@@ -304,10 +307,10 @@ function UsageModelDialogHost({
   Parameters<typeof UsageModelDialog>[0],
   "model" | "comparison" | "onSetPrice" | "onClose"
 > & {
-  readonly models: MergedUsage["models"];
+  readonly models: MergedUsage<UsageReportingKind>["models"];
   readonly comparison?:
     | (Omit<UsageModelComparisonContext, "baselineModel"> & {
-        readonly modelsB: MergedUsage["models"];
+        readonly modelsB: MergedUsage<UsageReportingKind>["models"];
       })
     | undefined;
   readonly onSetPrice: (model: string) => void;
@@ -1144,7 +1147,7 @@ export function UsagePage() {
 interface UsageOverviewComparison {
   readonly windows: UsageComparisonWindowsResult;
   readonly shownWindowB: UsageSummaryInput;
-  readonly mergedB: MergedUsage;
+  readonly mergedB: MergedUsage<UsageReportingKind>;
   readonly excludedEnvironments: readonly ExcludedComparisonEnvironment[];
   readonly comparableEnvironmentCount: number;
   readonly selectedEnvironmentCount: number;
@@ -1187,7 +1190,7 @@ function UsageOverview({
   fullYesterdayLoading,
   comparison,
 }: {
-  readonly merged: MergedUsage;
+  readonly merged: MergedUsage<UsageReportingKind>;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
   readonly days: readonly string[];
@@ -1199,7 +1202,7 @@ function UsageOverview({
   readonly quotaHistoryPending: boolean;
   readonly quotaHistoryBByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly quotaHistoryBPending: boolean;
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly hiddenProviders: ReadonlySet<UsageReportingKind>;
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
   readonly onSelectModel: (key: string) => void;
@@ -1261,9 +1264,10 @@ function UsageOverview({
     ),
     m,
   );
-  const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
-    shownHourly ? merged.hourly : merged.daily
-  ).toReversed();
+  const breakdownPeriods: readonly (
+    | DailyTotals<UsageReportingKind>
+    | HourlyTotals<UsageReportingKind>
+  )[] = (shownHourly ? merged.hourly : merged.daily).toReversed();
   const breakdownModels =
     breakdown === "model" && metric === "tokens"
       ? sortModelsByTokens(merged.models)
@@ -1398,21 +1402,22 @@ function UsageOverview({
 
   const periodsA = shownHourly ? hours : days;
   const periodsB = shownHourly ? hoursB : daysB;
-  const entriesA: readonly (DailyTotals | HourlyTotals)[] = shownHourly
-    ? merged.hourly
-    : merged.daily;
-  const entriesB: readonly (DailyTotals | HourlyTotals)[] =
+  const entriesA: readonly (DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>)[] =
+    shownHourly ? merged.hourly : merged.daily;
+  const entriesB: readonly (DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>)[] =
     comparison && baselineReady && !baselineUnavailable
       ? shownHourly
         ? comparison.mergedB.hourly
         : comparison.mergedB.daily
       : [];
-  const byPeriodA = new Map<string, DailyTotals | HourlyTotals>(
-    entriesA.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
-  );
-  const byPeriodB = new Map<string, DailyTotals | HourlyTotals>(
-    entriesB.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
-  );
+  const byPeriodA = new Map<
+    string,
+    DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>
+  >(entriesA.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]));
+  const byPeriodB = new Map<
+    string,
+    DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>
+  >(entriesB.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]));
   const alignedSlotCount = comparison ? Math.max(periodsA.length, periodsB.length) : 0;
   const alignedSlotIndices = Array.from({ length: alignedSlotCount }, (_, index) => index);
 
@@ -1646,12 +1651,12 @@ function UsageOverview({
                       aria-hidden
                       className="size-2 shrink-0 rounded-full"
                       style={{
-                        backgroundColor: PROVIDER_PRESENTATION[provider].color,
+                        backgroundColor: REPORTING_PRESENTATION[provider].color,
                       }}
                     />
                     <ProviderMark provider={provider} className="size-4" />
                     <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
+                      <span className="truncate">{REPORTING_PRESENTATION[provider].label}</span>
                       <span
                         className={cn(
                           "shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums",
@@ -1683,7 +1688,7 @@ function UsageOverview({
                         <UsageDeltaBadge
                           delta={providerDelta}
                           mode={providerDelta.suppressRawTotalPct ? "dailyAvg" : "total"}
-                          metricLabel={PROVIDER_PRESENTATION[provider].label}
+                          metricLabel={REPORTING_PRESENTATION[provider].label}
                           compact
                         />
                       )
@@ -1719,7 +1724,7 @@ function UsageOverview({
                         )}`
                       : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: currentProviderCostUnpriced ? gt`Unpriced` : formatUsd(totals?.costUsd ?? 0, locale) }}`}
                 </p>
-                {metric === "tokens" && !awaitingData ? (
+                {metric === "tokens" && !awaitingData && isNativeUsageProvider(provider) ? (
                   <ProviderWindowEfficiencyLines
                     provider={provider}
                     quotaHistoryByEnvironment={quotaHistoryByEnvironment}
@@ -2045,7 +2050,7 @@ function UsageOverview({
                                   className="h-full rounded-full"
                                   style={{
                                     width: `max(0.5rem, ${(currentVal / compareModelsPeak) * 100}%)`,
-                                    backgroundColor: PROVIDER_PRESENTATION[entry.provider].color,
+                                    backgroundColor: REPORTING_PRESENTATION[entry.provider].color,
                                   }}
                                 />
                               </div>
@@ -2118,16 +2123,20 @@ function UsageOverview({
                           </td>
                           {metric === "tokens" ? (
                             <td className={cn("py-2.5 pr-2 pl-4 text-right", rowFigures)}>
-                              <ModelEfficiencyComparisonCell
-                                provider={entry.provider}
-                                model={entry.model}
-                                quotaHistoryA={quotaHistoryByEnvironment}
-                                quotaHistoryB={quotaHistoryBByEnvironment}
-                                pendingA={quotaHistoryPending}
-                                pendingB={quotaHistoryBPending}
-                                baselineReady={baselineReady}
-                                baselineUnavailable={baselineUnavailable}
-                              />
+                              {isNativeUsageProvider(entry.provider) ? (
+                                <ModelEfficiencyComparisonCell
+                                  provider={entry.provider}
+                                  model={entry.model}
+                                  quotaHistoryA={quotaHistoryByEnvironment}
+                                  quotaHistoryB={quotaHistoryBByEnvironment}
+                                  pendingA={quotaHistoryPending}
+                                  pendingB={quotaHistoryBPending}
+                                  baselineReady={baselineReady}
+                                  baselineUnavailable={baselineUnavailable}
+                                />
+                              ) : (
+                                "-"
+                              )}
                             </td>
                           ) : null}
                         </tr>
@@ -2207,7 +2216,7 @@ function UsageOverview({
                                   className="h-full rounded-full"
                                   style={{
                                     width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                    backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
+                                    backgroundColor: REPORTING_PRESENTATION[model.provider].color,
                                   }}
                                 />
                               </div>
@@ -2232,12 +2241,16 @@ function UsageOverview({
                           </td>
                           {metric === "tokens" ? (
                             <td className={cn("py-2.5 pr-2 pl-6 text-right", rowFigures)}>
-                              <ModelEfficiencyCell
-                                provider={model.provider}
-                                model={model.model}
-                                quotaHistoryByEnvironment={quotaHistoryByEnvironment}
-                                isPending={quotaHistoryPending}
-                              />
+                              {isNativeUsageProvider(model.provider) ? (
+                                <ModelEfficiencyCell
+                                  provider={model.provider}
+                                  model={model.model}
+                                  quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+                                  isPending={quotaHistoryPending}
+                                />
+                              ) : (
+                                "-"
+                              )}
                             </td>
                           ) : null}
                         </tr>
@@ -2411,7 +2424,7 @@ function UsageOverview({
                   <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
                   {activeProviders.map((provider) => (
                     <th key={provider} className="py-2 pl-4 text-right font-normal">
-                      {PROVIDER_PRESENTATION[provider].label}
+                      {REPORTING_PRESENTATION[provider].label}
                     </th>
                   ))}
                   <th className="py-2 pl-4 text-right font-normal">
@@ -2488,23 +2501,6 @@ function UsageOverview({
   );
 }
 
-function ProviderMark({
-  provider,
-  className,
-}: {
-  readonly provider: UsageProviderKind;
-  readonly className: string;
-}) {
-  const presentation = PROVIDER_PRESENTATION[provider];
-  return (
-    <ProviderInstanceIcon
-      driverKind={presentation.driverKind}
-      displayName={presentation.label}
-      iconClassName={className}
-    />
-  );
-}
-
 function figureClass(loading: boolean) {
   return cn("transition-opacity", loading && "opacity-40 delay-150");
 }
@@ -2564,7 +2560,7 @@ function UsageCoverageNotice({
 }: {
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly duplicateSources: readonly string[];
-  readonly contractMismatches: MergedUsage["contractMismatches"];
+  readonly contractMismatches: MergedUsage<UsageReportingKind>["contractMismatches"];
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -2621,7 +2617,7 @@ function UsageEnvironmentFilter({
   readonly refreshing: boolean;
   readonly isPartial: boolean;
   readonly duplicateSources: readonly string[];
-  readonly contractMismatches: MergedUsage["contractMismatches"];
+  readonly contractMismatches: MergedUsage<UsageReportingKind>["contractMismatches"];
   readonly onOpenModelPrices: () => void;
 }) {
   const gt = useGT();
@@ -2787,8 +2783,8 @@ function UsageProviderFilter({
   hiddenProviders,
   onChange,
 }: {
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
+  readonly hiddenProviders: ReadonlySet<UsageReportingKind>;
+  readonly onChange: (hiddenProviders: readonly UsageReportingKind[]) => void;
 }) {
   const gt = useGT();
   const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
@@ -2798,7 +2794,7 @@ function UsageProviderFilter({
       : visible.length === 0
         ? gt`No providers`
         : visible.length === 1
-          ? PROVIDER_PRESENTATION[visible[0]!].label
+          ? REPORTING_PRESENTATION[visible[0]!].label
           : gt`${plural(
               { count: visible.length },
               {
@@ -2840,7 +2836,7 @@ function UsageProviderFilter({
           >
             <span className="flex min-w-0 items-center gap-2">
               <ProviderMark provider={provider} className="size-3.5" />
-              <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
+              <span className="truncate">{REPORTING_PRESENTATION[provider].label}</span>
             </span>
           </MenuCheckboxItem>
         ))}

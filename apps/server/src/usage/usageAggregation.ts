@@ -5,6 +5,9 @@ import type {
   UsageDay,
   UsageModelFilter,
   UsageModelSelector,
+  UsageProviderKind,
+  UsageReportingBucket,
+  UsageReportingKind,
   UsageResolution,
   UsageTokenTotals,
 } from "@t3tools/contracts";
@@ -125,7 +128,10 @@ export function resolveModelAliases(
 }
 
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
-function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
+function keepsUsageRecord(
+  filter: UsageModelFilter | undefined,
+  record: UsageRecord<UsageReportingKind>,
+): boolean {
   if (filter === undefined) return true;
   const model = record.model.trim();
   const matches = (selector: UsageModelSelector) =>
@@ -278,7 +284,7 @@ export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) =
 
 function accumulateRecord(
   bucket: MutableBucket,
-  record: UsageRecord,
+  record: UsageRecord<UsageReportingKind>,
   rates: RateTable,
   priceOverrides?: RateTable,
 ): void {
@@ -320,8 +326,10 @@ function accumulateRecord(
   if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
 }
 
-export interface AggregateResult {
-  readonly buckets: readonly UsageBucket[];
+type ReportBucket<P extends UsageReportingKind> = UsageReportingBucket & { readonly provider: P };
+
+export interface AggregateResult<P extends UsageReportingKind = UsageProviderKind> {
+  readonly buckets: readonly ReportBucket<P>[];
   readonly duplicatesDropped: number;
   readonly outOfWindow: number;
 }
@@ -330,7 +338,10 @@ export interface AggregateResult {
  * Partial copies share a billed message's key: keep each token channel's maximum and the larger
  * reported cost, and the first copy's time, model, session and speed so it stays in its bucket.
  */
-export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRecord {
+export function mergeUsageCopies<P extends UsageReportingKind>(
+  held: UsageRecord<P>,
+  copy: UsageRecord<P>,
+): UsageRecord<P> {
   const a = held.totals;
   const b = copy.totals;
   const reportedCostUsd =
@@ -375,7 +386,10 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
  * Grok reports each turn once, complete, so real copies are equal. A larger one is a deleted
  * transcript's pre-v17 maximum over turns that shared a prompt id, whichever source it came from.
  */
-export function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
+export function smallestGrokCopy<P extends UsageReportingKind>(
+  held: UsageRecord<P>,
+  copy: UsageRecord<P>,
+): UsageRecord<P> {
   const a = held.totals;
   const b = copy.totals;
   const reportedCostUsd =
@@ -400,16 +414,16 @@ export function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRec
   };
 }
 
-interface Contribution {
-  record: UsageRecord;
+interface Contribution<P extends UsageReportingKind> {
+  record: UsageRecord<P>;
   /** Null when the first copy fell outside the window. */
   readonly bucket: MutableBucket | null;
 }
 
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
-export class UsageAggregator {
+export class UsageAggregator<P extends UsageReportingKind = UsageProviderKind> {
   readonly #buckets = new Map<string, MutableBucket>();
-  readonly #seen = new Map<string, Contribution>();
+  readonly #seen = new Map<string, Contribution<P>>();
   readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
@@ -440,7 +454,7 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(input: UsageRecord<P>, sourcePath?: string): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
@@ -469,7 +483,10 @@ export class UsageAggregator {
     return true;
   }
 
-  addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
+  addPreAggregated(
+    entry: PreAggregatedDayBucket & { readonly provider: P },
+    sourcePath?: string,
+  ): boolean {
     if (
       this.#hourlyWindow !== null ||
       entry.day < this.#options.sinceDay ||
@@ -510,7 +527,7 @@ export class UsageAggregator {
     return true;
   }
 
-  #placeInWindow(record: UsageRecord, source: string): MutableBucket | null {
+  #placeInWindow(record: UsageRecord<P>, source: string): MutableBucket | null {
     if (
       this.#hourlyWindow !== null &&
       (record.timestampMs < this.#hourlyWindow.sinceTimeMs ||
@@ -535,16 +552,18 @@ export class UsageAggregator {
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
-  #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+  #accumulate(bucket: MutableBucket, record: UsageRecord<P>): void {
     accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
   }
 
   // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
-  #mapModel(record: UsageRecord): UsageRecord {
+  #mapModel(record: UsageRecord<P>): UsageRecord<P> {
     const model = this.#options.modelAliases?.get(record.model);
     if (model === undefined) return record;
     const { rateModel: _rateModel, ...rest } = record;
     const rateModel =
+      record.provider !== "omp" &&
+      record.provider !== "9router" &&
       lookupRate(this.#options.rates, model) === null
         ? this.#options.rateModel?.(record.provider, model)
         : undefined;
@@ -596,12 +615,12 @@ export class UsageAggregator {
     return bucket;
   }
 
-  finish(): AggregateResult {
+  finish(): AggregateResult<P> {
     for (const { record, bucket } of this.#seen.values()) {
       if (bucket !== null) this.#accumulate(bucket, record);
     }
     this.#seen.clear();
-    const buckets: UsageBucket[] = [];
+    const buckets: ReportBucket<P>[] = [];
     for (const [key, bucket] of this.#buckets) {
       const [day = "", hourStart = "", provider = ""] = key.split("\u0000", 3);
       const modelStart = day.length + hourStart.length + provider.length + 3;
@@ -615,7 +634,7 @@ export class UsageAggregator {
       buckets.push({
         day: day as UsageDay,
         ...(hourStart === "" ? {} : { hourStart }),
-        provider: provider as UsageBucket["provider"],
+        provider: provider as P,
         model,
         ...(sourcePath === "" ? {} : { sourcePath }),
         totals: { ...bucket.totals },

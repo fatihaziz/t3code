@@ -1,5 +1,5 @@
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import { ProviderMark } from "./ProviderMark";
+import type { UsageReportingKind } from "@t3tools/contracts";
 import { computeMetricDelta, type UsageMetricDelta } from "@t3tools/shared/usageCompare";
 import {
   formatDayShort,
@@ -16,21 +16,21 @@ import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle } from "../ui/toggle";
-import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
+import { PROVIDER_ORDER, REPORTING_PRESENTATION } from "./usageProviders";
 
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 260;
 const TICK_COUNT = 4;
 const PLOT_TOP = 8;
-const NONE_LOADING: ReadonlySet<UsageProviderKind> = new Set();
+const NONE_LOADING: ReadonlySet<UsageReportingKind> = new Set();
 
 export type UsageChartMetric = "tokens" | "cost";
 
 export interface UsageProviderChartComparison {
   readonly days: readonly string[];
-  readonly daily: readonly DailyTotals[];
+  readonly daily: readonly DailyTotals<UsageReportingKind>[];
   readonly hours: readonly string[];
-  readonly hourly: readonly HourlyTotals[];
+  readonly hourly: readonly HourlyTotals<UsageReportingKind>[];
   readonly referenceTime: string | undefined;
   readonly loading?: boolean;
   readonly baselineUnavailable?: boolean;
@@ -41,12 +41,12 @@ export interface UsageProviderChartComparison {
 }
 
 interface UsageProviderChartProps {
-  readonly providers: readonly UsageProviderKind[];
-  readonly loadingProviders?: ReadonlySet<UsageProviderKind>;
+  readonly providers: readonly UsageReportingKind[];
+  readonly loadingProviders?: ReadonlySet<UsageReportingKind>;
   readonly days: readonly string[];
-  readonly daily: readonly DailyTotals[];
+  readonly daily: readonly DailyTotals<UsageReportingKind>[];
   readonly hours: readonly string[];
-  readonly hourly: readonly HourlyTotals[];
+  readonly hourly: readonly HourlyTotals<UsageReportingKind>[];
   readonly metric: UsageChartMetric;
   readonly referenceTime: string | undefined;
   readonly resolution: "day" | "hour";
@@ -57,7 +57,7 @@ interface UsageProviderChartProps {
 
 export interface DayColumn {
   readonly bands: readonly {
-    readonly provider: UsageProviderKind;
+    readonly provider: UsageReportingKind;
     readonly value: number;
   }[];
   readonly total: number;
@@ -69,8 +69,8 @@ interface Point {
 }
 
 function valueFor(
-  totals: DailyTotals | HourlyTotals | undefined,
-  provider: UsageProviderKind,
+  totals: DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind> | undefined,
+  provider: UsageReportingKind,
   metric: UsageChartMetric,
 ): number {
   const entry = totals?.byProvider.get(provider);
@@ -80,7 +80,7 @@ function valueFor(
 
 function buildPeriodColumns(
   periods: readonly string[],
-  byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
+  byPeriod: ReadonlyMap<string, DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>>,
   metric: UsageChartMetric,
 ): readonly DayColumn[] {
   return periods.map((period) => {
@@ -212,7 +212,7 @@ function columnTotalPeak(columns: readonly DayColumn[]): number {
 
 function chartScale(
   peak: number,
-  loadingProviders: ReadonlySet<UsageProviderKind>,
+  loadingProviders: ReadonlySet<UsageReportingKind>,
   minStep: number,
 ) {
   return peak === 0 && loadingProviders.size > 0
@@ -279,11 +279,17 @@ function buildChart({
 }: {
   readonly periodsA: readonly string[];
   readonly periodsB: readonly string[];
-  readonly byPeriodA: ReadonlyMap<string, DailyTotals | HourlyTotals>;
-  readonly byPeriodB: ReadonlyMap<string, DailyTotals | HourlyTotals>;
+  readonly byPeriodA: ReadonlyMap<
+    string,
+    DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>
+  >;
+  readonly byPeriodB: ReadonlyMap<
+    string,
+    DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>
+  >;
   readonly metric: UsageChartMetric;
-  readonly providers: readonly UsageProviderKind[];
-  readonly loadingProviders: ReadonlySet<UsageProviderKind>;
+  readonly providers: readonly UsageReportingKind[];
+  readonly loadingProviders: ReadonlySet<UsageReportingKind>;
   readonly comparing: boolean;
   readonly totalOverlay: boolean;
   readonly baselineReady: boolean;
@@ -379,8 +385,8 @@ function UsageChartTooltip({
   readonly currentSlotUnpriced?: boolean;
   readonly baselineSlotUnpriced?: boolean;
   readonly splitByProvider: boolean;
-  readonly providers: readonly UsageProviderKind[];
-  readonly loadingProviders: ReadonlySet<UsageProviderKind>;
+  readonly providers: readonly UsageReportingKind[];
+  readonly loadingProviders: ReadonlySet<UsageReportingKind>;
   readonly metric: UsageChartMetric;
   readonly format: (value: number) => string;
 }) {
@@ -438,7 +444,7 @@ function UsageChartTooltip({
 
         {showProviders
           ? providers.map((provider) => {
-              const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
+              const { label: providerLabel } = REPORTING_PRESENTATION[provider];
               const pA =
                 columnA !== undefined
                   ? (columnA.bands.find((band) => band.provider === provider)?.value ?? 0)
@@ -453,11 +459,7 @@ function UsageChartTooltip({
                   className="mt-1 flex items-center justify-between gap-3 text-2xs"
                 >
                   <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <ProviderInstanceIcon
-                      driverKind={driverKind}
-                      displayName={providerLabel}
-                      iconClassName="size-3"
-                    />
+                    <ProviderMark provider={provider} className="size-3" />
                     {providerLabel}
                   </span>
                   <span className="tabular-nums text-foreground">
@@ -495,15 +497,11 @@ function UsageChartTooltip({
     >
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
-        const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
+        const { label: providerLabel } = REPORTING_PRESENTATION[provider];
         return (
           <div key={provider} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-muted-foreground">
-              <ProviderInstanceIcon
-                driverKind={driverKind}
-                displayName={providerLabel}
-                iconClassName="size-3"
-              />
+              <ProviderMark provider={provider} className="size-3" />
               {providerLabel}
             </span>
             <span
@@ -563,8 +561,8 @@ function UsageChartPlot({
   readonly currentSlotUnpricedByPeriod?: ReadonlySet<string> | undefined;
   readonly baselineSlotUnpricedByPeriod?: ReadonlySet<string> | undefined;
   readonly splitByProvider: boolean;
-  readonly providers: readonly UsageProviderKind[];
-  readonly loadingProviders: ReadonlySet<UsageProviderKind>;
+  readonly providers: readonly UsageReportingKind[];
+  readonly loadingProviders: ReadonlySet<UsageReportingKind>;
   readonly metric: UsageChartMetric;
   readonly format: (value: number) => string;
   readonly formatTooltipPeriod: (period: string, refTime?: string) => string;
@@ -804,17 +802,15 @@ export function UsageProviderChart({
   const totalOverlay = comparing && providers.length > 1 && !splitByProvider;
 
   const periodsA = resolution === "hour" ? hours : days;
-  const totalsA: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
+  const totalsA: readonly (DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>)[] =
+    resolution === "hour" ? hourly : daily;
   const byPeriodA = new Map(
     totalsA.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
 
   const periodsB = compare ? (resolution === "hour" ? compare.hours : compare.days) : [];
-  const totalsB: readonly (DailyTotals | HourlyTotals)[] = compare
-    ? resolution === "hour"
-      ? compare.hourly
-      : compare.daily
-    : [];
+  const totalsB: readonly (DailyTotals<UsageReportingKind> | HourlyTotals<UsageReportingKind>)[] =
+    compare ? (resolution === "hour" ? compare.hourly : compare.daily) : [];
   const byPeriodB = new Map(
     totalsB.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
@@ -859,7 +855,7 @@ export function UsageProviderChart({
       : [],
   );
   const singleProviderColor =
-    providers.length === 1 ? PROVIDER_PRESENTATION[providers[0]!].color : "var(--primary)";
+    providers.length === 1 ? REPORTING_PRESENTATION[providers[0]!].color : "var(--primary)";
   const slotIndices = Array.from({ length: slotCount }, (_, index) => index);
 
   return (
@@ -1033,7 +1029,7 @@ export function UsageProviderChart({
                       key={provider}
                       d={area}
                       className={seriesClassName(loading)}
-                      fill={PROVIDER_PRESENTATION[provider].color}
+                      fill={REPORTING_PRESENTATION[provider].color}
                       fillOpacity={0.12}
                     />
                   ))}
@@ -1046,7 +1042,7 @@ export function UsageProviderChart({
                             key={`${provider}:baseline`}
                             d={baselineSeries.line}
                             fill="none"
-                            stroke={PROVIDER_PRESENTATION[provider].color}
+                            stroke={REPORTING_PRESENTATION[provider].color}
                             strokeOpacity={0.55}
                             strokeWidth={1.75}
                             strokeDasharray="4 4"
@@ -1061,7 +1057,7 @@ export function UsageProviderChart({
                       d={line}
                       className={seriesClassName(loading)}
                       fill="none"
-                      stroke={PROVIDER_PRESENTATION[provider].color}
+                      stroke={REPORTING_PRESENTATION[provider].color}
                       strokeWidth={2}
                       vectorEffect="non-scaling-stroke"
                     />
@@ -1135,7 +1131,7 @@ export function UsageProviderChart({
                 <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>
                 {providers.map((provider) => (
                   <th key={provider} scope="col">
-                    {PROVIDER_PRESENTATION[provider].label}
+                    {REPORTING_PRESENTATION[provider].label}
                   </th>
                 ))}
                 {providers.length > 1 ? (

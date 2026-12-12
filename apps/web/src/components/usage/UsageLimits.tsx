@@ -7,7 +7,7 @@ import {
   ServerProviderResetCredits,
   ServerProviderUsageWindow,
   type UsageDay,
-  UsageProviderKind,
+  UsageReportingKind,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -44,7 +44,7 @@ import {
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { isNativeUsageProvider, PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
@@ -404,7 +404,7 @@ export function UsageLimitsSection({
   onViewTokensForCycle,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly hiddenProviders: ReadonlySet<UsageReportingKind>;
   readonly now: number;
   readonly quotaHistoryByEnvironment?: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly onViewTokensForCycle?: (range: {
@@ -414,7 +414,9 @@ export function UsageLimitsSection({
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
-    [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
+    [...hiddenProviders]
+      .filter(isNativeUsageProvider)
+      .map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
   const selected = new Map(
@@ -445,6 +447,7 @@ export function UsageLimitsSection({
   return (
     <UsageLimitsPooled
       presentations={selected}
+      showOmpHistory={!hiddenProviders.has("omp")}
       now={now}
       quotaHistoryByEnvironment={quotaHistoryByEnvironment}
       onViewTokensForCycle={onViewTokensForCycle}

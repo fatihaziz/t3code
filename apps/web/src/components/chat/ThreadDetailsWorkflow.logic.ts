@@ -27,6 +27,10 @@ export interface WorkflowStageStepItem {
 }
 
 export interface WorkflowDisplayState {
+  readonly assistantMode: ThreadWorkflowSummary["assistantMode"];
+  readonly executions: NonNullable<ThreadWorkflowSummary["executions"]>;
+  readonly steeringUsage: ThreadWorkflowSummary["steeringUsage"];
+  readonly workerUsage: ThreadWorkflowSummary["workerUsage"];
   readonly stage: ThreadWorkflowStage;
   readonly interruptedStage: ThreadWorkflowCoreStage | null;
   readonly auto: boolean;
@@ -133,6 +137,10 @@ export function resolveWorkflowDisplayState(
     currentTask: summary.currentTask,
     planOnly: summary.planOnly,
     workerCounts: summary.workerCounts,
+    assistantMode: summary.assistantMode,
+    executions: summary.executions ?? [],
+    steeringUsage: summary.steeringUsage,
+    workerUsage: summary.workerUsage,
     openCheckCount: summary.openCheckCount,
     passedCheckCount: summary.passedCheckCount,
     totalCheckCount: summary.totalCheckCount,

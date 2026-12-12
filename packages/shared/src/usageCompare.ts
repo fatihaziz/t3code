@@ -5,8 +5,9 @@ import {
   UsageDay,
   type EnvironmentId,
   type UsageProviderKind,
+  type UsageReportingKind,
   type UsageResolution,
-  type UsageSummary,
+  type UsageReportingSource,
   type UsageSummaryInput,
   type UsageTokenTotals,
 } from "@t3tools/contracts";
@@ -101,7 +102,10 @@ export interface ComparableEnvironmentInput {
   readonly healthy?: boolean;
   readonly loading?: boolean;
   readonly error?: unknown;
-  readonly summary?: Pick<UsageSummary, "contractVersion" | "sources"> | null;
+  readonly summary?: {
+    readonly contractVersion: number;
+    readonly sources: readonly UsageReportingSource[];
+  } | null;
 }
 
 export interface EnvironmentIntersectionResult<
@@ -118,28 +122,28 @@ export interface EnvironmentIntersectionResult<
   readonly hasExcluded: boolean;
 }
 
-export interface UsageProviderDelta {
-  readonly provider: UsageProviderKind;
+export interface UsageProviderDelta<K extends UsageReportingKind = UsageProviderKind> {
+  readonly provider: K;
   readonly cost: UsageMetricDelta;
   readonly tokens: UsageMetricDelta;
   readonly records: UsageMetricDelta;
   readonly sessions: UsageMetricDelta;
-  readonly current: ProviderTotals | null;
-  readonly baseline: ProviderTotals | null;
+  readonly current: ProviderTotals<K> | null;
+  readonly baseline: ProviderTotals<K> | null;
 }
 
-export interface UsageModelDelta {
+export interface UsageModelDelta<K extends UsageReportingKind = UsageProviderKind> {
   readonly key: string;
-  readonly provider: UsageProviderKind;
+  readonly provider: K;
   readonly model: string;
   readonly cost: UsageMetricDelta;
   readonly tokens: UsageMetricDelta;
   readonly records: UsageMetricDelta;
-  readonly current: ModelTotals | null;
-  readonly baseline: ModelTotals | null;
+  readonly current: ModelTotals<K> | null;
+  readonly baseline: ModelTotals<K> | null;
 }
 
-export interface UsageComparisonSummary {
+export interface UsageComparisonSummary<K extends UsageReportingKind = UsageProviderKind> {
   readonly windows: UsageComparisonWindowsResult;
   readonly costUsd: UsageMetricDelta;
   readonly totalTokens: UsageMetricDelta;
@@ -153,8 +157,8 @@ export interface UsageComparisonSummary {
   readonly cacheHitRatePercent: UsageMetricDelta;
   readonly cacheSavingsUsd: UsageMetricDelta;
   readonly mixedUnpricedWarning: boolean;
-  readonly providers: readonly UsageProviderDelta[];
-  readonly models: readonly UsageModelDelta[];
+  readonly providers: readonly UsageProviderDelta<K>[];
+  readonly models: readonly UsageModelDelta<K>[];
 }
 
 const dayFormatterCache = new Map<string, Intl.DateTimeFormat>();
@@ -825,11 +829,11 @@ export function cacheHitPercentFromTotals(
 }
 
 /** Builds complete metric, provider, and model comparison deltas from two merged periods. */
-export function buildUsageComparisonSummary(
-  current: MergedUsage,
-  baseline: MergedUsage,
+export function buildUsageComparisonSummary<K extends UsageReportingKind = UsageProviderKind>(
+  current: MergedUsage<K>,
+  baseline: MergedUsage<K>,
   windows: UsageComparisonWindowsResult,
-): UsageComparisonSummary {
+): UsageComparisonSummary<K> {
   const unpricedShareA = current.costQuality.unpricedShare;
   const unpricedShareB = baseline.costQuality.unpricedShare;
   const currentUnpriced = current.records > 0 && unpricedShareA >= 1;
@@ -854,14 +858,11 @@ export function buildUsageComparisonSummary(
     baseline.providers.map((entry) => [entry.provider, entry] as const),
   );
   const allProviderKeys = new Set([...currentProviders.keys(), ...baselineProviders.keys()]);
-  const providerAllUnpriced = (
-    modelsList: readonly ModelTotals[],
-    provider: UsageProviderKind,
-  ): boolean => {
+  const providerAllUnpriced = (modelsList: readonly ModelTotals<K>[], provider: K): boolean => {
     const owned = modelsList.filter((m) => m.provider === provider);
     return owned.length > 0 && owned.every((m) => m.records > 0 && m.unpricedRecords >= m.records);
   };
-  const providers: UsageProviderDelta[] = [...allProviderKeys]
+  const providers: UsageProviderDelta<K>[] = [...allProviderKeys]
     .map((provider) => {
       const a = currentProviders.get(provider) ?? null;
       const b = baselineProviders.get(provider) ?? null;
@@ -881,7 +882,7 @@ export function buildUsageComparisonSummary(
     })
     .sort((a, b) => (b.current?.costUsd ?? 0) - (a.current?.costUsd ?? 0));
 
-  const modelKey = (provider: UsageProviderKind, model: string) => `${provider}\0${model}`;
+  const modelKey = (provider: K, model: string) => `${provider}\0${model}`;
   const currentModels = new Map(
     current.models.map((entry) => [modelKey(entry.provider, entry.model), entry] as const),
   );
@@ -889,7 +890,7 @@ export function buildUsageComparisonSummary(
     baseline.models.map((entry) => [modelKey(entry.provider, entry.model), entry] as const),
   );
   const allModelKeys = new Set([...currentModels.keys(), ...baselineModels.keys()]);
-  const models: UsageModelDelta[] = [...allModelKeys]
+  const models: UsageModelDelta<K>[] = [...allModelKeys]
     .map((key) => {
       const a = currentModels.get(key) ?? null;
       const b = baselineModels.get(key) ?? null;

@@ -243,7 +243,8 @@ function resolveTargetOwner(input: {
 }): ScopeOwnerContext {
   const { scopeTargetKey, driver, providersById, limitSources, settings, liveIdentityOverride } =
     input;
-  const usageProvider = usageProviderForDriver(driver);
+  // OMP's account key proves neither native workspace membership nor model ownership.
+  const usageProvider = scopeTargetKey.startsWith("omp:") ? null : usageProviderForDriver(driver);
 
   if (scopeTargetKey.startsWith(PROVIDER_SCOPE_PREFIX)) {
     const instanceId = ProviderInstanceId.make(scopeTargetKey.slice(PROVIDER_SCOPE_PREFIX.length));
@@ -685,7 +686,8 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
   deps: QuotaEfficiencyAttributionDeps,
 ): Effect.fn.Return<UsageQuotaHistory, UsageReadError> {
   const wantsEfficiency = input?.includeTokenEfficiency === true;
-  const wantsModels = input?.includeModelEfficiencies === true;
+  const wantsModels =
+    input?.includeModelEfficiencies === true && !input.scopeTargetKey?.startsWith("omp:");
   const hideModelSnapshots = wantsModels && input?.includeSnapshots === false;
   const { comparisonIntervals, ...history } = yield* deps.usageQuotaHistory.getHistory(
     hideModelSnapshots ? { ...input, includeSnapshots: true } : input,
@@ -1408,6 +1410,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
     }
 
     for (const snap of rawSnapshots) {
+      if (snap.scopeTargetKey.startsWith("omp:")) continue;
       const observedAtMs = parseIsoMs(snap.observedAt);
       if (observedAtMs === null) continue;
       if (observedAtMs < modelSinceFilterMs || observedAtMs > modelUntilFilterMs) continue;

@@ -51,7 +51,7 @@ describe("runMigrations", () => {
         "TokenSaverHashOwners",
       ];
       const main = ["RefreshLinkLabelSearchText", "ScheduledTaskGateScript"];
-      const tail = (upstream ? [...main, ...fork] : [...fork, ...main]).map(
+      const tail = [...(upstream ? [...main, ...fork] : [...fork, ...main]), "UsageImports"].map(
         (name, index) => [134 + index, name] as const,
       );
       return Effect.gen(function* () {
@@ -73,9 +73,10 @@ describe("runMigrations", () => {
         assert.lengthOf(columns, 1);
         const objects = yield* sql`SELECT name FROM sqlite_master WHERE name IN (
           'orchestration_v2_pending_guest_connections_idx', 'usage_quota_snapshots',
-          'orchestration_v2_thread_workflow_stage_idx', 'token_saver_hash_owners'
+          'orchestration_v2_thread_workflow_stage_idx', 'token_saver_hash_owners',
+          'usage_imports', 'usage_import_scan', 'usage_imports_time'
         )`;
-        assert.lengthOf(objects, 4);
+        assert.lengthOf(objects, 7);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
     },
   );
@@ -133,7 +134,9 @@ describe("runMigrations", () => {
       assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
       assert.deepStrictEqual(yield* history, before);
       yield* sql`ALTER TABLE scheduled_tasks DROP COLUMN gate_script`;
-      assert.deepStrictEqual(yield* runMigrations(), [[139, "ScheduledTaskGateScript"]]);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 139 }), [
+        [139, "ScheduledTaskGateScript"],
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

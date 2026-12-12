@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from "@t3tools/contracts";
+import type { UsageReportingKind, UsageTokenTotals } from "@t3tools/contracts";
 import {
   isModelCostUnknown,
   type CategoryCost,
@@ -29,26 +29,29 @@ export function breakdownHourLabel(
     : label(hourStart);
 }
 
-export function sortModelsByTokens(models: readonly ModelTotals[]) {
+export function sortModelsByTokens(models: readonly ModelTotals<UsageReportingKind>[]) {
   return models.toSorted(
     (left, right) => right.totalTokens - left.totalTokens || right.costUsd - left.costUsd,
   );
 }
 
 /** Unknown cost yields null cost share; unpriced models still have token shares. */
-export function modelShare(model: ModelTotals, metric: "cost" | "tokens"): number | null {
+export function modelShare(
+  model: ModelTotals<UsageReportingKind>,
+  metric: "cost" | "tokens",
+): number | null {
   if (metric === "tokens") return model.tokenShare;
   return isModelCostUnknown(model) ? null : model.costShare;
 }
 
 /** Returns null without input; cache writes count as misses because input was fully processed. */
-export function cacheHitRate({ tokens }: ModelTotals): number | null {
+export function cacheHitRate({ tokens }: ModelTotals<UsageReportingKind>): number | null {
   const input = tokens.uncachedInputTokens + tokens.cachedInputTokens + tokens.cacheCreationTokens;
   return input === 0 ? null : tokens.cachedInputTokens / input;
 }
 
 /** Effective USD per million priced tokens, or `null` when none were priced. */
-export function costPerMillionTokens(model: ModelTotals): number | null {
+export function costPerMillionTokens(model: ModelTotals<UsageReportingKind>): number | null {
   const pricedTokens = model.totalTokens - model.unpricedTokens;
   return pricedTokens <= 0 || isModelCostUnknown(model)
     ? null

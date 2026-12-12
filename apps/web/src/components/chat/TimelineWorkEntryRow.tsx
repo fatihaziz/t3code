@@ -515,7 +515,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             >
               {label}
             </span>
-            {ctx.failedRunRetry?.runId === item.runId && item.parentItemId === null ? (
+            {ctx.failedRunRetry?.runId === item.runId &&
+            ctx.failedRunRetry.itemId === item.id &&
+            item.parentItemId === null ? (
               <Button
                 type="button"
                 size="xs"

@@ -1,4 +1,4 @@
-import { UsageProviderKind } from "@t3tools/contracts";
+import { UsageReportingKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
@@ -18,7 +18,7 @@ export type UsageComparePresetPreference = typeof UsageComparePresetPreferenceSc
 const UsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
-  hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+  hiddenProviders: Schema.optional(Schema.Array(UsageReportingKind)),
   comparePreset: Schema.optional(UsageComparePresetPreferenceSchema),
   compareTodayMode: Schema.optional(Schema.Literals(["elapsed", "full"])),
   compareCompletedDaysOnly: Schema.optional(Schema.Boolean),

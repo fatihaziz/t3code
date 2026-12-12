@@ -192,6 +192,9 @@ function stepWorkflowModel(input: {
   const op = input.operation;
 
   switch (op.action) {
+    case "set_assistant_mode":
+      if (!state) return Result.fail("Cannot set assistant mode before workflow starts.");
+      return Result.succeed({ ...state, assistantMode: op.assistantMode, updatedAt: FIXED_NOW });
     case "set_auto": {
       const base = state ?? createInitialState(ownerRunId, op.auto);
       return Result.succeed({ ...base, auto: op.auto, ownerRunId, updatedAt: FIXED_NOW });
@@ -259,6 +262,7 @@ function stepWorkflowModel(input: {
         interruptedStage: null,
         blocker: null,
         auto: op.auto ?? base.auto,
+        ...(op.assistantMode ? { assistantMode: op.assistantMode } : {}),
         planOnly: op.planOnly ?? base.planOnly,
         ownerRunId,
         outcome: op.outcome,

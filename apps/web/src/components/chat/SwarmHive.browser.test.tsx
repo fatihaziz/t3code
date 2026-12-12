@@ -1,11 +1,51 @@
 import styles from "./hive.module.css";
-import { ThreadId } from "@t3tools/contracts";
+import { NodeId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import appCss from "../../index.css?inline";
 import { render } from "../../../test/render";
 import { HiveTimeline } from "./SwarmHive";
-import type { HiveEvent, SwarmPlan } from "./swarmHiveModel";
+import { workerHiveEvents, type HiveEvent, type SwarmPlan } from "./swarmHiveModel";
+
+it("shows searchable delegate updates on the Board", async () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const events = workerHiveEvents(
+    [
+      {
+        id: NodeId.make("review"),
+        childThreadId: ThreadId.make("delegate-review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        title: "Review",
+        prompt: "Private assignment",
+        status: "completed",
+        progress: "Checked the parser",
+        result: "All 12 tests passed",
+        startedAt: DateTime.makeUnsafe(1000),
+        updatedAt: DateTime.makeUnsafe(2000),
+        completedAt: DateTime.makeUnsafe(3000),
+      },
+    ],
+    () => "Reviewer",
+    "Agent",
+  );
+  await using screen = await render(
+    <HiveTimeline live={events} title="Delegates" onOpenWorker={() => {}} />,
+  );
+  await screen.getByRole("button", { name: /Board/ }).click();
+  await page.screenshot({ path: "__screenshots__/delegate-board.png" });
+  await expect.element(screen.getByText("Checked the parser")).toBeVisible();
+  await expect.element(screen.getByText("All 12 tests passed")).toBeVisible();
+  expect(screen.getByText("Reviewer").elements().length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("Private assignment").elements()).toHaveLength(0);
+  await screen.getByRole("searchbox", { name: "Search board" }).fill("parser");
+  await expect.element(screen.getByText("All 12 tests passed")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Checked the parser")).toBeVisible();
+});
 
 it("renders Overview, Board, Members, and Graph (Hive + Mentions) with replay freeze and hex inspection", async () => {
   using stack = new DisposableStack();

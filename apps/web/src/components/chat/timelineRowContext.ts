@@ -111,7 +111,12 @@ export interface TimelineRowSharedState {
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
   failedRunRetry?:
-    | { readonly runId: RunId; readonly disabled: boolean; readonly onRetry: () => void }
+    | {
+        readonly runId: RunId;
+        readonly itemId: TurnItemId;
+        readonly disabled: boolean;
+        readonly onRetry: () => void;
+      }
     | undefined;
   activeRunCancel?:
     | { readonly runId: RunId; readonly disabled: boolean; readonly onCancel: () => void }

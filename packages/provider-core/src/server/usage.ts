@@ -2,6 +2,7 @@ import type {
   ProviderInstanceId,
   ServerSettings,
   UsageProviderKind,
+  UsageReportingKind,
   UsageReadError,
   UsageSource,
   UsageTokenTotals,
@@ -11,8 +12,8 @@ import type * as Schema from "effect/Schema";
 
 export type UsageSpeed = "standard" | "fast" | "ultrafast";
 
-export interface UsageRecord {
-  readonly provider: UsageProviderKind;
+export interface UsageRecord<K extends UsageReportingKind = UsageProviderKind> {
+  readonly provider: K;
   readonly timestampMs: number;
   readonly model: string;
   readonly rateModel?: string;

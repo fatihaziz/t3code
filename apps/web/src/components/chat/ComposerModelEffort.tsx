@@ -216,7 +216,10 @@ function ColumnRow(props: {
     "data-effort-level": props.label,
     // Up and Down move between rows.
     tabIndex: props.tabStop ? 0 : -1,
-    className: COLUMN_ROW,
+    className: cn(
+      COLUMN_ROW,
+      "relative pl-5 before:absolute before:left-2 before:h-full before:w-px before:bg-border after:absolute after:left-[5px] after:size-[7px] after:rounded-full after:bg-muted-foreground/50 aria-checked:bg-foreground/[0.07] aria-checked:after:bg-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+    ),
     onClick: props.onPick,
   } as const;
   const content = (

@@ -1,5 +1,6 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -24,6 +25,7 @@ import {
   type ServerSettingsPatch,
   withIdleCompaction,
 } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -59,6 +61,28 @@ export function isModelSelectionProviderEnabled(
   }
 
   return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
+}
+
+export function isDefaultBackgroundSelection(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  selection: ModelSelection,
+  sourceControl: boolean,
+): boolean {
+  const overrides = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
+  const writer =
+    overrides?.sourceControlWriterModelSelection === undefined
+      ? settings.sourceControlWriterModelSelection
+      : overrides.sourceControlWriterModelSelection;
+  return (
+    Equal.equals(selection, DEFAULT_SERVER_SETTINGS.textGenerationModelSelection) &&
+    !Equal.equals(selection, overrides?.textGenerationModelSelection) &&
+    !(sourceControl && Equal.equals(selection, writer))
+  );
+}
+
+export function isDeepSeekModel(model: string): boolean {
+  return /(^|[/:])deepseek(?:[-/:.]|$)/i.test(model);
 }
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [

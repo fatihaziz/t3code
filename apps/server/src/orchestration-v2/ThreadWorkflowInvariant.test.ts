@@ -103,6 +103,100 @@ function modelRuns(
   return runs;
 }
 
+it("keeps proof, phase and worker ownership scoped across main handoffs and repairs", () => {
+  const frame = nextMainOperation(null);
+  assert(frame.action === "frame");
+  const explore = {
+    action: "explore",
+    designDecision: "design",
+    observations: ["observed"],
+  } as const;
+  const worker = { workerId: "w", scope: "server", status: "active" } as const;
+  const build = { action: "build", deliverable: "server", workers: [worker] } as const;
+  for (const field of ["scope", "outcome"] as const) {
+    for (const ownerRunId of [R1, null, undefined]) {
+      for (const category of ["design_invalidation", "regression"] as const) {
+        let current: ThreadWorkflowState | null = null;
+        let actorRunId = R1;
+        const step = (operation: ThreadWorkflowPhaseOperation, rejected = false) => {
+          const result = decideThreadWorkflowState({
+            current,
+            operation,
+            actorRunId,
+            actorRole: "main",
+            now: FIXED_NOW,
+            authority: deriveWorkflowAuthority(
+              modelRuns({
+                r1: "running",
+                r2: actorRunId === R1 ? "absent" : "running",
+                workflow: current,
+              }),
+            ),
+          });
+          if (rejected) {
+            expect(Result.isFailure(result)).toBe(true);
+            return current!;
+          }
+          assert(Result.isSuccess(result), Result.isFailure(result) ? result.failure : "");
+          current = result.success;
+          return current;
+        };
+        step(frame);
+        step(explore);
+        step({ ...build, workers: [{ ...worker, role: "reviewer", ownerRunId }] });
+        actorRunId = R2;
+        step({ action: "resume" });
+        expect(step(build).workers[0]).toMatchObject({
+          ownerRunId: ownerRunId === undefined ? R1 : ownerRunId,
+          role: "reviewer",
+        });
+        step(explore, true);
+        const prove = {
+          action: "prove",
+          evidence: frame.acceptanceChecks.map(({ id }) => ({
+            checkId: id,
+            status: "passed" as const,
+            evidence: "verified",
+          })),
+        } as const;
+        step(prove);
+        step(build, true);
+        step(explore, true);
+        expect(step(frame).stage).toBe("PROVE");
+        const repair = step({
+          action: "review",
+          findings: [{ id: "issue", category, summary: "repair", affectedCheckIds: ["c1"] }],
+        });
+        expect(repair.stage).toBe(category === "design_invalidation" ? "EXPLORE" : "BUILD");
+        expect(repair.acceptanceChecks.map((c) => c.status)).toEqual(["pending", "passed"]);
+        if (repair.stage === "EXPLORE") step(explore);
+        step(build);
+        step(prove);
+        step({ action: "complete" });
+        step(prove, true);
+        const fresh = step({ ...frame, [field]: "different" });
+        expect(fresh.satisfiedStages).toEqual(["FRAME"]);
+        for (const check of fresh.acceptanceChecks) {
+          expect(check).toMatchObject({
+            status: "pending",
+            evidence: null,
+            verifiedAt: null,
+            verifiedRound: null,
+            verifiedByRunId: null,
+          });
+        }
+        step({ action: "complete" }, true);
+        step(explore);
+        step(build);
+        step({ ...prove, evidence: prove.evidence.slice(0, 1) });
+        step({ action: "complete" }, true);
+        step(prove);
+        expect(step({ action: "complete" }).stage).toBe("DONE");
+      }
+    }
+  }
+});
+
 function stateKey(state: ModelState): string {
   const wf = state.workflow;
   if (wf === null) return `${state.r1}|${state.r2}|null`;

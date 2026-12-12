@@ -10,6 +10,10 @@ export const makeProcessProbe = Effect.gen(function* () {
   const server = NodeNet.createServer((socket) => {
     sockets.add(socket);
     let output = "";
+    // Windows can reset the loopback socket when the probed process is forcibly terminated.
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET" || !output.includes("\n")) throw error;
+    });
     socket.on("data", (chunk) => {
       output += chunk.toString();
       if (output.includes("\n")) {

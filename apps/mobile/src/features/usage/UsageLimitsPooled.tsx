@@ -731,29 +731,22 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   const m = useMessages();
-  const accountPairs = useMemo(
-    () =>
-      account && pool
-        ? collectDriverEnvironmentPairs(selected, [{ driver: account.driver, windows: [pool] }])
-        : [],
-    [selected, account, pool],
-  );
+  const accountPairs =
+    account && pool
+      ? collectDriverEnvironmentPairs(selected, [{ driver: account.driver, windows: [pool] }])
+      : [];
   const driverHistoryStates = useDriverQuotaHistories(accountPairs);
   const accountHistoryState = account ? driverHistoryStates.get(account.driver) : undefined;
-  const accountEfficiencyEntries = useMemo(
-    () =>
-      account && window
-        ? resolveAccountWindowEfficiencies({
-            presentations: selected,
-            account,
-            windowId,
-            quotaHistoryByEnvironment:
-              accountHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
-            formatAccountLabel: (acc) => accountName(acc, m),
-          })
-        : [],
-    [selected, account, window, windowId, accountHistoryState, m],
-  );
+  const accountEfficiencyEntries =
+    account && window
+      ? resolveAccountWindowEfficiencies({
+          presentations: selected,
+          account,
+          windowId,
+          quotaHistoryByEnvironment: accountHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
+          formatAccountLabel: (acc) => accountName(acc, m),
+        })
+      : [];
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView

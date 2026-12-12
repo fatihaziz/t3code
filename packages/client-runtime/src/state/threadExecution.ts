@@ -467,8 +467,9 @@ export function deriveResumableRunId(
       runtime?.lastErrorClass === failure?.class &&
       supportsManualFailureRetry(failure));
   if (!resumable) return null;
-  // Without native resume the server can only resend a message the provider never received.
+  // Provider errors can continue through a fresh history handoff even after delivery.
   if (
+    failure?.class !== "provider_error" &&
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
     unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
   ) {

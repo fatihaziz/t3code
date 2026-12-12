@@ -4,6 +4,7 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
+  isListedThreadLineage,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -73,6 +74,8 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import { assistantRoute, reviewedTarget, runAssistantReview } from "./assistantReview.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -3234,7 +3237,6 @@ const make = Effect.gen(function* () {
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
       }
-      const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
         scope,
@@ -3242,11 +3244,50 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const cwd = yield* parentWorkspaceCwd(parent);
+      const route = assistantRoute({
+        workflow: parent.thread.workflowState,
+        main: parent.thread.workflowState != null && isListedThreadLineage(parent.thread.lineage),
+        replay: isRetryOfAcceptedDelegation,
+        target: input.target,
+      });
+      const home = yield* HostProcess.HomeDirectory;
+      const windows = yield* HostProcess.isWindows;
+      const providers = yield* loadProviders;
+      let requestedTarget = route === "review" ? undefined : route;
+      let pick: Awaited<ReturnType<typeof runAssistantReview>>;
+      if (route === "review") {
+        const capable = yield* loadOrchestrationCapableInstanceIds();
+        const available = yield* Effect.filter(withWorkspaceModels(providers, cwd), (provider) =>
+          providerConstraints(provider, capable.has(provider.instanceId)).length === 0
+            ? threadManagement.isProviderInstanceEnabledForProject({
+                projectId: parent.thread.projectId,
+                instanceId: provider.instanceId,
+              })
+            : Effect.succeed(false),
+        );
+        pick = yield* Effect.tryPromise({
+          try: (signal) =>
+            runAssistantReview(input.role ?? "general", signal, home, windows, available),
+          catch: () =>
+            failure(
+              "provider_unavailable",
+              "Assistant review failed or returned no eligible selection. No child started.",
+            ),
+        });
+        if (pick) requestedTarget = reviewedTarget(pick, available);
+        if (pick && !requestedTarget) {
+          return yield* failure(
+            "model_unavailable",
+            "No unique enabled T3 provider advertises the reviewed model and effort. No child started.",
+          );
+        }
+      }
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: requestedTarget,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
@@ -3340,6 +3381,8 @@ const make = Effect.gen(function* () {
           const result = yield* threadManagement
             .dispatch({
               type: "delegated_task.request",
+              ...(input.role ? { workerRole: input.role } : {}),
+              ...(pick ? { workerDecision: { source: "jev" as const, ...pick } } : {}),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,

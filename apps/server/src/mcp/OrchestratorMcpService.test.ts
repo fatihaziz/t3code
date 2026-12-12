@@ -76,6 +76,13 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import {
+  assistantCandidates,
+  assistantRoute,
+  decodeSelection,
+  reviewedTarget,
+  runAssistantReview,
+} from "./assistantReview.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -88,6 +95,94 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
 );
 
 describe("OrchestratorMcpService", () => {
+  it("keeps ordinary delegation available when the optional review bridge is absent", async () => {
+    assert.isUndefined(
+      await runAssistantReview(
+        "review",
+        new AbortController().signal,
+        "missing-test-home",
+        false,
+        [],
+      ),
+    );
+  });
+
+  it("reviews only fresh, unpinned main workflow delegates", () => {
+    const request = {
+      workflow: { stage: "BUILD" },
+      main: true,
+      replay: false,
+      target: undefined,
+    } as const;
+    assert.equal(assistantRoute(request), "review");
+    assert.isUndefined(assistantRoute({ ...request, main: false }));
+    assert.isUndefined(assistantRoute({ ...request, replay: true }));
+    const target = { options: [{ id: "effort", value: "high" }] };
+    assert.strictEqual(assistantRoute({ ...request, target }), target);
+    const workflow = {
+      ...request.workflow,
+      assistantMode: { enabled: false, workerModel: "chosen" },
+    };
+    assert.isUndefined(assistantRoute({ ...request, workflow }));
+    assert.deepEqual(
+      assistantRoute({
+        ...request,
+        workflow: { ...workflow, assistantMode: { enabled: true, workerModel: "chosen" } },
+      }),
+      { model: "chosen" },
+    );
+  });
+
+  it("rejects bridge failures, quota holds and ambiguous or unsupported model-effort pairs", () => {
+    const pick = {
+      selector: "openai-codex/example",
+      thinking: "medium",
+      spawnModel: "openai-codex/example:medium",
+      quota: "available",
+    };
+    for (const invalid of [
+      undefined,
+      "not JSON",
+      JSON.stringify({ ...pick, quota: "reserve" }),
+      JSON.stringify({ ...pick, quota: "depleted" }),
+      JSON.stringify({ ...pick, spawnModel: "wrong" }),
+    ]) {
+      assert.throws(() => decodeSelection(invalid));
+    }
+    const selected = decodeSelection(JSON.stringify(pick));
+    const provider = {
+      driver: ProviderDriverKind.make("codex"),
+      instanceId: ProviderInstanceId.make("codex"),
+      models: [
+        {
+          slug: "example",
+          name: "Example",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                type: "select",
+                id: "reasoningEffort",
+                label: "Effort",
+                options: [{ id: "medium", label: "Medium" }],
+              },
+            ],
+          },
+        },
+      ],
+    } as const;
+    assert.deepEqual(assistantCandidates([provider])[selected.selector], ["medium"]);
+    assert.deepEqual(assistantCandidates([provider, provider]), {});
+    assert.deepEqual(reviewedTarget(selected, [provider]), {
+      providerInstanceId: provider.instanceId,
+      model: "example",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    });
+    assert.isUndefined(reviewedTarget(selected, [provider, provider]));
+    assert.isUndefined(reviewedTarget({ ...selected, thinking: "high" }, [provider]));
+    assert.isUndefined(reviewedTarget({ ...selected, selector: "other/example" }, [provider]));
+  });
+
   it.effect("retries terminal acknowledgement with a fresh command id", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-ack-parent");

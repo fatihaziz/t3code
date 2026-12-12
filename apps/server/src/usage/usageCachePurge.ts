@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { purgeUsageImports } from "./usageImports.ts";
 
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import { ANTIGRAVITY_CACHE_FILE_NAME } from "../provider/Drivers/antigravityUsageReader.ts";
@@ -155,6 +156,7 @@ export const purgeQuotaHistoryRows = Effect.fn("usageCachePurge.purgeQuotaHistor
 export function collectRevokedScopeTargetKeys(changes: RevokedUsageChanges): string[] {
   const keys = [
     ...changes.revokedInstanceIds.map(providerScopeTargetKey),
+    ...Array.from(changes.revokedDrivers, (driver) => `omp:${driver}`),
     ...changes.removedLimitSourceIds.map(usageLimitSourceScopeTargetKey),
   ];
   if (changes.removeCodexCli) {
@@ -549,6 +551,7 @@ export const purgeDiskUsageCachesOnSettingsChange = Effect.fn(
         next: input.next,
         changes,
       }),
+      input.sql ? purgeUsageImports(input.sql, changes.affectedProviders) : Effect.void,
       input.sql
         ? purgeQuotaHistoryRows(input.sql, collectRevokedScopeTargetKeys(changes))
         : Effect.void,

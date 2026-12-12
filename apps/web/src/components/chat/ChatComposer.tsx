@@ -190,7 +190,11 @@ import {
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
-import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "../../keybindings";
 import {
   type TerminalContextDraft,
   type TerminalContextSelection,
@@ -1362,6 +1366,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const leaveEditorRef = useRef(false);
+  const modelSearchCursorRef = useRef<number | null>(null);
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -2530,6 +2536,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
+          modelSearchCursorRef.current = collapseExpandedComposerCursor(
+            promptRef.current,
+            trigger.rangeStart,
+          );
           setIsComposerModelPickerOpen(true);
         }
         return;
@@ -3076,12 +3086,64 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEditorRef.current?.isCaretOnVisualEdge(edge) === true,
   );
 
-  const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
+  const stepReasoningEffort = useStableCallback((direction: 1 | -1) => {
+    if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
+      return false;
+    }
+    const change = getComposerReasoningStep({
+      provider: selectedProvider,
+      instanceId: selectedInstanceId,
+      model: selectedModel,
+      models: selectedProviderModels,
+      modelOptions: composerModelOptions?.[selectedInstanceId],
+      reportedModelSelection,
+      prompt: promptRef.current,
+      cursor: readComposerSnapshotStable().expandedCursor,
+      direction,
+    });
+    if (!change) return false;
+    useComposerDraftStore
+      .getState()
+      .setProviderModelOptions(composerDraftTarget, selectedProvider, change.modelOptions, {
+        instanceId: selectedInstanceId,
+        model: selectedModel,
+        persistSticky: true,
+      });
+    applyThreadModelPick(composerDraftTarget);
+    if (change.prompt !== promptRef.current) {
+      applyPromptReplacementStable(0, promptRef.current.length, change.prompt, {
+        expandedCursorAfterReplace: change.cursor,
+      });
+    }
+    return true;
+  });
+
+  const onComposerCommandKey = (key: string, event: KeyboardEvent, editingStructure?: boolean) => {
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;
     }
-    return composerCommandKeyHandler({
+    const leaveEditor = leaveEditorRef.current;
+    if (key !== "Shift") leaveEditorRef.current = false;
+    if (event.isComposing || event.keyCode === 229) return false;
+    if (
+      key === " " &&
+      !editingStructure &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      composerTrigger?.kind === "slash-command" &&
+      composerTrigger.query === "model"
+    ) {
+      const model = composerMenuItemsRef.current.find(
+        (item) => item.type === "slash-command" && item.command === "model",
+      );
+      if (model) {
+        onSelectComposerItem(model);
+        return true;
+      }
+    }
+    const handled = composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
@@ -3125,7 +3187,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
-    })(key, event, isTaskItem);
+    })(key, event, editingStructure);
+    if (handled || isLiteralPendingAnswer || editingStructure || composerTrigger) return handled;
+    // Escape followed by Tab or Shift+Tab keeps native focus traversal available.
+    if (key === "Escape") leaveEditorRef.current = true;
+    if (leaveEditor && key === "Tab") return false;
+    if (
+      resolveShortcutCommand(event, keybindings, {
+        context: getShortcutContext(event.target),
+      }) !== "composer.cycleEffort"
+    )
+      return false;
+    return stepReasoningEffort(event.shiftKey ? -1 : 1);
   };
 
   const {
@@ -3263,6 +3336,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}
         modelPickerOpen={isComposerModelPickerOpen}
+        onReturnToComposer={() => {
+          const cursor = modelSearchCursorRef.current;
+          modelSearchCursorRef.current = null;
+          if (cursor === null) composerEditorRef.current?.focus();
+          else composerEditorRef.current?.focusAt(cursor);
+        }}
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
@@ -4200,36 +4279,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return true;
       },
       openModelPicker: openModelPickerStable,
-      stepReasoningEffort: (direction) => {
-        if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
-          return;
-        }
-        const change = getComposerReasoningStep({
-          provider: selectedProvider,
-          instanceId: selectedInstanceId,
-          model: selectedModel,
-          models: selectedProviderModels,
-          modelOptions: composerModelOptions?.[selectedInstanceId],
-          reportedModelSelection,
-          prompt: promptRef.current,
-          cursor: readComposerSnapshotStable().expandedCursor,
-          direction,
-        });
-        if (!change) return;
-        useComposerDraftStore
-          .getState()
-          .setProviderModelOptions(composerDraftTarget, selectedProvider, change.modelOptions, {
-            instanceId: selectedInstanceId,
-            model: selectedModel,
-            persistSticky: true,
-          });
-        applyThreadModelPick(composerDraftTarget);
-        if (change.prompt !== promptRef.current) {
-          applyPromptReplacementStable(0, promptRef.current.length, change.prompt, {
-            expandedCursorAfterReplace: change.cursor,
-          });
-        }
-      },
+      stepReasoningEffort,
       toggleModelPicker: () => {
         if (isComposerModelPickerOpen) {
           setIsComposerModelPickerOpen(false);

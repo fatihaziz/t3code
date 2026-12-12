@@ -138,6 +138,32 @@ describe("thread execution presentation", () => {
       "limit-error@2026-07-28T10:00:00.000Z",
     );
     expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    const attemptId = RunAttemptId.make("acp-attempt");
+    const expired = {
+      ...projection,
+      runs: [{ ...failed, providerThreadId: ProviderThreadId.make("acp") }],
+      attempts: [{ id: attemptId, runId: failed.id, attemptOrdinal: 1, reason: "initial" }],
+      providerTurns: [{ runAttemptId: attemptId }],
+      providerThreads: [{ id: "acp", providerSessionId: "failed-session" }],
+      providerSessions: [
+        {
+          ...session("Resource not found: expired"),
+          capabilities: { turns: { supportsNativeResume: false } },
+        },
+      ],
+      turnItems: [
+        {
+          ...item,
+          failure: {
+            class: "provider_error",
+            message: "Resource not found: expired",
+            code: null,
+            retryable: null,
+          },
+        },
+      ],
+    } as unknown as typeof v2Projection;
+    expect(deriveResumableRunId(expired, deriveThreadRuntime(expired))).toBe(failed.id);
     for (const failureClass of ["provider_error", "transport_error", "unknown"] as const) {
       const retryable = {
         ...projection,

@@ -4,12 +4,12 @@ import {
   AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
-  type UsageBucket,
+  type UsageReportingBucket,
   type UsageAccessRequest,
   type UsageQuotaHistory,
   type UsageQuotaHistoryInput,
   type UsageSummary,
-  type UsageProviderKind,
+  type UsageReportingKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
@@ -115,41 +115,49 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 );
 
 export interface UsageView {
-  readonly merged: MergedUsage;
+  readonly merged: MergedUsage<UsageReportingKind>;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly isPending: boolean;
   readonly shown: {
     readonly window: UsageSummaryInput;
-    readonly merged: MergedUsage;
+    readonly merged: MergedUsage<UsageReportingKind>;
     readonly environments: readonly EnvironmentUsageStatus[];
   } | null;
   readonly isPartial: boolean;
   readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
 }
 
+function reportingSources(summary: UsageSummary) {
+  return summary.importedSources?.length
+    ? [...summary.sources, ...summary.importedSources]
+    : summary.sources;
+}
+
 export function mergeAnsweredUsage(
   environments: readonly EnvironmentUsageStatus[],
-  keepBucket?: (bucket: UsageBucket) => boolean,
-): MergedUsage {
-  const answered: EnvironmentUsage[] = environments.flatMap(({ environmentId, label, summary }) =>
-    summary === null
-      ? []
-      : [
-          {
-            environmentId,
-            label,
-            summary:
-              keepBucket === undefined
-                ? summary
-                : { ...summary, buckets: summary.buckets.filter(keepBucket) },
-          },
-        ],
-  );
+  keepBucket?: (bucket: UsageReportingBucket) => boolean,
+): MergedUsage<UsageReportingKind> {
+  const answered: EnvironmentUsage<UsageReportingKind>[] = [];
+  for (const { environmentId, label, summary } of environments) {
+    if (!summary) continue;
+    const buckets = summary.importedBuckets?.length
+      ? [...summary.buckets, ...summary.importedBuckets]
+      : summary.buckets;
+    answered.push({
+      environmentId,
+      label,
+      summary: {
+        ...summary,
+        buckets: keepBucket ? buckets.filter(keepBucket) : buckets,
+        sources: reportingSources(summary),
+      },
+    });
+  }
   return mergeUsage(answered, USAGE_CONTRACT_VERSION);
 }
 
-const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
+const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageReportingKind> = new Set();
 
 function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean {
   if (a === b) return true;
@@ -162,7 +170,7 @@ function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean
 
 function withoutProviders(
   environments: readonly EnvironmentUsageStatus[],
-  hiddenProviders: ReadonlySet<UsageProviderKind>,
+  hiddenProviders: ReadonlySet<UsageReportingKind>,
 ): readonly EnvironmentUsageStatus[] {
   if (hiddenProviders.size === 0) return environments;
   return environments.map((environment) =>
@@ -175,6 +183,12 @@ function withoutProviders(
             buckets: environment.summary.buckets.filter(
               (bucket) => !hiddenProviders.has(bucket.provider),
             ),
+            importedBuckets: environment.summary.importedBuckets?.filter(
+              (bucket) => !hiddenProviders.has(bucket.provider),
+            ),
+            importedSources: environment.summary.importedSources?.filter(
+              (source) => !hiddenProviders.has(source.fingerprint.provider),
+            ),
             sources: environment.summary.sources.filter(
               (source) => !hiddenProviders.has(source.fingerprint.provider),
             ),
@@ -186,7 +200,7 @@ function withoutProviders(
 function deriveSelection(
   environments: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
-  hiddenProviders: ReadonlySet<UsageProviderKind>,
+  hiddenProviders: ReadonlySet<UsageReportingKind>,
 ) {
   const selectedEnvironments =
     selectedEnvironmentIds === null
@@ -331,7 +345,7 @@ function serializeWindowKey(input: UsageSummaryInput): string {
 export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
-  hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  hiddenProviders: ReadonlySet<UsageReportingKind> = NO_HIDDEN_PROVIDERS,
   enabled = true,
 ): UsageView {
   const windowKey = serializeWindowKey(input);
@@ -430,8 +444,8 @@ export interface UsageComparisonShown {
   readonly pairKey: string;
   readonly windowA: UsageSummaryInput;
   readonly windowB: UsageSummaryInput;
-  readonly mergedA: MergedUsage;
-  readonly mergedB: MergedUsage;
+  readonly mergedA: MergedUsage<UsageReportingKind>;
+  readonly mergedB: MergedUsage<UsageReportingKind>;
   readonly environmentsA: readonly EnvironmentUsageStatus[];
   readonly environmentsB: readonly EnvironmentUsageStatus[];
   readonly comparableIds: ReadonlySet<EnvironmentId>;
@@ -450,8 +464,8 @@ export interface UsageComparisonView {
   readonly selectedB: readonly EnvironmentUsageStatus[];
   readonly comparableIds: ReadonlySet<EnvironmentId>;
   readonly excludedEnvironments: readonly ExcludedComparisonEnvironment[];
-  readonly mergedA: MergedUsage;
-  readonly mergedB: MergedUsage;
+  readonly mergedA: MergedUsage<UsageReportingKind>;
+  readonly mergedB: MergedUsage<UsageReportingKind>;
   readonly isPendingA: boolean;
   readonly isPendingB: boolean;
   readonly isPartialA: boolean;
@@ -474,7 +488,7 @@ function toComparableEntry(env: EnvironmentUsageStatus): ComparableEnvEntry {
     healthy: env.canReadDiagnostics && env.error === null && env.summary !== null,
     loading: env.summary === null && env.isPending && env.error === null,
     error: env.error,
-    summary: env.summary,
+    summary: env.summary && { ...env.summary, sources: reportingSources(env.summary) },
     raw: env,
   };
 }
@@ -490,12 +504,10 @@ function exclusionReason(
     if (!isCompatibleUsageContractVersion(env.summary.contractVersion, USAGE_CONTRACT_VERSION)) {
       return m(msg("Server version is incompatible with usage comparison."));
     }
-    if (
-      env.summary.sources.length > 0 &&
-      env.summary.sources.every((source) => source.status === "failed")
-    ) {
+    const sources = reportingSources(env.summary);
+    if (sources.length > 0 && sources.every((source) => source.status === "failed")) {
       return (
-        env.summary.sources.find((source) => source.message !== null)?.message ??
+        sources.find((source) => source.message !== null)?.message ??
         m(msg("All usage sources failed in this window."))
       );
     }
@@ -507,7 +519,7 @@ function deriveComparisonSelection(
   environmentsA: readonly EnvironmentUsageStatus[],
   environmentsB: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
-  hiddenProviders: ReadonlySet<UsageProviderKind>,
+  hiddenProviders: ReadonlySet<UsageReportingKind>,
 ) {
   const selectedA =
     selectedEnvironmentIds === null
@@ -590,7 +602,7 @@ export function useUsageComparison(
   windowA: UsageSummaryInput,
   windowB: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
-  hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  hiddenProviders: ReadonlySet<UsageReportingKind> = NO_HIDDEN_PROVIDERS,
   options?: { readonly enabled?: boolean },
 ): UsageComparisonView {
   const enabled = options?.enabled ?? true;
@@ -661,7 +673,7 @@ export function useUsageComparison(
   const [lastPaired, setLastPaired] = useState<
     | (UsageComparisonShown & {
         readonly selection: ReadonlySet<EnvironmentId> | null;
-        readonly hidden: ReadonlySet<UsageProviderKind>;
+        readonly hidden: ReadonlySet<UsageReportingKind>;
       })
     | null
   >(null);

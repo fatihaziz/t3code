@@ -30,7 +30,7 @@ import {
   SkipBackIcon,
   UsersIcon,
 } from "lucide-react";
-import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { environmentThreadDetails } from "../../state/threads";
 import {
@@ -123,19 +123,29 @@ function renderInlineMentions(text: string) {
 }
 
 export function SwarmHive(props: {
-  threadRef: ScopedThreadRef;
+  threadRef: ScopedThreadRef | null;
+  onFocusComposer?: () => void;
   openRef?: Ref<() => void>;
   onPrepareSwarm?: (() => boolean) | undefined;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const prepared = useRef(false);
   useImperativeHandle(props.openRef, () => () => setOpen(true), []);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button type="button" size="xs" variant="ghost-muted" />}>
-        <HexagonIcon aria-hidden /> {gt`Hive`}
+        <HexagonIcon aria-hidden /> {gt`Swarm`}
       </DialogTrigger>
-      <DialogPopup className="max-w-3xl">
+      <DialogPopup
+        className="max-w-3xl"
+        finalFocus={() => {
+          if (!prepared.current) return true;
+          prepared.current = false;
+          props.onFocusComposer?.();
+          return false;
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             <span className="inline-flex items-center gap-2">
@@ -147,14 +157,20 @@ export function SwarmHive(props: {
         {open && (
           <DialogPanel>
             <div className="space-y-4">
-              <ThreadHive threadRef={props.threadRef} onClose={() => setOpen(false)} />
+              {props.threadRef ? (
+                <ThreadHive threadRef={props.threadRef} onClose={() => setOpen(false)} />
+              ) : (
+                <IdleHive />
+              )}
               {props.onPrepareSwarm && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      if (props.onPrepareSwarm?.()) setOpen(false);
+                      if (!props.onPrepareSwarm?.()) return;
+                      prepared.current = true;
+                      setOpen(false);
                     }}
                   >
                     <PlayIcon />
@@ -168,6 +184,16 @@ export function SwarmHive(props: {
         )}
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function IdleHive() {
+  const gt = useGT();
+  return (
+    <div className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+      <Bee crown size="lg" />
+      {gt`No agents yet`}
+    </div>
   );
 }
 
@@ -248,7 +274,7 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
   const activeChoice = choices.find((c) => c.key === resolvedKey) ?? null;
 
   if (!activeChoice) {
-    return <HiveTimeline live={[]} title={gt`Swarm`} onOpenWorker={openWorker} />;
+    return <IdleHive />;
   }
 
   return (
@@ -709,6 +735,11 @@ export function HiveTimeline({
   }, [playing, canAdvance, position, timeline.length, speed]);
 
   const coordLabel = gt`Coordinator`;
+  const reportLabels = {
+    progress: gt`Progress update`,
+    result: gt`Worker result`,
+    failure: gt`Worker failure`,
+  };
   const displayTitle = title ?? overview.title ?? gt`Swarm`;
 
   const filteredBoard = board.filter((post) => {
@@ -1135,9 +1166,11 @@ export function HiveTimeline({
                             className="size-3 text-muted-foreground"
                           />
                           <span className="text-muted-foreground">
-                            {post.mentions.length
-                              ? post.mentions.map((target) => `@${target}`).join(" ")
-                              : `#${post.channel}`}
+                            {post.report
+                              ? reportLabels[post.report]
+                              : post.mentions.length
+                                ? post.mentions.map((target) => `@${target}`).join(" ")
+                                : `#${post.channel}`}
                           </span>
                           {verifier(post.from) && (
                             <span className="ms-1 inline-flex items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-3xs font-medium text-primary">
@@ -1560,7 +1593,9 @@ export function HiveTimeline({
       {selected && tab === "graph" && (
         <p className={styles.detail}>
           <time dateTime={new Date(selected.at).toISOString()}>{formatClock(selected.at)}</time>
-          <span className="truncate">{eventName || message?.channel}</span>
+          <span className="truncate">
+            {eventName || (message?.report ? reportLabels[message.report] : message?.channel)}
+          </span>
           {selected.change.kind === "status" && (
             <span>· {threadRelationshipStatusLabel(selected.change.status, m)}</span>
           )}

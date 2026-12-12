@@ -1008,14 +1008,25 @@ const make = Effect.gen(function* () {
               DELETE FROM usage_quota_snapshots
               WHERE cycle_id IN (
                 SELECT id FROM usage_quota_cycles
-                WHERE closed_at IS NOT NULL AND last_observed_at < ${cutoffIso}
+                WHERE (closed_at IS NOT NULL OR scope_target_key GLOB 'omp:*')
+                  AND last_observed_at < ${cutoffIso}
               )
             `;
             const deleted = yield* sql<{ readonly id: number }>`
               DELETE FROM usage_quota_cycles
-              WHERE closed_at IS NOT NULL AND last_observed_at < ${cutoffIso}
+              WHERE (closed_at IS NOT NULL OR scope_target_key GLOB 'omp:*')
+                AND last_observed_at < ${cutoffIso}
               RETURNING id
             `;
+            if (deleted.length > 0) {
+              yield* sql`
+                DELETE FROM usage_account_epochs
+                WHERE scope_target_key GLOB 'omp:*' AND NOT EXISTS (
+                  SELECT 1 FROM usage_quota_cycles c
+                  WHERE c.scope_target_key = usage_account_epochs.scope_target_key
+                )
+              `;
+            }
             return deleted.length;
           }),
         )

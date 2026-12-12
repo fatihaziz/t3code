@@ -17,17 +17,17 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Ordinary coding tasks need no other T3 tools beyond \`workflow_phase\`.
+Assistant mode defaults on for main threads. After framing substantive work, steer exactly one assistant via \`delegate_task\` for reads, commands, edits and verification. Omit target for automatic review unless the user specifies a target. Main integrates evidence and delivers. Use multiple workers only for an explicit swarm or parallel request. Handle casual chat and simple definitions directly. If Assistant mode is off or the user says no delegates, work directly. If automatic routing fails, report it and continue directly unless the user requires delegation.
 
 - ${
     nativeSubagents
-      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`
+      ? `Use native subagents only when explicitly requested and supported. For a separate checkout use \`delegate_task\` with \`isolation:"worktree"\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Durable Labs workflows (\`t3_workflow\`) only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, \`t3_workflow\` or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
-- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
+- As a subagent or child, do the work yourself. Never start another assistant or subagent.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
@@ -194,16 +194,21 @@ export function t3OrchestrationSystemPrompt(
 export const THREAD_WORKFLOW_NOT_STARTED_REMINDER =
   'Thread workflow: not started. For any coding, debugging, research, planning, or multi-step task, call workflow_phase(action="frame", ...) first, then advance through explore/build/prove/complete (skip only for 1-line casual chat).';
 
+type ReminderState = Pick<ThreadWorkflowState, "stage" | "repairRound" | "assistantMode">;
+
 export function formatThreadWorkflowTurnReminder(
-  workflowState: Pick<ThreadWorkflowState, "stage" | "repairRound"> | null | undefined,
+  workflowState: ReminderState | null | undefined,
 ): string | null {
   if (workflowState == null) {
     return THREAD_WORKFLOW_NOT_STARTED_REMINDER;
   }
-  if (workflowState.stage === "DONE") {
-    return null;
-  }
-  return `Thread workflow: active at ${workflowState.stage} (round ${workflowState.repairRound}). Keep progress updated via workflow_phase and call complete once checks pass.`;
+  const off =
+    workflowState.assistantMode?.enabled === false
+      ? "Assistant mode is off. Work directly unless the user explicitly requests delegation."
+      : null;
+  if (workflowState.stage === "DONE") return off;
+  const progress = `Thread workflow: active at ${workflowState.stage} (round ${workflowState.repairRound}). Keep progress updated via workflow_phase and call complete once checks pass.`;
+  return off ? `${progress} ${off}` : progress;
 }
 
 export function formatT3CodeWorkflowStatusBlock(reminder: string): string {
@@ -226,10 +231,7 @@ export function threadWorkflowTurnReminderForTurn(input: {
   readonly appThread:
     | {
         readonly lineage: OrchestrationV2AppThread["lineage"];
-        readonly workflowState?:
-          | Pick<ThreadWorkflowState, "stage" | "repairRound">
-          | null
-          | undefined;
+        readonly workflowState?: ReminderState | null | undefined;
       }
     | null
     | undefined;

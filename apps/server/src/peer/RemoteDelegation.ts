@@ -405,6 +405,7 @@ const make = Effect.gen(function* () {
       const recorded = yield* threads
         .dispatch({
           type: "delegated_task.remote.request",
+          ...(input.role ? { workerRole: input.role } : {}),
           commandId,
           parentThreadId: scope.thread.threadId,
           parentRunId: parentRun.id,

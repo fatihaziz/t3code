@@ -62,6 +62,11 @@ Every invariant specifies:
 
 ### INV-W3 — Authoritative Ownership Continuity on Resume
 
+The main run owns the workflow, not every worker. For an existing worker ID,
+a BUILD update that omits the role or owner preserves that field, including
+an explicitly unassigned owner. Only new workers default to the main run.
+An explicit owner (including null) overrides the default.
+
 - **Formal statement**:
   When active main run $R_2$ executes `resume` on a non-`BLOCKED` workflow state $s$:
   $$s'.\text{ownerRunId} = R_2 \;\land\; (s'.\text{stage}, s'.\text{scope}, s'.\text{workers}, s'.\text{acceptanceChecks}, s'.\text{repairRound}) = (s.\text{stage}, s.\text{scope}, s.\text{workers}, s.\text{acceptanceChecks}, s.\text{repairRound})$$
@@ -109,6 +114,18 @@ Every invariant specifies:
 ## Domain C: DONE Completeness, Plan-Only Bypass & Summary Consistency
 
 ### INV-D1 — DONE Completeness & Evidence Soundness
+
+Within one outcome and scope, replaying FRAME does not rewind the current
+phase. EXPLORE, BUILD and PROVE cannot move backwards. BLOCKED suspends
+the phase; resume restores it. A blocking review can reopen BUILD or
+EXPLORE and clears evidence only for the affected checks. A new outcome
+or scope starts at FRAME without inheriting stage coverage or check evidence,
+even when every check ID and description matches. An accepted plan supplied
+with the new frame can still cover stages.
+
+`ThreadWorkflowInvariant.test.ts` generates handoffs with three initial
+worker ownership forms, two repair routes and both frame identity changes.
+Each trace drives the production decider through partial and complete proof.
 
 - **Formal statement**:
   For every reachable state $s$ with $s.\text{stage} = \text{"DONE"}$:
@@ -196,7 +213,7 @@ Every invariant specifies:
   - `apps/server/src/tokenSaver/TokenSaverService.ts` (`compressCiLogs`, `confirmDelivery`, lines 184–330).
   - `apps/server/src/tokenSaver/HeadroomProtocol2.ts` (`confirm`, lines 446–474; `omp-headroom` protocol-2 journal deduplication).
 - **Proof method & bounds**:
-  - Bounded state-machine model of TokenSaver journal (`compress`, `confirm`, duplicate `confirm` replay, `retrieve`, duplicate `retrieve`) up to depth 8.
+  - All 16 ordered pairs of matching confirmation, mismatched confirmation, owner retrieval and foreign retrieval after compression, using the real service and journal.
   - Live `omp-headroom` integration test in `apps/server/src/tokenSaver/TokenSaver.test.ts`.
 
 ### INV-T2 — Digest Mismatch Zero Credit
@@ -214,6 +231,13 @@ Every invariant specifies:
 
 ### INV-T3 — Session-Scoped Retrieval Isolation & At-Most-Once Retrieval Debit
 
+Compression must persist ownership before publishing or confirming a CCR
+replacement. A failed write leaves that part unchanged without suppressing
+other recoverable parts. Retrieval releases text only after the helper
+acknowledges the debit. A failed acknowledgement returns a typed error;
+retry uses the same debit identity. This avoids successful, uncharged
+delivery and does not assume a failed acknowledgement means no write.
+
 - **Formal statement**:
   1. `retrieveForSession(sessionId, hash)` validates `isValidCcrHash(hash)` (`^[0-9a-f]{24}$`) and verifies `(normalizeHeadroomSessionId(sessionId), hash) ∈ token_saver_hash_owners` **before** calling `client.retrieve(hash)`. Any session $S_B$ without an ownership row for `hash` fails with `code = "access_denied"` and zero binary calls.
   2. Repeated successful retrievals of `(sessionId, hash)` derive deterministic `occurrenceId = deterministicUuidV5("${normalizedSession}:${hash}")` and `callId = "retrieve:${hash}"`, so `retrievedTokens` is debited at most once per `(sessionId, hash)`.
@@ -225,6 +249,7 @@ Every invariant specifies:
 - **Proof method & bounds**:
   - Bounded multi-session (`session-A`, `session-B`) state-space exploration verifying zero cross-session disclosure and idempotent retrieval debit.
   - Live SQLite + MCP integration test in `apps/server/src/tokenSaver/TokenSaver.test.ts`.
+  - A SQLite trigger rejects all or selected ownership inserts, then a one-shot helper failure interrupts retrieval accounting. The retry and replay must produce exactly one debit and a negative net equal to minus the compressed token count.
 
 ### INV-T4 — Measured-Zero vs Unavailable Separation
 
