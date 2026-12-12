@@ -1311,7 +1311,7 @@ it.effect.each(["stable", "upstream/release"])(
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-remote-base-" });
       const cwd = `${directory}/repo`;
       const remote = `${directory}/remote.git`;
-      const worktreePath = `${directory}/worktree`;
+      const worktreePath = (yield* Path.Path).join(directory, "worktree");
       yield* fs.makeDirectory(cwd);
       const command = (at: string, args: string[]) =>
         git.execute({ operation: "launch-test", cwd: at, args });
@@ -2561,12 +2561,14 @@ const withLayoutProject = <A, E>(
       yield* git.execute({ operation: "launch-test", cwd: shop, args });
     }
     yield* fileSystem.writeFileString(
+      path.join(shop, "layout.cjs"),
+      `const { T3_WORKTREE_BRANCH: branch, T3_WORKTREE_PROJECT_PATH: folder } = process.env;
+require("node:fs").appendFileSync(${JSON.stringify(ran)}, "create\\n");
+require("node:child_process").execFileSync("git", ["worktree", "add", "-q", "-b", branch, folder]);`,
+    );
+    yield* fileSystem.writeFileString(
       path.join(shop, "t3.json"),
-      JSON.stringify({
-        worktreeLayout: {
-          create: `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
-        },
-      }),
+      JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
     );
     state.workspaceRoot = shop;
     yield* Effect.gen(function* () {
@@ -2669,7 +2671,11 @@ it.live(
         assert.equal(yield* ran, "");
 
         const full = yield* launch("full", "full-access");
-        assert.equal(full.runs[0]?.status, "starting");
+        assert.equal(
+          full.runs[0]?.status,
+          "starting",
+          full.turnItems.find((item) => item.type === "error")?.failure.message,
+        );
         assert.equal(yield* ran, "create\n");
       }),
     ),
@@ -2763,7 +2769,11 @@ it.live(
 
         // A Full access thread may start a narrower one in a worktree.
         const above = yield* launch("above", "auto", yield* asker("above", "full-access"));
-        assert.equal(above.runs[0]?.status, "starting");
+        assert.equal(
+          above.runs[0]?.status,
+          "starting",
+          above.turnItems.find((item) => item.type === "error")?.failure.message,
+        );
         assert.equal(yield* ran, "create\n");
       }),
     ),

@@ -4,7 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
+import { Agent, JsonlLocalAgentStore, type InteractionUpdate } from "@cursor/sdk";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
@@ -2569,6 +2569,15 @@ describe("CursorAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // Cursor's process-wide SQLite cache keeps index.db open past the test scope on Windows.
+  const fixtureOptions = (
+    store: JsonlLocalAgentStore,
+    input: Parameters<typeof makeCursorAgentOptions>[0],
+  ) => {
+    const options = makeCursorAgentOptions(input);
+    return { ...options, local: { ...options.local, store } };
+  };
+
   it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2600,7 +2609,7 @@ describe("CursorAdapterV2", () => {
       const agent = yield* Effect.acquireRelease(
         Effect.promise(() =>
           Agent.create(
-            makeCursorAgentOptions({
+            fixtureOptions(new JsonlLocalAgentStore(path.join(home, "store")), {
               apiKey: "synthetic-cursor-api-key",
               modelSelection: {
                 instanceId: ProviderInstanceId.make("cursor"),

@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
@@ -3815,9 +3816,10 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
-      const original = `${dir}/z-original.jsonl`;
-      const switched = `${dir}/current.jsonl`;
-      const priorFork = `${dir}/fork.jsonl`;
+      const paths = yield* Path.Path;
+      const original = paths.join(dir, "z-original.jsonl");
+      const switched = paths.join(dir, "current.jsonl");
+      const priorFork = paths.join(dir, "fork.jsonl");
       const retained = TURN_ONE_ENTRIES;
       const labelled = scenario === "label before the discarded prompt";
       const retry = labelled || scenario === "retry after creating a recovery fork";

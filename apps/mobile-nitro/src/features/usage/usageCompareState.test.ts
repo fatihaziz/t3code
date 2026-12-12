@@ -946,8 +946,10 @@ describe("quota efficiency display preferences", () => {
     ).toMatchObject({
       kind: "estimate",
       rateText: "$1 = Rp 18,900",
-      costText: "~$0.50 (Rp 9.45K)",
-      spentText: "$2.00 (Rp 37.8K)",
+      costText: null,
+      apiCostText: "~$0.50 (Rp 9.45K)",
+      spentText: null,
+      apiSpentText: "$2.00 (Rp 37.8K)",
     });
   });
 
@@ -959,8 +961,10 @@ describe("quota efficiency display preferences", () => {
     expect(configured).toMatchObject({
       kind: "estimate",
       rateText: "$1 = Rp 20,000",
-      costText: "~$0.50 (Rp 10K)",
-      spentText: "$2.00 (Rp 40K)",
+      costText: null,
+      apiCostText: "~$0.50 (Rp 10K)",
+      spentText: null,
+      apiSpentText: "$2.00 (Rp 40K)",
     });
   });
 });

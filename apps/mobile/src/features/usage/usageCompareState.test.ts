@@ -1126,8 +1126,10 @@ describe("usageCompareState", () => {
     } as const;
     expect(formatQuotaTokenEfficiencyDisplay(efficiency, "en-US")).toMatchObject({
       kind: "estimate",
-      costText: "~$1.25 (Rp 23.6K)",
-      spentText: "$12.50 (Rp 236K)",
+      costText: null,
+      apiCostText: "~$1.25 (Rp 23.6K)",
+      spentText: null,
+      apiSpentText: "$12.50 (Rp 236K)",
       rateText: "$1 = Rp 18,900",
     });
     expect(
@@ -1136,8 +1138,10 @@ describe("usageCompareState", () => {
       }),
     ).toMatchObject({
       kind: "estimate",
-      costText: "~$1.25 (Rp 20.6K)",
-      spentText: "$12.50 (Rp 206K)",
+      costText: null,
+      apiCostText: "~$1.25 (Rp 20.6K)",
+      spentText: null,
+      apiSpentText: "$12.50 (Rp 206K)",
       rateText: "$1 = Rp 16,500",
     });
 
@@ -1160,8 +1164,10 @@ describe("usageCompareState", () => {
     ).toMatchObject({
       kind: "estimate",
       valueText: "~200M tokens / 100%",
-      costText: "~$125.00 (Rp 2.06M)",
-      spentText: "$12.50 (Rp 206K)",
+      costText: null,
+      apiCostText: "~$125.00 (Rp 2.06M)",
+      spentText: null,
+      apiSpentText: "$12.50 (Rp 206K)",
       rateText: "$1 = Rp 16,500",
     });
   });

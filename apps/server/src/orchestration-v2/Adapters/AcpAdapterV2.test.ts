@@ -7619,7 +7619,7 @@ describe("AcpAdapterV2", () => {
         .map(rawProtocolPromptTextBlocks);
       assert.lengthOf(prompts, 2);
       // The mock agent reuses its session id, so only the rollback reset resends these notes.
-      assert.include(prompts[1]?.at(-1)?.text ?? "", "<runtime_info>");
+      assert.include(prompts[1]?.map((block) => block.text).join("\n") ?? "", "<runtime_info>");
     }).pipe(Effect.provide(layerTest)),
   );
 

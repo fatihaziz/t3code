@@ -729,7 +729,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
+    assert.include(systemPrompt.append ?? "", "use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
     assert.include(systemPrompt.append ?? "", "select:mcp__t3-code__workflow_phase");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
@@ -784,7 +784,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
     assert.include(text, T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
     assert.include(text, "select:mcp__t3-code__workflow_phase");
-    assert.include(text, "Use `delegate_task`");
+    assert.include(text, "use `delegate_task`");
     assert.notInclude(
       append({ mcp: false, deviceToolsAvailable: false }),
       "select:mcp__t3-code__workflow_phase",
@@ -2878,7 +2878,10 @@ describe("ClaudeAdapterV2 native fork", () => {
 
       assert.equal(openedQueries[0]?.options.resume, forkedSessionId);
       assert.equal(openedQueries[0]?.options.sessionId, undefined);
-      assert.equal(openedQueries[0]?.options.cwd, NodePath.resolve("/workspace"));
+      assert.equal(
+        NodePath.resolve(openedQueries[0]!.options.cwd!),
+        NodePath.resolve("/workspace"),
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 });
@@ -7508,7 +7511,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const makeInstall = Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
-      const link = NodePath.join(root, "claude");
+      const link = NodePath.join(root, NodePath.sep === "\\" ? "claude.exe" : "claude");
       const install = (version: string) => {
         const file = NodePath.join(root, version);
         NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
