@@ -35,6 +35,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { ThreadSpendSection } from "./ThreadSpendSection";
 import { ThreadDetailsWorkflow } from "./ThreadDetailsWorkflow";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -344,6 +345,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           tasks:
             visible.tasks && props.taskList ? (
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
+            ) : null,
+          spend:
+            visible.spend && !props.draftId && props.isServerThread ? (
+              <ThreadSpendSection
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                refreshCli={allowLocalCodex && !visible.usage}
+                cliSource={props.usage.sources.find((s) => s.kind === "codexCli")}
+              />
             ) : null,
           usage: visible.usage ? (
             <ThreadDetailsUsage

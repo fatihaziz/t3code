@@ -163,21 +163,19 @@ export function ThreadDetailsUsage({
   );
 }
 
-function CodexCliRows({
-  environmentId,
-  source,
-  now,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly source: UsageLimitSourceSnapshot | undefined;
-  readonly now: number;
-}) {
+export function useRefreshCodexCli(
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshot | undefined,
+  enabled: boolean,
+) {
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
   const checkedAt = source?.checkedAt;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server probes the local CLI only on a limits refresh; the minute tick retries missing or stale readings while the card is open
   useEffect(() => {
     if (
+      !enabled ||
       phase !== "connected" ||
       (checkedAt && Math.abs(now - Date.parse(checkedAt)) < USAGE_LIMITS_REFRESH_INTERVAL_MS)
     )
@@ -187,7 +185,19 @@ function CodexCliRows({
       () => refresh({ environmentId, input: { limitsOnly: true, fresh: false } }),
       true,
     );
-  }, [environmentId, phase, checkedAt, now, refresh]);
+  }, [enabled, environmentId, phase, checkedAt, now, refresh]);
+}
+
+function CodexCliRows({
+  environmentId,
+  source,
+  now,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly source: UsageLimitSourceSnapshot | undefined;
+  readonly now: number;
+}) {
+  useRefreshCodexCli(environmentId, source, true);
   if (!source || source.error) return null;
   return source.quotaAccounts?.map(
     (account) =>

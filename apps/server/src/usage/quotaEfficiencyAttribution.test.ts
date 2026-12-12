@@ -11,6 +11,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  ThreadId,
   UsageLimitSourceId,
   type ServerProvider,
   type ServerSettings as ServerSettingsContract,
@@ -40,7 +41,11 @@ import * as UsageService from "./UsageService.ts";
 import * as UsageQuotaHistoryService from "./UsageQuotaHistoryService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
-import { readUsageQuotaHistoryWithEfficiency } from "./quotaEfficiencyAttribution.ts";
+import {
+  readThreadSpend,
+  readUsageQuotaHistoryWithEfficiency,
+} from "./quotaEfficiencyAttribution.ts";
+import { estimateThreadSpend, type SpendMeter } from "./threadSpend.ts";
 
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
   const original = await importOriginal<typeof MuseSdk>();
@@ -203,6 +208,78 @@ function buildAttributionLayer(input: {
 }
 
 describe("quotaEfficiencyAttribution", () => {
+  it("splits measured points across local days, includes bounded delegates and never bridges resets", () => {
+    const id = ProviderInstanceId.make("codex");
+    const at = (day: number, hour = 0) => Date.UTC(2026, 11, day, hour);
+    const iso = (day: number, hour = 0) => DateTime.formatIso(DateTime.makeUnsafe(at(day, hour)));
+    const session = { instanceId: id, nativeId: "parent", startedAt: iso(1), completedAt: null };
+    const worker = { ...session, nativeId: "child", startedAt: iso(10), completedAt: iso(11, 18) };
+    const meter: SpendMeter = {
+      provider: "codex",
+      instanceIds: [id],
+      window: "weekly",
+      monthlyUsd: 200,
+      partial: false,
+      snapshots: [
+        { observedAt: iso(1), cycleId: 1, usedPercent: 30 },
+        { observedAt: iso(4), cycleId: 1, usedPercent: 40 },
+        { observedAt: iso(5), cycleId: 2, usedPercent: 45 },
+        { observedAt: iso(9), cycleId: 2, usedPercent: 48 },
+        { observedAt: iso(11, 16), cycleId: 2, usedPercent: 48 },
+        { observedAt: iso(12), cycleId: 2, usedPercent: 58 },
+      ],
+    };
+    const record = (sessionId: string, day: number, hour: number, costUsd?: number) => ({
+      sessionId,
+      timestampMs: at(day, hour),
+      tokens: 1,
+      instanceIds: [id],
+      provider: "codex" as const,
+      model: "model",
+      sourceDir: "home",
+      costUsd,
+    });
+    const records = [
+      record("parent", 2, 1),
+      record("parent", 4, 5),
+      record("parent", 7, 1),
+      record("parent", 10, 8, 2),
+      record("child", 11, 17, 3),
+      record("child", 11, 20, 4),
+      record("other", 11, 17, 1),
+      record("parent", 12, 1, 2),
+    ];
+    const result = estimateThreadSpend(
+      at(12, 2),
+      "Asia/Jakarta",
+      [session, worker, worker],
+      [meter],
+      records,
+    );
+    assert.deepStrictEqual(
+      [result.total, result.today, result.threeDays, result.sevenDays].map(
+        (p) => p.shares[0]?.percent,
+      ),
+      [18, 3, 5, 8],
+    );
+    assert.isTrue(result.today.partial);
+    const unpriced = estimateThreadSpend(
+      at(12, 2),
+      "UTC",
+      [session, worker],
+      [meter],
+      records
+        .slice(0, -1)
+        .map((r) => ({ ...r, costUsd: r.sessionId === "other" ? undefined : r.costUsd })),
+    );
+    assert.strictEqual(unpriced.total.shares[0]?.percent, 18);
+    assert.strictEqual(unpriced.threeDays.shares[0]?.percent, 5);
+    assert.isTrue(unpriced.total.partial);
+    assert.isFalse(unpriced.threeDays.partial);
+    assert.isEmpty(unpriced.today.shares);
+    assert.isEmpty(estimateThreadSpend(at(12, 2), "UTC", [session], [], records).total.shares);
+  });
+
   it.effect(
     "computes live 5h and 7d window efficiencies plus completed vs incomplete cycle history",
     () =>
@@ -246,9 +323,16 @@ describe("quotaEfficiencyAttribution", () => {
               turnId: "turn-boundary",
               totalTokens: 50_000_000,
             });
-          yield* Effect.promise(() =>
-            NodeFSP.writeFile(NodePath.join(codexSessions, "rollout-1.jsonl"), contents, "utf8"),
-          );
+          yield* Effect.promise(async () => {
+            const archive = NodePath.join(home, "codex-main", "archived_sessions");
+            await NodeFSP.mkdir(archive, { recursive: true });
+            // The archive is complete; a copy of the first event still exists in sessions.
+            await NodeFSP.writeFile(NodePath.join(archive, "rollout-1.jsonl"), contents);
+            await NodeFSP.writeFile(
+              NodePath.join(codexSessions, "rollout-1.jsonl"),
+              contents.split("\n").slice(0, 3).join("\n") + "\n",
+            );
+          });
 
           const codexId = ProviderInstanceId.make("codex-main");
           const settings: Partial<ServerSettingsContract> = {
@@ -380,6 +464,34 @@ describe("quotaEfficiencyAttribution", () => {
             nowMs: Date.parse("2026-12-10T09:50:00Z"),
           });
 
+          const sql = Context.get(context, SqlClient.SqlClient);
+          const threadId = ThreadId.make("spend");
+          const started = "2026-12-10T06:00:00.000Z";
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+            (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+            VALUES (${threadId},'project','test','codex','auto','default',${started},${started},'{}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id,thread_id,provider_instance_id,provider,status,updated_at,payload_json)
+            VALUES ('pt',${threadId},${codexId},'codex','ready',${started},'{"nativeThreadRef":{"nativeId":"codex-session"}}')`;
+          const spend = yield* readThreadSpend(
+            { threadId, timeZone: "UTC" },
+            {
+              sql,
+              usageQuotaHistory,
+              usage,
+              serverSettings,
+              providerRegistry: {
+                getProviders: Effect.succeed([
+                  { ...liveProvider, auth: { ...liveProvider.auth, label: "Pro" } },
+                ]),
+              },
+              usageLimitSources: { current: Effect.succeed([]) },
+            },
+          );
+          assert.deepStrictEqual(spend.total.shares, [
+            { provider: "codex", window: "weekly", percent: 6, monthlyUsd: 200 },
+          ]);
+          assert.deepStrictEqual(spend.today, spend.total);
           // Default call with includeTokenEfficiency omitted skips attribution overhead.
           const plain = yield* readUsageQuotaHistoryWithEfficiency(undefined, {
             usageQuotaHistory,
@@ -521,6 +633,60 @@ describe("quotaEfficiencyAttribution", () => {
             kind: "not_comparable",
             reason: "incomplete_previous_cycle",
           });
+          // A configured source can take the usual CLI id. Ownership follows the built-in source.
+          const managed = {
+            driver: ProviderDriverKind.make("codex"),
+            config: { setupMode: "managed", homePath: NodePath.join(home, "codex-main") },
+            enabled: true,
+          };
+          yield* serverSettings.updateSettings({
+            providerInstances: { [codexId]: { ...managed, usageAccess: "allowed" } },
+          });
+          const cli = (checkedAt: string, usedPercent: number): UsageLimitSourceSnapshot => ({
+            id: UsageLimitSourceId.make("codex-cli-"),
+            kind: "codexCli",
+            label: "CLI",
+            checkedAt,
+            accounts: [],
+            quotaAccounts: [
+              {
+                id: "local",
+                label: "Local",
+                plan: "Pro",
+                windows: [
+                  {
+                    id: "weekly",
+                    label: "Weekly",
+                    kind: "weekly",
+                    usedPercent,
+                    resetsAt: "2026-12-15T12:00:00Z",
+                  },
+                ],
+              },
+            ],
+          });
+          const reading = cli("2026-12-10T09:50:00Z", 9);
+          for (const source of [cli(started, 3), reading]) {
+            yield* usageQuotaHistory.recordLimitSourceSnapshot(source, {
+              nowMs: Date.parse(source.checkedAt),
+            });
+          }
+          const readSpend = readThreadSpend(
+            { threadId, timeZone: "UTC" },
+            {
+              sql,
+              usageQuotaHistory,
+              usage,
+              serverSettings,
+              providerRegistry: { getProviders: Effect.succeed([]) },
+              usageLimitSources: { current: Effect.succeed([reading]) },
+            },
+          );
+          assert.deepStrictEqual((yield* readSpend).total.shares, spend.total.shares);
+          yield* serverSettings.updateSettings({
+            providerInstances: { [codexId]: { ...managed, usageAccess: "denied" } },
+          });
+          assert.isEmpty((yield* readSpend).total.shares);
         } finally {
           yield* Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }));
         }

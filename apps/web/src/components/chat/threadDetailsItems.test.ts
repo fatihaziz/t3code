@@ -30,6 +30,7 @@ describe("thread details items", () => {
       threadDetailsUsageEnabled: row.legacy,
     });
     expect(visibility.usage).toBe(row.usage);
+    expect(visibility.spend).toBe(true);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
     expect(visibility.gitActions).toBe(row.gitActions);
@@ -60,6 +61,7 @@ describe("thread details items", () => {
       "relationships",
       "workflow",
       "tasks",
+      "spend",
       "usage",
       "context",
       "machineLoad",
@@ -82,7 +84,7 @@ describe("thread details items", () => {
       moveThreadDetailsBlock(
         resolveThreadDetailsOrder({ threadDetailsOrder: moved }),
         "usage",
-        "tasks",
+        "spend",
       ),
     ).toEqual([]);
     expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 2)).toEqual([

@@ -5,6 +5,7 @@ import {
   IsoDateTime,
   NonBlankString,
   NonNegativeInt,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -507,3 +508,30 @@ export const UsageQuotaHistory = Schema.Struct({
   modelEfficiencies: Schema.optional(ForwardCompatibleArray(UsageQuotaModelEfficiency)),
 });
 export type UsageQuotaHistory = typeof UsageQuotaHistory.Type;
+
+export const ThreadSpendInput = Schema.Struct({
+  threadId: ThreadId,
+  timeZone: TrimmedNonEmptyString,
+});
+export type ThreadSpendInput = typeof ThreadSpendInput.Type;
+
+const ThreadSpendPeriod = Schema.Struct({
+  partial: Schema.Boolean,
+  shares: Schema.Array(
+    Schema.Struct({
+      provider: UsageProviderKind,
+      monthlyUsd: Schema.NullOr(Schema.Finite),
+      window: Schema.Literals(["weekly", "monthly"]),
+      // Percentage points may exceed 100 when the period spans several resets.
+      percent: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    }),
+  ),
+});
+
+export const ThreadSpend = Schema.Struct({
+  total: ThreadSpendPeriod,
+  today: ThreadSpendPeriod,
+  threeDays: ThreadSpendPeriod,
+  sevenDays: ThreadSpendPeriod,
+});
+export type ThreadSpend = typeof ThreadSpend.Type;

@@ -152,7 +152,10 @@ it.effect(
       });
       const results: Array<Effect.Success<ReturnType<typeof UsageLimitSources.probeCliLimits>>> = [
         { checkedAt, windows: [], unavailable: { reason: "probeFailed", message: "Read failed." } },
-        { auth: { email: "one@example.test" }, usageLimits: { checkedAt, windows: [weekly] } },
+        {
+          auth: { email: "one@example.test", label: "Pro" },
+          usageLimits: { checkedAt, windows: [weekly] },
+        },
       ];
       let reads = 0;
       const sources = yield* UsageLimitSources.make(Effect.sync(() => results[reads++]));
@@ -166,7 +169,7 @@ it.effect(
       const snapshots = yield* sources.current;
       expect(snapshots[0]).toMatchObject({
         kind: "codexCli",
-        quotaAccounts: [{ id: "one@example.test", windows: [weekly] }],
+        quotaAccounts: [{ id: "one@example.test", plan: "Pro", windows: [weekly] }],
       });
       expect(snapshots[0]?.error).toBeUndefined();
       yield* sources.refresh;

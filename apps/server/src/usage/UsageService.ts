@@ -159,6 +159,7 @@ export interface UsageTokenAttributionInput {
 }
 
 export interface UsageAttributedRecord {
+  readonly sessionId?: string | undefined;
   readonly provider: UsageProviderKind;
   readonly timestampMs: number;
   readonly model: string;
@@ -2849,6 +2850,7 @@ export const make = Effect.gen(function* () {
       );
       return {
         provider: record.provider,
+        sessionId: record.sessionId,
         timestampMs: record.timestampMs,
         model,
         ...(rateModel === undefined ? {} : { rateModel }),

@@ -443,6 +443,8 @@ import {
   UsagePricing,
   UsageQuotaHistory,
   UsageQuotaHistoryInput,
+  ThreadSpend,
+  ThreadSpendInput,
   UsageReadError,
   UsageSummary,
   UsageSummaryInput,
@@ -688,6 +690,7 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
+  serverGetThreadSpend: "server.getThreadSpend",
   serverRefreshUsageRates: "server.refreshUsageRates",
   tokenSaverGetThreadStats: "tokenSaver.getThreadStats",
 
@@ -1330,6 +1333,12 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
 const WsServerGetUsageQuotaHistoryRpc = Rpc.make(WS_METHODS.serverGetUsageQuotaHistory, {
   payload: UsageQuotaHistoryInput,
   success: UsageQuotaHistory,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
+  payload: ThreadSpendInput,
+  success: ThreadSpend,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -2805,6 +2814,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetUsageQuotaHistoryRpc,
+  WsServerGetThreadSpendRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

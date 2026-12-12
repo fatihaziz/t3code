@@ -1,5 +1,6 @@
 import type { CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -525,7 +526,7 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
 
 export const codexUsageReader: ProviderUsageReader<
   CodexSettings,
-  Path.Path | CodexUsageHistory.CodexUsageHistory
+  Path.Path | FileSystem.FileSystem | CodexUsageHistory.CodexUsageHistory
 > = {
   kind: "transcripts",
   provider: "codex",
@@ -566,6 +567,12 @@ export const codexUsageReader: ProviderUsageReader<
         ? { ...config, homePath: environmentHome }
         : config,
     );
-    return [{ dir: path.resolve(layout.sharedHomePath, "sessions") }];
+    const fs = yield* FileSystem.FileSystem;
+    const archive = path.resolve(layout.sharedHomePath, "archived_sessions");
+    const archived = yield* fs.exists(archive).pipe(Effect.orElseSucceed(() => false));
+    return [
+      { dir: path.resolve(layout.sharedHomePath, "sessions") },
+      ...(archived ? [{ dir: archive }] : []),
+    ];
   }),
 };

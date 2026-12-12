@@ -6,6 +6,7 @@ import {
   thrownErrorMessage,
   withI18nMessage,
 } from "../errors/translatable.ts";
+import { minuteTick } from "../clock.ts";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
@@ -1930,6 +1931,36 @@ export function createServerEnvironmentAtoms<R, E>(
       ]);
     }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
   );
+  const quotaTrigger = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const config = get(configValueAtom(environmentId));
+      return JSON.stringify([
+        get(usageScanSettingsAtom(environmentId)),
+        config?.settings?.usageHistoryRetentionDays ?? null,
+        (config?.providers ?? []).map((provider) => [
+          provider.instanceId,
+          provider.auth.status,
+          provider.usageLimits?.checkedAt ?? null,
+          provider.usageLimits?.unavailable?.reason ?? null,
+        ]),
+        (config?.usageLimitSources ?? []).map((source) => [
+          source.id,
+          source.checkedAt,
+          source.error ?? null,
+        ]),
+      ]);
+    }).pipe(Atom.withLabel(`environment-data:server:usage-quota-trigger:${environmentId}`)),
+  );
+  const localDay = Atom.make((get) => {
+    const date = new Intl.DateTimeFormat("en-CA");
+    const today = date.format();
+    get.addFinalizer(
+      minuteTick.subscribe(() => {
+        if (date.format() !== today) get.refreshSelf();
+      }),
+    );
+    return today;
+  });
   // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
   const usageModelFilterAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(settingsValueAtom(environmentId))?.usageModelFilter).pipe(
@@ -2482,25 +2513,15 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetUsageQuotaHistory,
       staleTimeMs: 30_000,
       idleTtlMs: USAGE_IDLE_TTL_MS,
+      refreshTrigger: ({ environmentId }) => quotaTrigger(environmentId),
+    }),
+    threadSpend: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:thread-spend",
+      tag: WS_METHODS.serverGetThreadSpend,
+      staleTimeMs: 30_000,
+      idleTtlMs: 0,
       refreshTrigger: ({ environmentId }) =>
-        Atom.make((get) => {
-          const config = get(configValueAtom(environmentId));
-          return JSON.stringify([
-            get(usageScanSettingsAtom(environmentId)),
-            config?.settings?.usageHistoryRetentionDays ?? null,
-            (config?.providers ?? []).map((provider) => [
-              provider.instanceId,
-              provider.auth.status,
-              provider.usageLimits?.checkedAt ?? null,
-              provider.usageLimits?.unavailable?.reason ?? null,
-            ]),
-            (config?.usageLimitSources ?? []).map((source) => [
-              source.id,
-              source.checkedAt,
-              source.error ?? null,
-            ]),
-          ]);
-        }).pipe(Atom.withLabel(`environment-data:server:usage-quota-trigger:${environmentId}`)),
+        Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

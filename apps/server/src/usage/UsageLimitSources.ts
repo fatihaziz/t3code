@@ -229,6 +229,7 @@ function cliSource(
       {
         id: auth?.workspaceId ?? auth?.email ?? "local",
         label: [auth?.email, auth?.label].filter(Boolean).join(" · ") || "Codex",
+        ...(auth?.label?.trim() ? { plan: auth.label.trim() } : {}),
         windows: limits.windows,
       },
     ],

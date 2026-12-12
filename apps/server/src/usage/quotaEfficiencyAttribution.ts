@@ -10,6 +10,8 @@ import {
   type ServerProvider,
   type ServerProviderUsageWindow,
   type ServerSettings,
+  type ThreadSpend,
+  type ThreadSpendInput,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageProviderKind,
@@ -33,6 +35,8 @@ import {
   doesQuotaWindowMatchModel,
   QUOTA_MIN_PERCENT_USED,
   resolveQuotaWindowBounds,
+  resolveSubscriptionMonthlyPriceUsd,
+  subscriptionWindowKind,
   type QuotaSnapshotIntervalSample,
   type QuotaTokenRecordInput,
   type QuotaWindowScope,
@@ -43,6 +47,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { estimateThreadSpend, type SpendMeter, type SpendSession } from "./threadSpend.ts";
 
 import type * as ServerSettingsService from "../serverSettings.ts";
 
@@ -110,7 +116,6 @@ interface LiveWindowTarget {
 
 const PROVIDER_SCOPE_PREFIX = "provider:";
 const LIMIT_SOURCE_SCOPE_PREFIX = "usageLimitSource:";
-const CODEX_CLI_SOURCE_ID = "codex-cli";
 
 const decodeIdentityFingerprint = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -270,17 +275,16 @@ function resolveTargetOwner(input: {
       liveIdentity,
       ownerAmbiguous: false,
       tokenRecordsMissing: false,
-      plan: null,
+      plan: liveProvider?.auth.label ?? null,
     };
   }
 
   const parsedLimit = parseLimitSourceScopeKey(scopeTargetKey, limitSources, settings);
+  const source = limitSources.find((candidate) => candidate.id === parsedLimit?.sourceId);
   const accountPlan =
-    parsedLimit === null
-      ? null
-      : (limitSources
-          .find((candidate) => candidate.id === parsedLimit.sourceId)
-          ?.accounts.find((acct) => acct.id === parsedLimit.accountId)?.plan ?? null);
+    source?.accounts.find((acct) => acct.id === parsedLimit?.accountId)?.plan ??
+    source?.quotaAccounts?.find((acct) => acct.id === parsedLimit?.accountId)?.plan ??
+    null;
   if (parsedLimit === null || usageProvider === null) {
     return {
       scopeTargetKey,
@@ -294,7 +298,7 @@ function resolveTargetOwner(input: {
     };
   }
 
-  if (parsedLimit.sourceId === CODEX_CLI_SOURCE_ID) {
+  if (source?.kind === "codexCli") {
     if (!hasEnabledAllowedManagedCodex(settings)) {
       return {
         scopeTargetKey,
@@ -334,7 +338,6 @@ function resolveTargetOwner(input: {
     };
   }
 
-  const source = limitSources.find((candidate) => candidate.id === parsedLimit.sourceId);
   if (source === undefined || source.kind === "http") {
     return {
       scopeTargetKey,
@@ -678,6 +681,165 @@ function lowerBound(records: readonly QuotaTokenRecordInput[], time: number) {
   }
   return lo;
 }
+
+export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadSpend")(function* (
+  input: ThreadSpendInput,
+  deps: QuotaEfficiencyAttributionDeps & { readonly sql: SqlClient.SqlClient },
+): Effect.fn.Return<ThreadSpend, UsageReadError> {
+  const nowMs = yield* Clock.currentTimeMillis;
+  // A child thread can outlive the delegation. Only include its work during this assignment.
+  const sessions = yield* deps.sql<SpendSession>`
+    SELECT p.provider_instance_id AS instanceId,
+           json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS nativeId,
+           t.created_at AS startedAt, NULL AS completedAt
+      FROM orchestration_v2_projection_threads t
+      JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = t.thread_id
+     WHERE t.thread_id = ${input.threadId}
+    UNION ALL
+    SELECT coalesce(p.provider_instance_id, s.provider_instance_id),
+           CASE WHEN s.started_at IS NOT NULL THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END,
+           coalesce(s.started_at, s.updated_at), s.completed_at
+      FROM orchestration_v2_projection_subagents s
+      LEFT JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = s.child_thread_id
+     WHERE s.thread_id = ${input.threadId}
+  `.pipe(
+    Effect.mapError(
+      (cause) =>
+        new UsageReadError({
+          reason: "scanFailed",
+          detail: "Thread usage could not be read.",
+          cause,
+        }),
+    ),
+  );
+  const empty = () => estimateThreadSpend(nowMs, input.timeZone, sessions, [], []);
+  if (!sessions.some((s) => s.nativeId)) return empty();
+  const [providers, limitSources, settings] = yield* Effect.all([
+    deps.providerRegistry.getProviders,
+    deps.usageLimitSources.current,
+    deps.serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Server settings could not be read.",
+            cause,
+          }),
+      ),
+    ),
+  ]);
+  const providersById = new Map(providers.map((p) => [p.instanceId, p]));
+  const candidates = collectLiveWindowTargets(providers, limitSources, settings, {}).flatMap(
+    (target) => {
+      const { window } = target;
+      if (
+        ("modelIds" in window && window.modelIds?.length) ||
+        ("providerIds" in window && window.providerIds?.length)
+      )
+        return [];
+      const kind = subscriptionWindowKind(window.kind, window.windowDurationMins);
+      if (!kind) return [];
+      const owner = resolveTargetOwner({
+        scopeTargetKey: target.scopeTargetKey,
+        driver: target.driver,
+        providersById,
+        limitSources,
+        settings,
+        liveIdentityOverride: target.identity,
+      });
+      if (
+        !owner.usageProvider ||
+        owner.ownerAmbiguous ||
+        owner.tokenRecordsMissing ||
+        !sessions.some((s) => s.nativeId && owner.attributedInstanceIds.includes(s.instanceId))
+      )
+        return [];
+      return [{ target, kind, owner, provider: owner.usageProvider }];
+    },
+  );
+  if (!candidates.length) return empty();
+  const started = sessions.reduce((min, s) => Math.min(min, Date.parse(s.startedAt)), nowMs);
+  const history = yield* deps.usageQuotaHistory.getHistory({
+    sinceTime: DateTime.formatIso(DateTime.makeUnsafe(started - 31 * 86_400_000)),
+    includeSnapshots: true,
+  });
+  const meters: SpendMeter[] = [];
+  let scanStart = started;
+  // A monthly and weekly cap on the same subscription are not two bills.
+  candidates.sort(
+    (a, b) =>
+      Number(b.kind === "monthly") - Number(a.kind === "monthly") ||
+      b.target.checkedAtMs - a.target.checkedAtMs,
+  );
+  for (const { target, kind, owner, provider } of candidates) {
+    const instanceIds = owner.attributedInstanceIds;
+    if (meters.some((m) => m.instanceIds.some((id) => instanceIds.includes(id)))) continue;
+    const scope = history.scopes.find(
+      (s) => s.scopeTargetKey === target.scopeTargetKey && s.driver === target.driver,
+    );
+    if (
+      !scope ||
+      (owner.liveIdentity && identitiesConflict(scope.identityFingerprint, owner.liveIdentity))
+    )
+      continue;
+    const series = history.snapshots.filter(
+      (s) =>
+        s.scopeTargetKey === scope.scopeTargetKey &&
+        s.accountScopeKey === scope.epochId &&
+        s.driver === scope.driver &&
+        s.windowId === target.window.id &&
+        subscriptionWindowKind(s.windowKind, s.windowDurationMins ?? 0) === kind,
+    );
+    if (series.length < 2) continue;
+    let first = Math.max(
+      0,
+      series.findLastIndex((s) => Date.parse(s.observedAt) < started),
+    );
+    while (
+      first > 0 &&
+      series[first - 1]!.cycleId === series[first]!.cycleId &&
+      series[first - 1]!.usedPercent === series[first]!.usedPercent
+    )
+      first--;
+    scanStart = Math.min(scanStart, Date.parse(series[first]!.observedAt));
+    meters.push({
+      provider,
+      instanceIds,
+      window: kind,
+      snapshots: series.slice(first),
+      partial: false,
+      monthlyUsd:
+        resolveSubscriptionMonthlyPriceUsd({ provider, plan: owner.plan })?.monthlyUsd ?? null,
+    });
+  }
+  if (!meters.length) return empty();
+  const attribution = yield* deps.usage.queryTokenAttribution({
+    minWindowStartMs: scanStart,
+    maxWindowEndMs: nowMs + 1,
+    providers: [...new Set(meters.map((m) => m.provider))],
+    maxStaleMs: 30_000,
+    awaitRefresh: true,
+  });
+  const identityByInstanceId = new Map(providers.map((p) => [p.instanceId, providerIdentity(p)]));
+  const eligible = meters.flatMap((meter) => {
+    if (
+      hasSharedDirConflict({
+        attributedIds: meter.instanceIds,
+        dirsByInstanceId: attribution.dirsByInstanceId,
+        identityByInstanceId,
+      })
+    )
+      return [];
+    const partial = sourcesMissingForRange(
+      meter.instanceIds,
+      attribution.sources,
+      scanStart,
+      nowMs + 1,
+    );
+    return [{ ...meter, partial }];
+  });
+  return estimateThreadSpend(nowMs, input.timeZone, sessions, eligible, attribution.records);
+});
 
 export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
   "quotaEfficiencyAttribution.readUsageQuotaHistoryWithEfficiency",

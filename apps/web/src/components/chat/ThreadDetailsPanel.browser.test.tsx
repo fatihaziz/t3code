@@ -3,6 +3,8 @@ import { minuteTick } from "@t3tools/client-runtime/clock";
 import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   AuthSourceControlWriteScope,
+  AuthDiagnosticsReadScope,
+  type ThreadSpend,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -41,6 +43,8 @@ const state = vi.hoisted(() => ({
   statusAtom: null as unknown,
   refsAtom: null as unknown,
   refreshLimits: vi.fn(),
+  spend: null as ThreadSpend | null,
+  spendRequest: vi.fn(),
 }));
 
 vi.mock(import("~/state/server"), async (original) => {
@@ -49,6 +53,10 @@ vi.mock(import("~/state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      threadSpend: ((target: unknown) => {
+        state.spendRequest(target);
+        return Atom.make(AsyncResult.success(state.spend));
+      }) as never,
       refreshProviders: { ...actual.serverEnvironment.refreshProviders, run: state.refreshLimits },
     },
   };
@@ -181,6 +189,10 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   );
   return {
     ...actual,
+    useEnvironmentScope: (environmentId, scope) => {
+      const granted = actual.useEnvironmentScope(environmentId, scope);
+      return scope === AuthDiagnosticsReadScope ? state.spend !== null : granted;
+    },
     environmentSession: {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
@@ -251,6 +263,8 @@ function setup(input: {
   draftId?: DraftId;
 }) {
   state.configLoaded = input.configLoaded ?? true;
+  state.spend = null;
+  state.spendRequest.mockClear();
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   state.refreshLimits.mockReset().mockReturnValue(Effect.succeed({ providers: [] }));
   state.workspaceRoot = input.workspaceRoot;
@@ -459,6 +473,65 @@ it("updates the draft base branch instead of checking out a previous worktree wh
   });
 });
 
+it("shows local subscription cost and quota for each thread period without charging missing data", async () => {
+  using fixture = setup({ workspaceRoot: "/work/repo", folder: "/work/repo" });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    usageUsdToIdrRate: 18900,
+    usageSubscriptionPricesUsd: { codex: 200 },
+    threadDetailsItems: {},
+  });
+  const weekly = { provider: "codex", window: "weekly", monthlyUsd: 20, percent: 8.75 } as const;
+  state.spend = {
+    total: { partial: true, shares: [weekly] },
+    today: { partial: false, shares: [] },
+    threeDays: {
+      partial: true,
+      shares: [{ provider: "claude", monthlyUsd: null, window: "monthly", percent: 0.5 }],
+    },
+    sevenDays: {
+      partial: false,
+      shares: [
+        { ...weekly, percent: 4 },
+        { provider: "claude", monthlyUsd: 100, window: "monthly", percent: 1 },
+      ],
+    },
+  };
+  await using screen = await render(
+    <>
+      <style>{stylesheet}</style>
+      <Panel fixture={fixture} />
+    </>,
+  );
+  const section = page.getByRole("region", { name: "Thread spend" });
+  await expect.element(section.getByText(/82\.688/)).toBeVisible();
+  await expect.element(section.getByText("8.75% weekly")).toBeVisible();
+  await expect.element(section.getByText("Partial")).toBeVisible();
+  expect(state.spendRequest).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: {
+      threadId: threadRef.threadId,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    },
+  });
+  await page.screenshot({
+    path: "../../../../../tmp/thread-spend.png",
+    element: section.element(),
+  });
+  await section.getByText("Today").click();
+  await expect.element(section.getByText("No recorded quota changes")).toBeVisible();
+  await section.getByText("3 days").click();
+  await expect.element(section.getByText("Price unavailable")).toBeVisible();
+  await expect.element(section.getByText("0.5% monthly")).toBeVisible();
+  await section.getByText("7 days").click();
+  await expect.element(section.getByText(/56\.700/)).toBeVisible();
+  await expect.element(section.getByText("1% monthly")).toBeVisible();
+  await section.getByText("Total").click();
+  await expect.element(section.getByText(/82\.688/)).toBeVisible();
+  await screen.rerender(<Panel fixture={fixture} draftId={DraftId.make("draft")} />);
+  await expect.element(section).not.toBeInTheDocument();
+});
+
 it("loads the permitted local CLI on first open and keeps selected Codex accounts separate", async () => {
   const checkedAt = "2030-12-07T08:00:00Z";
   using clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(checkedAt));
@@ -570,6 +643,7 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   const card = page.getByRole("dialog", { name: "Thread details" });
   await expect.element(card.getByRole("combobox", { name: /^Branch:/ })).toBeVisible();
   await expect.element(card.getByText("Context", { exact: true })).toBeVisible();
+  expect(state.spendRequest).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(state.refreshLimits).toHaveBeenCalledOnce());
   expect(state.refreshLimits.mock.calls[0]?.[1]).toEqual({
     environmentId: threadRef.environmentId,

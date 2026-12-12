@@ -626,6 +626,15 @@ export interface SubscriptionWindowCost {
   readonly spentIdr: number;
 }
 
+export function subscriptionWindowKind(
+  kind: string | null | undefined,
+  durationMins = 0,
+): "monthly" | "weekly" | null {
+  if (kind === "monthly" || durationMins >= SUBSCRIPTION_MONTHLY_MIN_MINUTES) return "monthly";
+  if (kind === "weekly" || durationMins >= SUBSCRIPTION_WEEKLY_MIN_MINUTES) return "weekly";
+  return null;
+}
+
 /**
  * Prorates a flat monthly subscription over the quota window that percentUsed belongs to.
  * A window shorter than 5 days is a burst cap inside the paid cycle, not an extra charge, so it
@@ -646,15 +655,8 @@ export function computeSubscriptionWindowCost(input: {
     typeof input.windowDurationMins === "number" && Number.isFinite(input.windowDurationMins)
       ? input.windowDurationMins
       : 0;
-  const isMonthly =
-    input.windowKind === "monthly" || durationMins >= SUBSCRIPTION_MONTHLY_MIN_MINUTES;
-  const isWeekly =
-    !isMonthly &&
-    (input.windowKind === "weekly" ||
-      (durationMins >= SUBSCRIPTION_WEEKLY_MIN_MINUTES &&
-        durationMins < SUBSCRIPTION_MONTHLY_MIN_MINUTES));
-  if (!isMonthly && !isWeekly) return null;
-  const periodKind = isMonthly ? "monthly" : "weekly";
+  const periodKind = subscriptionWindowKind(input.windowKind, durationMins);
+  if (!periodKind) return null;
   const windowBudgetUsd = periodKind === "monthly" ? input.monthlyUsd : input.monthlyUsd / 4;
   const costUsdAtScale =
     input.scale === "per_100_percent" ? windowBudgetUsd : windowBudgetUsd / 100;
