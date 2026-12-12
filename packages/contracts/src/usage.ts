@@ -377,6 +377,8 @@ export const UsageQuotaHistoryInput = Schema.Struct({
   scopeTargetKey: Schema.optional(TrimmedNonEmptyString),
   driver: Schema.optional(ProviderDriverKind),
   includeSnapshots: Schema.optional(Schema.Boolean),
+  /** Opt in to all observed comparisons. Local calendar dates use this zone (UTC if invalid). */
+  comparisonTimeZone: Schema.optional(Schema.String),
   includeTokenEfficiency: Schema.optional(Schema.Boolean),
   includeModelEfficiencies: Schema.optional(Schema.Boolean),
 });
@@ -428,6 +430,30 @@ export const UsageQuotaCycle = Schema.Struct({
 });
 export type UsageQuotaCycle = typeof UsageQuotaCycle.Type;
 
+export const UsageQuotaPeriod = Schema.Struct({
+  scopeTargetKey: TrimmedNonEmptyString,
+  accountScopeKey: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  windowId: TrimmedNonEmptyString,
+  period: Schema.Literals(["5h", "12h", "daily", "weekly"]),
+  startedAt: IsoDateTime,
+  endedAt: IsoDateTime,
+  /** Measured percentage points of this meter, or null without comparable samples. */
+  usedPercent: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  partial: Schema.Boolean,
+  // An observed delta can be fractional or span multiple resets of a short meter.
+  tokenEfficiency: Schema.optional(
+    Schema.Union([
+      Schema.Struct({
+        ...QuotaTokenEfficiencyEstimate.fields,
+        percentUsed: Schema.Finite.check(Schema.isGreaterThan(0)),
+      }),
+      QuotaTokenEfficiencyUnavailable,
+    ]),
+  ),
+});
+export type UsageQuotaPeriod = typeof UsageQuotaPeriod.Type;
+
 export const UsageQuotaHistoryScope = Schema.Struct({
   sourceKind: UsageQuotaSourceKind,
   scopeTargetKey: TrimmedNonEmptyString,
@@ -447,6 +473,7 @@ export const UsageQuotaHistory = Schema.Struct({
   generatedAt: IsoDateTime,
   scopes: ForwardCompatibleArray(UsageQuotaHistoryScope),
   cycles: ForwardCompatibleArray(UsageQuotaCycle),
+  comparisonUsage: Schema.optional(ForwardCompatibleArray(UsageQuotaPeriod)),
   snapshots: ForwardCompatibleArray(UsageQuotaSnapshotPoint),
   windowEfficiencies: Schema.optional(ForwardCompatibleArray(UsageQuotaWindowEfficiency)),
   modelEfficiencies: Schema.optional(ForwardCompatibleArray(UsageQuotaModelEfficiency)),

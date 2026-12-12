@@ -8,6 +8,7 @@ import {
   type UsageLimitSourceSnapshot,
   type UsageQuotaCycle,
   type UsageQuotaCycleCompleteness,
+  type UsageQuotaPeriod,
   type UsageQuotaHistory,
   type UsageQuotaHistoryInput,
   type UsageQuotaHistoryScope,
@@ -88,6 +89,162 @@ interface SnapshotRow {
   readonly window_duration_mins: number | null;
   readonly observed_at: string;
   readonly cycle_id: number;
+}
+
+interface ObservedInterval {
+  readonly start: number;
+  end: number;
+}
+
+// Internal coverage for token attribution; only aggregate periods go on the wire.
+type HistoryWithIntervals = UsageQuotaHistory & {
+  readonly comparisonIntervals?: ReadonlyMap<UsageQuotaPeriod, readonly ObservedInterval[]>;
+};
+
+const WEEK_MS = 7 * DAY_MS;
+
+function comparisonChanges(
+  nowMs: number,
+  timeZone: string,
+  cycles: readonly UsageQuotaCycle[],
+  epochs: ReadonlyMap<string, EpochRow>,
+  snapshots: readonly SnapshotRow[],
+) {
+  const zone = Option.getOrElse(DateTime.zoneMakeNamed(timeZone), () => DateTime.zoneMakeOffset(0));
+  const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), zone);
+  const days = Array.from({ length: 7 }, (_, i) =>
+    DateTime.toEpochMillis(DateTime.startOf(DateTime.subtract(now, { days: 6 - i }), "day")),
+  );
+  const rolling = (hours: number) =>
+    Array.from({ length: 7 }, (_, i) => nowMs - (7 - i) * hours * 3_600_000);
+  const five = rolling(5);
+  const twelve = rolling(12);
+  const comparisonIntervals = new Map<UsageQuotaPeriod, ObservedInterval[]>();
+
+  function meter(cycle: UsageQuotaCycle) {
+    const { scopeTargetKey, accountScopeKey, driver, windowId } = cycle;
+    const reset = parseIsoMs(cycle.resetsAt);
+    const anchored =
+      cycle.windowKind === "weekly" && reset !== null && reset > nowMs && reset <= nowMs + WEEK_MS;
+    const weekStart = anchored ? reset - WEEK_MS : nowMs - WEEK_MS;
+    const group = (period: UsageQuotaPeriod["period"], starts: number[], open = false) => ({
+      cursor: 0,
+      buckets: starts.map((start, i) => ({
+        period,
+        start,
+        end: starts[i + 1] ?? nowMs,
+        partial: open && i === starts.length - 1,
+        usedPercent: 0,
+        spans: [] as ObservedInterval[],
+      })),
+    });
+    const groups = [
+      group("5h", five),
+      group("12h", twelve),
+      group("daily", days, true),
+      group("weekly", [weekStart - WEEK_MS, weekStart], anchored),
+    ];
+
+    let prev: SnapshotRow | undefined;
+    let start = 0;
+    const add = (row: SnapshotRow) => {
+      if (
+        row.driver !== driver ||
+        row.scope_target_key !== scopeTargetKey ||
+        row.account_scope_key !== accountScopeKey ||
+        row.window_id !== windowId ||
+        row.source_kind !== cycle.sourceKind ||
+        row.window_kind !== cycle.windowKind ||
+        (row.resets_at !== null && row.observed_at > row.resets_at)
+      ) {
+        prev = undefined;
+        return;
+      }
+      const end = Date.parse(row.observed_at);
+      if (
+        prev &&
+        prev.cycle_id === row.cycle_id &&
+        (prev.resets_at === null ||
+          (row.observed_at <= prev.resets_at &&
+            (prev.used_percent === 0 ||
+              row.resets_at === null ||
+              Math.abs(Date.parse(prev.resets_at) - Date.parse(row.resets_at)) <= RESET_JITTER_MS)))
+      ) {
+        const delta = row.used_percent - prev.used_percent;
+        for (const series of groups) {
+          while (end > series.buckets[series.cursor]!.end) series.cursor++;
+          const bucket = series.buckets[series.cursor]!;
+          // A pair straddling a boundary cannot be split without extrapolating.
+          if (start < bucket.start) continue;
+          if (delta < 0 || start === end) {
+            bucket.partial = true;
+            continue;
+          }
+          bucket.usedPercent += delta;
+          const last = bucket.spans.at(-1);
+          if (last?.end === start) last.end = end;
+          else bucket.spans.push({ start, end });
+        }
+        // A downward correction followed by a rebound isn't fresh consumption.
+        if (delta < 0) return;
+      }
+      prev = row;
+      start = end;
+    };
+    const finish = () => {
+      for (const { buckets } of groups) {
+        for (const { period, start, end, usedPercent, partial, spans } of buckets) {
+          comparisonIntervals.set(
+            {
+              scopeTargetKey,
+              accountScopeKey,
+              driver,
+              windowId,
+              period,
+              startedAt: formatIsoMs(start),
+              endedAt: formatIsoMs(end),
+              usedPercent: spans.length ? usedPercent : null,
+              partial:
+                partial || spans.length !== 1 || spans[0]!.start !== start || spans[0]!.end !== end,
+            },
+            spans,
+          );
+        }
+      }
+    };
+    return { add, finish };
+  }
+
+  const active = new Map<string, ReturnType<typeof meter>>();
+  const key = (c: UsageQuotaCycle) =>
+    JSON.stringify([
+      c.sourceKind,
+      c.scopeTargetKey,
+      c.accountScopeKey,
+      c.driver,
+      c.windowId,
+      c.windowKind,
+    ]);
+  for (const cycle of cycles) {
+    if (
+      cycle.closedAt === null &&
+      epochs.get(cycle.scopeTargetKey)?.epoch_id === cycle.accountScopeKey
+    ) {
+      active.set(key(cycle), meter(cycle));
+    }
+  }
+  const byCycle = new Map<number, ReturnType<typeof meter>>();
+  for (const cycle of cycles) {
+    const series = active.get(key(cycle));
+    if (series) byCycle.set(cycle.id, series);
+  }
+  const since = formatIsoMs(nowMs - 2 * WEEK_MS);
+  const until = formatIsoMs(nowMs);
+  for (const row of snapshots) {
+    if (row.observed_at >= since && row.observed_at <= until) byCycle.get(row.cycle_id)?.add(row);
+  }
+  for (const series of active.values()) series.finish();
+  return { comparisonUsage: [...comparisonIntervals.keys()], comparisonIntervals };
 }
 
 const decodeIdentityFields = Schema.decodeUnknownOption(
@@ -260,7 +417,7 @@ export class UsageQuotaHistoryService extends Context.Service<
     readonly purgeScope: (scopeTargetKey: string) => Effect.Effect<void>;
     readonly getHistory: (
       input?: UsageQuotaHistoryInput,
-    ) => Effect.Effect<UsageQuotaHistory, UsageReadError>;
+    ) => Effect.Effect<HistoryWithIntervals, UsageReadError>;
   }
 >()("t3/usage/UsageQuotaHistoryService") {}
 
@@ -894,6 +1051,7 @@ const make = Effect.gen(function* () {
     const scopeTargetKey = input.scopeTargetKey ?? null;
     const driver = input.driver ?? null;
     const includeSnapshots = input.includeSnapshots !== false;
+    const zone = input.comparisonTimeZone;
 
     const minRows = yield* sql<{ readonly tracking_since: string | null }>`
       SELECT MIN(started_at) AS tracking_since
@@ -945,7 +1103,20 @@ const make = Effect.gen(function* () {
       ),
     );
 
-    const snapshotRows = includeSnapshots
+    // Use the cycle/time index even when snapshot retention is unlimited.
+    const comparisonSince = formatIsoMs(nowMs - 2 * WEEK_MS);
+    const comparisonFilter =
+      !includeSnapshots && zone !== undefined
+        ? sql`AND cycle_id IN (
+              SELECT c.id FROM usage_quota_cycles c
+              JOIN usage_account_epochs e ON e.scope_target_key = c.scope_target_key
+                AND e.epoch_id = c.account_scope_key
+              WHERE c.last_observed_at >= ${comparisonSince}
+            )
+            AND observed_at BETWEEN ${comparisonSince} AND ${formatIsoMs(nowMs)}`
+        : sql``;
+    const readSnapshots = includeSnapshots || zone !== undefined;
+    const snapshotRows = readSnapshots
       ? yield* sql<SnapshotRow>`
           SELECT *
           FROM usage_quota_snapshots
@@ -953,6 +1124,7 @@ const make = Effect.gen(function* () {
             AND (${driver} IS NULL OR driver = ${driver})
             AND (${sinceIso} IS NULL OR observed_at >= ${sinceIso})
             AND (${untilIso} IS NULL OR observed_at <= ${untilIso})
+            ${comparisonFilter}
           ORDER BY observed_at ASC, id ASC
         `.pipe(
           Effect.mapError(
@@ -999,7 +1171,8 @@ const make = Effect.gen(function* () {
       };
     });
 
-    const snapshots: UsageQuotaSnapshotPoint[] = snapshotRows.map((row) => ({
+    const publicRows = includeSnapshots ? snapshotRows : [];
+    const snapshots: UsageQuotaSnapshotPoint[] = publicRows.map((row) => ({
       id: row.id,
       environmentId: row.environment_id,
       sourceKind: row.source_kind,
@@ -1069,6 +1242,7 @@ const make = Effect.gen(function* () {
       scopes,
       cycles,
       snapshots,
+      ...(zone === undefined ? {} : comparisonChanges(nowMs, zone, cycles, epochMap, snapshotRows)),
     } satisfies UsageQuotaHistory;
   });
 

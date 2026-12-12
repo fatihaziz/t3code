@@ -308,6 +308,12 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
 }
 
 export interface LimitAccount {
+  /** Keep the exact reports merged into this account so history never has to guess by email. */
+  readonly historySources?: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly environmentLabel: string;
+    readonly scopeTargetKey: string;
+  }>;
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
@@ -430,6 +436,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const displayName = previous.displayName ?? next.displayName;
     accounts.set(key, {
       ...previous,
+      historySources: [...(previous.historySources ?? []), ...(next.historySources ?? [])],
       displayName:
         hubEmail &&
         displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
@@ -456,6 +463,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
+        historySources: [
+          {
+            environmentId,
+            environmentLabel: label,
+            scopeTargetKey: `provider:${provider.instanceId}`,
+          },
+        ],
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
@@ -482,6 +496,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
         merge(hubRowKey(resolveKey, environmentId, source, account), {
+          historySources: [
+            {
+              environmentId,
+              environmentLabel: presentation.entry.target.label,
+              scopeTargetKey: `usageLimitSource:${source.id}:${account.id}`,
+            },
+          ],
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),

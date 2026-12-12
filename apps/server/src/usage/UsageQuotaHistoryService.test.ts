@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   UsageLimitSourceId,
+  UsageQuotaHistory,
   type ServerProvider,
   type ServerSettings as ServerSettingsContract,
 } from "@t3tools/contracts";
@@ -18,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -28,7 +30,10 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageQuotaHistoryService from "./UsageQuotaHistoryService.ts";
+import { readUsageQuotaHistoryWithEfficiency } from "./quotaEfficiencyAttribution.ts";
 import { providerScopeTargetKey } from "./usageCachePurge.ts";
+
+const decodeHistory = Schema.decodeEffect(UsageQuotaHistory);
 
 function makeMemoryLayer(settings: Parameters<typeof ServerSettings.layerTest>[0] = {}) {
   const baseLayer = Layer.mergeAll(Sqlite.layerMemory, ServerSettings.layerTest(settings));
@@ -110,6 +115,223 @@ function makeProviderSnapshot(input: {
 }
 
 describe("Migration 135_UsageQuotaSnapshots & UsageQuotaHistoryService", () => {
+  it.effect(
+    "bounds rolling, local calendar and reset-aligned observations to the active epoch",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-03-11T15:00:00Z"));
+        const service = yield* UsageQuotaHistoryService.UsageQuotaHistoryService;
+        const scopeTargetKey = providerScopeTargetKey("test");
+        for (const [observedAt, usedPercent] of [
+          ["2026-03-05T06:00:00Z", 10],
+          ["2026-03-05T07:00:00Z", 90],
+          ["2026-03-06T06:00:00Z", 30],
+          ["2026-03-08T05:00:00Z", 42],
+          ["2026-03-09T04:00:00Z", 42],
+          ["2026-03-09T22:00:00Z", 47],
+          ["2026-03-09T23:00:00Z", 45],
+          ["2026-03-10T00:00:00Z", 48],
+          ["2026-03-10T10:00:00Z", 50],
+          ["2026-03-10T11:55:00Z", 52],
+          ["2026-03-10T12:05:00Z", 1],
+          ["2026-03-10T13:00:00Z", 4],
+          ["2026-03-11T12:00:00Z", 9],
+          ["2026-03-11T16:00:00Z", 15],
+        ] as const) {
+          yield* service.recordWindowSample({
+            sourceKind: "provider",
+            scopeTargetKey,
+            driver: ProviderDriverKind.make("codex"),
+            identity: {
+              email: observedAt.startsWith("2026-03-05") ? "old@test.dev" : "new@test.dev",
+            },
+            observedAt,
+            window: {
+              kind: "weekly",
+              id: "secondary",
+              label: "Weekly",
+              usedPercent,
+              resetsAt:
+                observedAt < "2026-03-10T12:00:00Z"
+                  ? "2026-03-10T12:00:00Z"
+                  : "2026-03-17T12:00:00Z",
+            },
+          });
+        }
+        const history = yield* service.getHistory({
+          comparisonTimeZone: "America/New_York",
+          includeSnapshots: false,
+        });
+        assert.deepStrictEqual(history.snapshots, []);
+        assert.strictEqual(history.comparisonUsage?.length, 23);
+        const daily = history.comparisonUsage?.filter((d) => d.period === "daily");
+        assert.deepStrictEqual(
+          daily?.map((d) => d.usedPercent),
+          [null, null, null, 0, 6, 5, null],
+        );
+        const dst = daily?.[3];
+        assert.strictEqual(dst?.startedAt, "2026-03-08T05:00:00.000Z");
+        assert.strictEqual(dst?.endedAt, "2026-03-09T04:00:00.000Z");
+        assert.isFalse(dst?.partial);
+        assert.isTrue(daily?.[5]?.partial);
+        const weeks = history.comparisonUsage?.filter((d) => d.period === "weekly");
+        assert.deepStrictEqual(
+          weeks?.map((w) => w.usedPercent),
+          [22, 8],
+        );
+        assert.strictEqual(weeks?.[0]?.endedAt, "2026-03-10T12:00:00.000Z");
+        assert.strictEqual(weeks?.[1]?.startedAt, weeks?.[0]?.endedAt);
+        assert.strictEqual(weeks?.[1]?.endedAt, history.generatedAt);
+        for (const period of ["5h", "12h"] as const) {
+          const rows = history.comparisonUsage!.filter((row) => row.period === period);
+          assert.strictEqual(rows.length, 7);
+          assert.strictEqual(rows.at(-1)?.endedAt, history.generatedAt);
+          assert.strictEqual(rows.at(-1)?.usedPercent, null);
+          for (const [i, row] of rows.entries()) {
+            assert.strictEqual(
+              Date.parse(row.endedAt) - Date.parse(row.startedAt),
+              (period === "5h" ? 5 : 12) * 3_600_000,
+            );
+            if (i > 0) assert.strictEqual(row.startedAt, rows[i - 1]?.endedAt);
+          }
+        }
+        const fallback = yield* service.getHistory({ comparisonTimeZone: "Bad/Zone" });
+        assert.strictEqual(
+          fallback.comparisonUsage?.filter((d) => d.period === "daily").at(-1)?.startedAt,
+          "2026-03-11T00:00:00.000Z",
+        );
+      }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "measures short-only yield without billing gaps, other instances or unobserved edges",
+    () =>
+      Effect.gen(function* () {
+        const usageQuotaHistory = yield* UsageQuotaHistoryService.UsageQuotaHistoryService;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const id = ProviderInstanceId.make("short");
+        const iso = (time: string) => `2026-03-11T${time}:00.000Z`;
+        yield* TestClock.setTime(Date.parse(iso("12:00")));
+        for (const [at, reset, usedPercent] of [
+          ["00:00", "05:00", 0],
+          ["04:58", "05:00", 90],
+          ["05:02", "10:00", 0],
+          ["09:58", "10:00", 90],
+          ["10:02", "15:00", 0],
+          ["11:58", "15:00", 0.5],
+        ] as const) {
+          yield* usageQuotaHistory.recordWindowSample({
+            sourceKind: "provider",
+            driver: ProviderDriverKind.make("codex"),
+            scopeTargetKey: providerScopeTargetKey(id),
+            observedAt: iso(at),
+            window: {
+              id: "short",
+              kind: "session",
+              label: "5h",
+              windowDurationMins: 300,
+              resetsAt: iso(reset),
+              usedPercent,
+            },
+          });
+        }
+        const record = (time: string, instance = id) => ({
+          instanceIds: [instance],
+          provider: "codex" as const,
+          sourceDir: "/short",
+          timestampMs: Date.parse(iso(time)),
+          model: "gpt-5.3-codex",
+          tokens: 100,
+        });
+        const history = yield* readUsageQuotaHistoryWithEfficiency(
+          {
+            comparisonTimeZone: "UTC",
+            includeSnapshots: false,
+            includeTokenEfficiency: true,
+          },
+          {
+            usageQuotaHistory,
+            serverSettings,
+            providerRegistry: {
+              getProviders: Effect.succeed([
+                makeProviderSnapshot({
+                  instanceId: id,
+                  driver: "codex",
+                  windowId: "short",
+                  usedPercent: 0.5,
+                  checkedAt: iso("11:58"),
+                  resetsAt: iso("15:00"),
+                  windowDurationMins: 300,
+                }),
+              ]),
+            },
+            usageLimitSources: { current: Effect.succeed([]) },
+            usage: {
+              queryTokenAttribution: () =>
+                Effect.succeed({
+                  records: [
+                    record("11:00"),
+                    record("11:00", ProviderInstanceId.make("other")),
+                    record("10:02"),
+                    record("09:58"),
+                    record("05:00"),
+                    record("05:02"),
+                    record("00:00"),
+                  ],
+                  sources: [
+                    {
+                      provider: "codex" as const,
+                      instanceIds: [id],
+                      dir: "/short",
+                      status: "partial" as const,
+                      refreshing: false,
+                      scannedFiles: 1,
+                      malformedRecords: [Date.parse(iso("05:00"))],
+                    },
+                  ],
+                  dirsByInstanceId: new Map([[id, ["/short"]]]),
+                }),
+            },
+          },
+        );
+        const rows = (yield* decodeHistory(history)).comparisonUsage!;
+        assert.strictEqual(rows.length, 23);
+        const latest = rows.filter((r) => r.period === "5h").at(-1);
+        assert.deepStrictEqual(latest?.tokenEfficiency, {
+          kind: "estimate",
+          percentUsed: 0.5,
+          tokens: 200,
+          tokensPerPercent: 400,
+          windowStart: iso("10:02"),
+          windowEnd: iso("11:58"),
+        });
+        const week = rows.at(-1);
+        assert.strictEqual(week?.startedAt, "2026-03-04T12:00:00.000Z");
+        assert.isTrue(week?.partial);
+        assert.strictEqual(week?.usedPercent, 180.5);
+        assert.deepStrictEqual(week?.tokenEfficiency, {
+          kind: "estimate",
+          percentUsed: 180.5,
+          tokens: 400,
+          tokensPerPercent: 400 / 180.5,
+          windowStart: iso("00:00"),
+          windowEnd: iso("11:58"),
+        });
+      }).pipe(
+        Effect.provide(
+          makeMemoryLayer({
+            providerInstances: {
+              [ProviderInstanceId.make("short")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                usageAccess: "allowed",
+              },
+            },
+          }),
+        ),
+      ),
+  );
+
   it.effect("applies 135_UsageQuotaSnapshots cleanly right after 134_PendingGuestConnections", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

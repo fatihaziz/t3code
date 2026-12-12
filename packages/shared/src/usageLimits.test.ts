@@ -455,6 +455,19 @@ describe("pools", () => {
       "env-a:hub:x.json",
     ]);
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(8);
+    expect(
+      accounts.map((account) =>
+        account.historySources?.map((source) => [source.environmentId, source.scopeTargetKey]),
+      ),
+    ).toEqual([
+      [["env-a", "provider:business"]],
+      [
+        ["env-a", "provider:personal"],
+        ["env-b", "provider:personal"],
+        ["env-a", "usageLimitSource:hub:plus.json"],
+      ],
+      [["env-a", "usageLimitSource:hub:x.json"]],
+    ]);
     const withoutEmail = (id: string, workspaceId: string) => {
       const { email: _email, ...account } = hubAccount(id, workspaceId);
       return account;

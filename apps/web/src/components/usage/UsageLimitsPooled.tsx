@@ -40,7 +40,6 @@ import {
 } from "lucide-react";
 import {
   createContext,
-  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -64,6 +63,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { OpenAI } from "../Icons";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { UsageDeltaBadge } from "./UsageCompareBar";
+import { QuotaYieldPanels, type QuotaScopeTarget } from "./UsageQuotaYield";
 import {
   CycleEfficiencySparkline,
   QuotaTokenEfficiencyComparisonReadout,
@@ -693,14 +693,6 @@ function PoolBar({
   );
 }
 
-interface QuotaScopeTarget {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
-  readonly scopeTargetKey: string;
-  readonly accountLabel: string;
-  readonly windowId: string;
-}
-
 interface AccountCycleSeries {
   readonly key: string;
   readonly environmentId: EnvironmentId;
@@ -715,83 +707,19 @@ interface AccountCycleSeries {
   readonly liveWindowEfficiency: UsageQuotaWindowEfficiency | null;
 }
 
-function resolveMemberQuotaTargets(
-  presentations: Parameters<typeof collectLimitAccounts>[0],
-  member: LimitPoolMember,
-): readonly QuotaScopeTarget[] {
-  const targets: QuotaScopeTarget[] = [];
-  const seen = new Set<string>();
-  const account = member.account;
-  const accountEmail = account.email?.trim().toLowerCase();
-  const accountFingerprint = account.limits.credentialFingerprint;
-  const displayName =
-    account.displayName ??
-    account.email ??
-    providerClients.get(account.driver)?.label ??
-    String(account.driver);
-
-  const addTarget = (target: QuotaScopeTarget) => {
-    const id = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
-    if (seen.has(id)) return;
-    seen.add(id);
-    targets.push(target);
-  };
-
-  for (const [environmentId, presentation] of presentations) {
-    const envLabel = presentation.entry.target.label;
-    for (const provider of presentation.serverConfig?.providers ?? []) {
-      if (provider.driver !== account.driver) continue;
-      const keyMatch = account.key === `${environmentId}:${provider.instanceId}`;
-      const redeemMatch =
-        account.redeem !== null &&
-        account.redeem.environmentId === environmentId &&
-        "instanceId" in account.redeem.input &&
-        account.redeem.input.instanceId === provider.instanceId;
-      const emailMatch =
-        accountEmail !== undefined && provider.auth.email?.trim().toLowerCase() === accountEmail;
-      const fpMatch =
-        accountFingerprint !== undefined &&
-        provider.usageLimits?.credentialFingerprint === accountFingerprint;
-      if (keyMatch || redeemMatch || emailMatch || fpMatch) {
-        addTarget({
-          environmentId,
-          environmentLabel: envLabel,
-          scopeTargetKey: `provider:${provider.instanceId}`,
-          accountLabel: provider.auth.email ?? provider.displayName ?? displayName,
-          windowId: member.window.id,
-        });
-      }
-    }
-
-    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      for (const sourceAccount of source.accounts) {
-        if (sourceAccount.driver !== account.driver) continue;
-        const emailMatch =
-          accountEmail !== undefined && sourceAccount.email?.trim().toLowerCase() === accountEmail;
-        const fpMatch =
-          accountFingerprint !== undefined &&
-          sourceAccount.usageLimits.credentialFingerprint === accountFingerprint;
-        const redeemMatch =
-          account.redeem !== null &&
-          account.redeem.environmentId === environmentId &&
-          "sourceId" in account.redeem.input &&
-          account.redeem.input.sourceId === source.id &&
-          account.redeem.input.accountId === sourceAccount.id;
-        const keySuffixMatch = account.key.endsWith(`:${sourceAccount.id}`);
-        if (redeemMatch || emailMatch || fpMatch || keySuffixMatch) {
-          addTarget({
-            environmentId,
-            environmentLabel: envLabel,
-            scopeTargetKey: `usageLimitSource:${source.id}:${sourceAccount.id}`,
-            accountLabel: sourceAccount.email ?? displayName,
-            windowId: member.window.id,
-          });
-        }
-      }
-    }
-  }
-
-  return targets;
+function resolveMemberQuotaTargets({
+  account,
+  window,
+}: LimitPoolMember): readonly QuotaScopeTarget[] {
+  return (account.historySources ?? []).map((source) => ({
+    ...source,
+    driver: account.driver,
+    accountKey: account.key,
+    accountLabel: account.email ?? account.displayName ?? String(account.driver),
+    windowId: window.id,
+    windowLabel: window.label,
+    windowKind: window.kind,
+  }));
 }
 
 function resolveAccountCycleSeries(
@@ -905,12 +833,7 @@ function resolveWindowCardComparison(
           ...(prevCycle === undefined
             ? {}
             : {
-                previousContext: {
-                  scopeTargetKey: prevCycle.scopeTargetKey,
-                  accountScopeKey: prevCycle.accountScopeKey,
-                  driver: prevCycle.driver,
-                  windowId: prevCycle.windowId,
-                },
+                previousContext: prevCycle,
                 previousClosed: prevCycle.closedAt !== null,
                 previousCompleteness: prevCycle.completeness,
               }),
@@ -964,25 +887,21 @@ function resolveCycleComparison(
   const prevEfficiency = prevClosedCycle ? resolveCycleEfficiency(prevClosedCycle, null) : null;
   return compareQuotaTokenEfficiency(cycleEfficiency, prevEfficiency, {
     partial: cycle.closedAt === null,
-    currentContext: {
-      scopeTargetKey: cycle.scopeTargetKey,
-      accountScopeKey: cycle.accountScopeKey,
-      driver: cycle.driver,
-      windowId: cycle.windowId,
-    },
+    currentContext: cycle,
     ...(prevClosedCycle === undefined
       ? {}
       : {
-          previousContext: {
-            scopeTargetKey: prevClosedCycle.scopeTargetKey,
-            accountScopeKey: prevClosedCycle.accountScopeKey,
-            driver: prevClosedCycle.driver,
-            windowId: prevClosedCycle.windowId,
-          },
+          previousContext: prevClosedCycle,
           previousClosed: prevClosedCycle.closedAt !== null,
           previousCompleteness: prevClosedCycle.completeness,
         }),
   });
+}
+
+function targetKey(
+  target: Pick<QuotaScopeTarget, "environmentId" | "scopeTargetKey" | "windowId">,
+) {
+  return `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
 }
 
 function WindowTokenEfficiencySection({
@@ -994,79 +913,34 @@ function WindowTokenEfficiencySection({
   readonly targets: readonly QuotaScopeTarget[];
   readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
 }) {
-  const uniqueTargets: QuotaScopeTarget[] = [];
-  const seenTargets = new Set<string>();
-  for (const target of targets) {
-    const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
-    if (seenTargets.has(key)) continue;
-    seenTargets.add(key);
-    uniqueTargets.push(target);
-  }
-  const resolved = selectWindowTokenEfficiencies(uniqueTargets, quotaHistoryByEnvironment);
+  const resolved = selectWindowTokenEfficiencies(targets, quotaHistoryByEnvironment);
   const isTrackedWindow = window.kind === "session" || window.kind === "weekly";
-  if (uniqueTargets.length === 0 || (!isTrackedWindow && resolved.length === 0)) {
+  if (targets.length === 0 || (!isTrackedWindow && resolved.length === 0)) {
     return null;
   }
-  const resolvedByKey = new Map(
-    resolved.map((item) => [
-      `${item.environmentId}\0${item.scopeTargetKey}\0${item.windowId}`,
-      item,
-    ]),
-  );
+  const resolvedByKey = new Map(resolved.map((item) => [targetKey(item), item]));
   const fallback = fallbackWindowEfficiency(window);
-  if (uniqueTargets.length === 1) {
-    const target = uniqueTargets[0]!;
-    const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
-    const match = resolvedByKey.get(key);
-    const history = quotaHistoryByEnvironment.get(target.environmentId)?.history ?? null;
-    const pending = quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true;
-    const cardComparison = match ? resolveWindowCardComparison(match, history) : null;
-    return (
-      <div
-        data-slot="quota-efficiency"
-        className="flex flex-col gap-1 border-t border-border/40 pt-2.5 md:col-span-2"
-      >
-        {match ? (
-          <>
-            <QuotaTokenEfficiencyReadout
-              efficiency={match.entry.tokenEfficiency}
-              isSoFar={match.entry.tokenEfficiency.kind === "estimate"}
-              provider={match.entry.driver}
-              plan={match.entry.plan}
-              windowKind={match.entry.windowKind}
-              windowDurationMins={match.entry.windowDurationMins}
-            />
-            {cardComparison ? (
-              <QuotaTokenEfficiencyComparisonReadout comparison={cardComparison} />
-            ) : null}
-          </>
-        ) : pending ? (
-          <WindowTokenEfficiencyLoading />
-        ) : (
-          <QuotaTokenEfficiencyReadout efficiency={fallback} />
-        )}
-      </div>
-    );
-  }
-  const distinctEnvs = new Set(uniqueTargets.map((target) => target.environmentId)).size > 1;
+  const distinctEnvs = new Set(targets.map((target) => target.environmentId)).size > 1;
   return (
     <div
       data-slot="quota-efficiency"
       className="flex flex-col gap-1.5 border-t border-border/40 pt-2.5 md:col-span-2"
     >
-      {uniqueTargets.map((target) => {
-        const key = `${target.environmentId}\0${target.scopeTargetKey}\0${target.windowId}`;
+      {targets.map((target) => {
+        const key = targetKey(target);
         const match = resolvedByKey.get(key);
-        const history = quotaHistoryByEnvironment.get(target.environmentId)?.history ?? null;
-        const pending = quotaHistoryByEnvironment.get(target.environmentId)?.isPending === true;
+        const status = quotaHistoryByEnvironment.get(target.environmentId);
+        const accountLabel = targets.length > 1 ? target.accountLabel : undefined;
         const environmentLabel = distinctEnvs ? target.environmentLabel : undefined;
         if (!match && !isTrackedWindow) return null;
-        const cardComparison = match ? resolveWindowCardComparison(match, history) : null;
+        const cardComparison = match
+          ? resolveWindowCardComparison(match, status?.history ?? null)
+          : null;
         return match ? (
           <div key={key} className="flex flex-col gap-1">
             <QuotaTokenEfficiencyReadout
               efficiency={match.entry.tokenEfficiency}
-              accountLabel={target.accountLabel}
+              accountLabel={accountLabel}
               environmentLabel={environmentLabel}
               isSoFar={match.entry.tokenEfficiency.kind === "estimate"}
               provider={match.entry.driver}
@@ -1078,23 +952,35 @@ function WindowTokenEfficiencySection({
               <QuotaTokenEfficiencyComparisonReadout comparison={cardComparison} />
             ) : null}
           </div>
-        ) : pending ? (
+        ) : status?.isPending ? (
           <WindowTokenEfficiencyLoading
             key={key}
-            accountLabel={target.accountLabel}
+            accountLabel={accountLabel}
             environmentLabel={environmentLabel}
           />
         ) : (
           <QuotaTokenEfficiencyReadout
             key={key}
             efficiency={fallback}
-            accountLabel={target.accountLabel}
+            accountLabel={accountLabel}
             environmentLabel={environmentLabel}
           />
         );
       })}
     </div>
   );
+}
+
+function previousClosedCycles(cycles: readonly UsageQuotaCycle[]) {
+  const result: (UsageQuotaCycle | undefined)[] = [];
+  result.length = cycles.length;
+  let previous: UsageQuotaCycle | undefined;
+  for (let index = cycles.length - 1; index >= 0; index--) {
+    result[index] = previous;
+    const cycle = cycles[index]!;
+    if (cycle.closedAt !== null) previous = cycle;
+  }
+  return result;
 }
 
 function CycleHistoryDisclosure({
@@ -1159,9 +1045,7 @@ function CycleHistoryDisclosure({
               </p>
             ) : (
               series.map((entry) => {
-                const completedCount = entry.cycles.filter(
-                  (cycle) => cycle.closedAt !== null,
-                ).length;
+                const previous = previousClosedCycles(entry.cycles);
                 return (
                   <div key={entry.key} className="flex flex-col gap-2">
                     {series.length > 1 || entry.trackingSince || entry.hasPriorEpochs ? (
@@ -1183,7 +1067,8 @@ function CycleHistoryDisclosure({
                       </div>
                     ) : null}
 
-                    {completedCount === 0 && entry.cycles.length > 0 ? (
+                    {entry.cycles.length > 0 &&
+                    entry.cycles.every((cycle) => cycle.closedAt === null) ? (
                       <p className="text-2xs text-muted-foreground">
                         {gt`0 completed cycles yet; current cycle is open.`}
                       </p>
@@ -1193,9 +1078,7 @@ function CycleHistoryDisclosure({
 
                     <div className="flex flex-col gap-1.5">
                       {entry.cycles.map((cycle, index) => {
-                        const prevClosedCycle = entry.cycles
-                          .slice(index + 1)
-                          .find((candidate) => candidate.closedAt !== null);
+                        const prevClosedCycle = previous[index];
                         const ppDelta =
                           prevClosedCycle !== undefined &&
                           prevClosedCycle.completeness === "complete" &&
@@ -1573,14 +1456,12 @@ function PoolSection({
   pool,
   now,
   links,
-  presentations,
   quotaHistoryByEnvironment,
   onViewTokensForCycle,
 }: {
   readonly links: readonly ExternalUsageLink[];
   readonly pool: LimitPool;
   readonly now: number;
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly onViewTokensForCycle?:
     | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
@@ -1588,31 +1469,26 @@ function PoolSection({
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
+  const cards = displayLimitWindows(pool).map((window) => ({
+    window,
+    targets: window.members.flatMap(resolveMemberQuotaTargets),
+  }));
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center gap-1">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <ProviderInstanceIcon
-            driverKind={pool.driver}
-            displayName={label}
-            indicatorBackground="var(--background)"
-            className="size-5"
-            iconClassName="size-4 text-foreground/80"
-          />
-          {label}
-        </h2>
+        <ProviderHeading driver={pool.driver} label={label} />
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
       </div>
-      {windows.map((window) => {
+      <QuotaYieldPanels
+        targets={cards.flatMap((card) => card.targets)}
+        quotaHistoryByEnvironment={quotaHistoryByEnvironment}
+      />
+      {cards.map(({ window, targets }) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        const quotaTargets = window.members.flatMap((member) =>
-          resolveMemberQuotaTargets(presentations, member),
-        );
         return (
           <LimitWindowCard
             key={`${window.kind}:${window.id}`}
@@ -1621,7 +1497,7 @@ function PoolSection({
             now={now}
             label={details?.label}
             description={details?.description}
-            quotaTargets={quotaTargets}
+            quotaTargets={targets}
             quotaHistoryByEnvironment={quotaHistoryByEnvironment}
             onViewTokensForCycle={onViewTokensForCycle}
           />
@@ -1652,6 +1528,7 @@ export function UsageLimitsPooled({
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const fallbackHistory = useUsageQuotaHistory(null, {
     includeSnapshots: false,
+    comparisonTimeZone: quotaHistoryByEnvironment === undefined ? getClientTimeZone() : undefined,
     includeTokenEfficiency: true,
     enabled: quotaHistoryByEnvironment === undefined,
   });
@@ -1691,16 +1568,14 @@ export function UsageLimitsPooled({
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              presentations={presentations}
-              quotaHistoryByEnvironment={resolvedQuotaHistory}
-              onViewTokensForCycle={onViewTokensForCycle}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
+          <PoolSection
+            key={pool.driver}
+            pool={pool}
+            links={externalLinks.filter((link) => link.driver === pool.driver)}
+            now={now}
+            quotaHistoryByEnvironment={resolvedQuotaHistory}
+            onViewTokensForCycle={onViewTokensForCycle}
+          />
         ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
@@ -1726,28 +1601,32 @@ export function UsageLimitsPooled({
                 account.providerInstanceId !== undefined
                   ? `provider:${account.providerInstanceId}`
                   : `usageLimitSource:${source.id}:${account.id}`;
+              const targets = sourceEnv
+                ? account.windows.map((window) => ({
+                    ...sourceEnv,
+                    scopeTargetKey,
+                    accountKey: account.id,
+                    accountLabel: account.label,
+                    driver: PROVIDER_PRESENTATION.codex.driverKind,
+                    windowId: window.id,
+                    windowKind: window.kind,
+                    windowLabel: window.label,
+                  }))
+                : [];
               return (
                 <div key={account.id} className="flex flex-col gap-3">
                   <h3 className="text-sm font-medium">{account.label}</h3>
-                  {account.windows.map((window) => (
+                  <QuotaYieldPanels
+                    targets={targets}
+                    quotaHistoryByEnvironment={resolvedQuotaHistory}
+                  />
+                  {account.windows.map((window, index) => (
                     <LimitWindowCard
                       key={window.id}
                       window={window}
                       color={PROVIDER_PRESENTATION.codex.color}
                       now={now}
-                      quotaTargets={
-                        sourceEnv
-                          ? [
-                              {
-                                environmentId: sourceEnv.environmentId,
-                                environmentLabel: sourceEnv.environmentLabel,
-                                scopeTargetKey,
-                                accountLabel: account.label,
-                                windowId: window.id,
-                              },
-                            ]
-                          : []
-                      }
+                      quotaTargets={targets[index] ? [targets[index]] : []}
                       quotaHistoryByEnvironment={resolvedQuotaHistory}
                       onViewTokensForCycle={onViewTokensForCycle}
                     />

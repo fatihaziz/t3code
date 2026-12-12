@@ -39,6 +39,11 @@ export interface QuotaWindowScope {
 
 export type ResolveQuotaWindowBoundsInput =
   | {
+      readonly mode: "observed";
+      readonly start: number;
+      readonly end: number;
+    }
+  | {
       readonly mode: "current";
       readonly resetsAt: string | null | undefined;
       readonly windowDurationMins: number | null | undefined;
@@ -167,12 +172,20 @@ function formatUtcIso(ms: number): string | null {
 
 /**
  * Resolves exact half-open quota window boundaries `[windowStart, windowEnd)`.
- * `windowStart` is derived strictly from `resetsAt - windowDurationMins * 60_000`
- * and never guesses when duration or reset time is absent.
+ * Observed deltas use the snapshot instants; full cycles require a known reset and duration.
  */
 export function resolveQuotaWindowBounds(
   input: ResolveQuotaWindowBoundsInput,
 ): ResolvedQuotaWindowBounds {
+  if (input.mode === "observed") {
+    const { start: windowStartMs, end: windowEndMs } = input;
+    const windowStart = formatUtcIso(windowStartMs);
+    const windowEnd = formatUtcIso(windowEndMs);
+    if (!windowStart || !windowEnd || windowStartMs >= windowEndMs) {
+      return { ok: false, reason: "window_unknown" };
+    }
+    return { ok: true, windowStartMs, windowEndMs, windowStart, windowEnd };
+  }
   if (input.mode === "cycle") {
     if (input.completeness !== "complete") {
       return { ok: false, reason: "incomplete_history" };
@@ -341,7 +354,7 @@ function costFields(
 
 /**
  * Pure computation of estimated tokens consumed per 1% of quota for a single window or cycle.
- * Returns `{ kind: "unavailable", reason }` whenever data is too noisy (< 1 pp), ambiguous,
+ * Returns `{ kind: "unavailable", reason }` whenever cycle data is too noisy (< 1 pp), ambiguous,
  * incomplete, missing, or has 0 T3-recorded tokens for nonzero quota spend.
  */
 export function computeQuotaTokenEfficiency(
@@ -357,15 +370,16 @@ export function computeQuotaTokenEfficiency(
   if (input.tokenRecordsMissing === true) {
     return { kind: "unavailable", reason: "tokens_missing" };
   }
+  const observed = input.bounds.mode === "observed";
   if (
     typeof input.usedPercent !== "number" ||
     !Number.isFinite(input.usedPercent) ||
-    input.usedPercent < QUOTA_MIN_PERCENT_USED
+    (observed ? input.usedPercent <= 0 : input.usedPercent < QUOTA_MIN_PERCENT_USED)
   ) {
     return { kind: "unavailable", reason: "below_min_percent" };
   }
 
-  const percentUsed = Math.min(100, input.usedPercent);
+  const percentUsed = observed ? input.usedPercent : Math.min(100, input.usedPercent);
   let tokens = 0;
   let sawUnknownTokens = input.hasUnknownTokenRecords === true;
   let totalCostUsd = 0;
