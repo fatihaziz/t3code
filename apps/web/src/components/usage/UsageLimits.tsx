@@ -28,7 +28,7 @@ import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
-import { useUsageQuotaHistory, type EnvironmentQuotaHistoryStatus } from "../../state/usage";
+import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import {
@@ -394,12 +394,6 @@ export function UsageLimitsSection({
   }) => void;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const fallbackQuotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
-    includeSnapshots: false,
-    includeTokenEfficiency: true,
-    enabled: quotaHistoryByEnvironment === undefined,
-  });
-  const resolvedQuotaHistory = quotaHistoryByEnvironment ?? fallbackQuotaHistory.byEnvironment;
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
@@ -433,7 +427,7 @@ export function UsageLimitsSection({
     <UsageLimitsPooled
       presentations={selected}
       now={now}
-      quotaHistoryByEnvironment={resolvedQuotaHistory}
+      quotaHistoryByEnvironment={quotaHistoryByEnvironment}
       onViewTokensForCycle={onViewTokensForCycle}
     />
   );

@@ -320,6 +320,14 @@ describe("quotaEfficiencyAttribution", () => {
                 resetsAt: "2026-12-10T06:00:00Z",
                 windowDurationMins: 300,
               },
+              {
+                id: "secondary",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 44,
+                resetsAt: "2026-12-10T12:00:00Z",
+                windowDurationMins: 10_080,
+              },
             ],
           });
           yield* usageQuotaHistory.recordProviderSnapshot(oldDrop, {
@@ -381,11 +389,16 @@ describe("quotaEfficiencyAttribution", () => {
             serverSettings,
           });
           assert.isUndefined(plain.windowEfficiencies);
+          assert.isUndefined(plain.comparisonUsage);
           assert.isTrue(plain.cycles.every((cycle) => cycle.tokenEfficiency === undefined));
 
           // Enriched call returns live estimates + completed cycle estimate + open partial unavailable.
           const enriched = yield* readUsageQuotaHistoryWithEfficiency(
-            { includeTokenEfficiency: true },
+            {
+              includeTokenEfficiency: true,
+              includeSnapshots: false,
+              comparisonTimeZone: "Asia/Jakarta",
+            },
             {
               usageQuotaHistory,
               usage,
@@ -396,6 +409,29 @@ describe("quotaEfficiencyAttribution", () => {
           );
 
           const effPrimary = enriched.windowEfficiencies?.find((w) => w.windowId === "primary");
+          assert.deepStrictEqual(enriched.snapshots, []);
+          assert.isFalse("comparisonIntervals" in enriched);
+          assert.strictEqual(enriched.comparisonUsage?.length, 4 * 23);
+          const secondary = enriched.comparisonUsage?.filter((row) => row.windowId === "secondary");
+          const today = secondary?.filter((row) => row.period === "daily").at(-1);
+          assert.strictEqual(today?.startedAt, "2026-12-09T17:00:00.000Z");
+          assert.strictEqual(today?.endedAt, enriched.generatedAt);
+          assert.strictEqual(today?.usedPercent, 6);
+          assert.isTrue(today?.partial);
+          for (const period of ["5h", "12h", "weekly"]) {
+            assert.deepStrictEqual(
+              secondary?.filter((row) => row.period === period).at(-1)?.tokenEfficiency,
+              today?.tokenEfficiency,
+            );
+          }
+          assert.deepStrictEqual(today?.tokenEfficiency, {
+            kind: "estimate",
+            tokensPerPercent: 3_000_000,
+            tokens: 18_000_000,
+            percentUsed: 6,
+            windowStart: "2026-12-10T05:55:00.000Z",
+            windowEnd: "2026-12-10T09:50:00.000Z",
+          });
           assert.deepStrictEqual(effPrimary?.tokenEfficiency, {
             kind: "estimate",
             tokensPerPercent: 1_800_000,

@@ -734,6 +734,7 @@
   "08a29ac62ed7b44d": "Désépingler",
   "08a52827eb121ee5": "Extension installée",
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
+  "08a8b5437bd06428": "Intervalle de comparaison",
   "08b028810a47dcf4": "Typographie",
   "08c7ad8e62cb1049": [["names"], " a réagi avec l’emoji pouce baissé"],
   "08cbda46f4044edb": "Non lié",
@@ -1519,6 +1520,7 @@
   "1225c4b6cfbd1c9c": "Chargement de la dernière exécution…",
   "122c3e355699e69d": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients autorisés dans Partage et accès de cet environnement, où elle peut être révoquée.",
   "122d06b433fc7581": "Impossible de charger le fichier. Il a peut-être été déplacé ou supprimé.",
+  "1237acb401f9c215": "Tokens pour 1 %",
   "123b603bb41f3798": "Association impossible",
   "123cfce37039602e": "Checkout indisponible",
   "123d5a1dc0423a93": ["En conflit avec ", ["commands"], "."],
@@ -2166,6 +2168,7 @@
   "1a8f76b3aee18b3c": "Vérification de l’installation actuelle",
   "1a91e028fcc66d25": "Essayez un autre réseau, ou ajoutez une route directe comme une adresse Tailscale.",
   "1ab7dd271817a331": "Réinitialiser la confirmation de suppression à la valeur par défaut",
+  "1aba15d288267a0f": "Jour",
   "1abe7fdace9bed26": "Ajouter un filtre",
   "1ac7f8808875fbe3": "Détacher le Magic Keyboard",
   "1acdad1899cb6e45": "Faire pivoter vers…",
@@ -2435,6 +2438,7 @@
     " caractères, T3 Code ne l’a donc pas ouvert."
   ],
   "1d5611cd739be5bb": "Impossible d’ouvrir le menu contextuel du terminal",
+  "1d67e2b51b8f816a": [["tokens"], " tokens · ", ["percent"], " % utilisés"],
   "1d680532b84734ad": "Zone de saisie : augmenter l’effort",
   "1d682d16a7fd7437": "Ce projet n’est plus disponible.",
   "1d68310f4882ee9a": "Une autre approbation est arrivée, votre message n’a donc pas été envoyé.",
@@ -4793,6 +4797,7 @@
       }
     ]
   ],
+  "37666f923f5c0a7b": ["À ", ["time"]],
   "376c1a919cb09310": "Charger plus de fichiers",
   "376ea36e2bc8b32e": "Nouveau code",
   "3771eea5f0948aef": "Tous",
@@ -8335,6 +8340,7 @@
   "5ab6871c01dee1db": "Saisissez votre propre réponse, ou laissez vide pour utiliser l’option sélectionnée",
   "5ac1024352ce36a5": "Contenu des paramètres",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
+  "5acb8ff76f36e56f": "12 h",
   "5ad5aa4104cfe16f": "Plusieurs environnements",
   "5ada4dd68270c9ff": "Ajouté",
   "5adabd515ad931c3": "sources d’utilisation CLIProxyAPI proxy CLI hub quota abonnement limites clé de gestion ajouter supprimer",
@@ -12148,6 +12154,7 @@
   "82b10d50406f35b8": "Le nom commun de ce groupe de projets dans la barre latérale et les listes de fils.",
   "82b13c46005c2eab": "Quand compacter un fil inactif de plus de 200 000 jetons : à votre retour, juste avant l’expiration de son cache de prompt, ou jamais. Remplace la valeur par défaut de Fournisseurs > Avancé.",
   "82b53d699f86a160": "Quelle app ?",
+  "82b79f3fa0e2ddca": "À propos de l’efficacité des tokens",
   "82bae19370780d87": "Vérifier à nouveau",
   "82be4cf064746ea6": "Échec de la configuration du worktree",
   "82c10a877d1455e8": "Peut-être obsolète",
@@ -12169,6 +12176,7 @@
   "82e06f1c9780e8ed": [["days"], " j"],
   "82e38af285845cd4": "Chargement du diff...",
   "82e51b23022c7c0d": "Responsable",
+  "82ec5844a645f920": "Aucune donnée",
   "82f90776dbf36695": [
     ["size"],
     " ",
@@ -12855,6 +12863,7 @@
   "8a51da6d48b38844": "Écriture du cache",
   "8a52f98a7c002b34": "Les commentaires de ligne portent sur l’ensemble de la modification",
   "8a671ec441369708": "Échec de l’actualisation. Réessayer",
+  "8a6b0d63122f7e3d": "Efficacité des tokens",
   "8a6e05d6d20b1069": ["A augmenté de ", ["change"], " par rapport à la référence"],
   "8a7223f16f4cb7a3": [
     [
@@ -18356,6 +18365,7 @@
   "c6ceeb7c952fb716": "Processus terminé",
   "c6cf90f7bf8cd51f": "Sous-modules des worktrees",
   "c6f1cf8fa65bd731": "Interrogez l’agent sur ces lignes…",
+  "c6f6e63d11fb9a6f": "Pas de comparaison",
   "c6f9bb1c747cc0f0": "Retour à la ligne",
   "c6fd2848c9e031cd": ["L’entrée de licence ", ["number"], " n’est pas un objet."],
   "c70997735272aa6c": "Copiez le jeton et appairez-vous depuis un autre client avec l’hôte joignable de ce backend.",
@@ -21068,6 +21078,7 @@
   "e305f798ec528d2f": ["Aucune route SSH vers ", ["environment"]],
   "e30ed48a0b98a0ca": ["Nouvelle tentative dans ", ["delay"], " ms."],
   "e3149348ae6d1a75": "Annuler la connexion",
+  "e31a629be45a137c": "Tokens T3 pour 1 % du quota sélectionné. Les modèles utilisés et l’activité hors de T3 peuvent faire varier ce chiffre.",
   "e31ab43e664b6759": "Lint",
   "e3202f9db28aaf1c": [
     "Demandez à un administrateur de ",

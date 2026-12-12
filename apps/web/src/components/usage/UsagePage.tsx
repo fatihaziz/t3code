@@ -477,6 +477,7 @@ export function UsagePage() {
   const tokenBoundsA = showingTokens ? quotaHistoryTimeBounds(shownWindow) : null;
   const quotaHistory = useUsageQuotaHistory(selectedEnvironmentIds, {
     includeSnapshots: false,
+    comparisonTimeZone: showingLimits ? timeZone : undefined,
     includeTokenEfficiency: true,
     includeModelEfficiencies: showingTokens,
     sinceTime: tokenBoundsA?.sinceTime,
@@ -650,10 +651,13 @@ export function UsagePage() {
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
-      void Promise.all([refreshLimits(), quotaHistory.refresh()]).finally(() => {
-        refreshingRef.current = false;
-        setIsRefreshing(false);
-      });
+      // Read history after the provider refresh can record its newest sample.
+      void refreshLimits()
+        .finally(quotaHistory.refresh)
+        .finally(() => {
+          refreshingRef.current = false;
+          setIsRefreshing(false);
+        });
       return;
     }
     if (comparing) {

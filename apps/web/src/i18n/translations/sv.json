@@ -719,6 +719,7 @@
   "08a29ac62ed7b44d": "Lossa",
   "08a52827eb121ee5": "Tillägget är installerat",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
+  "08a8b5437bd06428": "Jämförelseperiod",
   "08b028810a47dcf4": "Typografi",
   "08c7ad8e62cb1049": [["names"], " reagerade med tummen ner-emoji"],
   "08cbda46f4044edb": "Inte kopplad",
@@ -1491,6 +1492,7 @@
   "1225c4b6cfbd1c9c": "Läser in senaste körningen…",
   "122c3e355699e69d": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar där. Den visas under Auktoriserade klienter i miljöns Delning och åtkomst, där den kan återkallas.",
   "122d06b433fc7581": "Filen kunde inte läsas in. Den kan ha flyttats eller tagits bort.",
+  "1237acb401f9c215": "Token per 1 %",
   "123b603bb41f3798": "Kunde inte länka",
   "123cfce37039602e": "Utcheckningen är inte tillgänglig",
   "123d5a1dc0423a93": ["Krockar med ", ["commands"], "."],
@@ -2135,6 +2137,7 @@
   "1a8f76b3aee18b3c": "Kontrollerar aktuell installation",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
   "1ab7dd271817a331": "Återställ bekräftelse vid borttagning till standard",
+  "1aba15d288267a0f": "Dag",
   "1abe7fdace9bed26": "Lägg till filter",
   "1ac7f8808875fbe3": "Koppla loss Magic Keyboard",
   "1acdad1899cb6e45": "Rotera till…",
@@ -2403,6 +2406,7 @@
     " tecken, så T3 Code öppnade den inte."
   ],
   "1d5611cd739be5bb": "Det gick inte att öppna terminalens snabbmeny",
+  "1d67e2b51b8f816a": [["tokens"], " token · ", ["percent"], " % använt"],
   "1d680532b84734ad": "Inmatningsfält: öka ansträngning",
   "1d682d16a7fd7437": "Projektet är inte längre tillgängligt.",
   "1d68310f4882ee9a": "Ett annat godkännande kom in, så ditt meddelande skickades inte.",
@@ -4745,6 +4749,7 @@
       }
     ]
   ],
+  "37666f923f5c0a7b": ["Per ", ["time"]],
   "376c1a919cb09310": "Läs in fler filer",
   "376ea36e2bc8b32e": "Ny kod",
   "3771eea5f0948aef": "Alla",
@@ -8233,6 +8238,7 @@
   "5ab6871c01dee1db": "Skriv ditt eget svar eller lämna tomt för att använda det valda alternativet",
   "5ac1024352ce36a5": "Inställningsinnehåll",
   "5ac8ffe5a0115823": "språk lokal översättning svenska swedish english engelska deutsch tyska español spanska français franska português portugisiska brasil brasiliansk kinesiska 中文 japanska 日本語 koreanska 한국어 ryska русский sprache idioma langue 语言 言語 언어 язык",
+  "5acb8ff76f36e56f": "12 h",
   "5ad5aa4104cfe16f": "Flera miljöer",
   "5ada4dd68270c9ff": "Tillagd",
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
@@ -12003,6 +12009,7 @@
   "82b10d50406f35b8": "Det gemensamma namnet för projektgruppen i sidofältet och trådlistorna.",
   "82b13c46005c2eab": "När en inaktiv tråd över 200 000 token ska komprimeras: när du kommer tillbaka, precis innan dess promptcache går ut, eller aldrig. Åsidosätter standardvärdet i Leverantörer > Avancerat.",
   "82b53d699f86a160": "Vilken app?",
+  "82b79f3fa0e2ddca": "Om tokeneffektivitet",
   "82bae19370780d87": "Kontrollera igen",
   "82be4cf064746ea6": "Konfigurationen av worktree misslyckades",
   "82c10a877d1455e8": "Kan vara inaktuell",
@@ -12024,6 +12031,7 @@
   "82e06f1c9780e8ed": [["days"], " d"],
   "82e38af285845cd4": "Läser in diffen...",
   "82e51b23022c7c0d": "Ägare",
+  "82ec5844a645f920": "Inga data",
   "82f90776dbf36695": [
     ["size"],
     " ",
@@ -12703,6 +12711,7 @@
   "8a51da6d48b38844": "Cacheskrivning",
   "8a52f98a7c002b34": "Radkommentarer skrivs utifrån hela ändringen",
   "8a671ec441369708": "Uppdateringen misslyckades. Försök igen",
+  "8a6b0d63122f7e3d": "Tokeneffektivitet",
   "8a6e05d6d20b1069": ["Ökade med ", ["change"], " jämfört med baslinjen"],
   "8a7223f16f4cb7a3": [
     [
@@ -18138,6 +18147,7 @@
   "c6ceeb7c952fb716": "Processen avslutades",
   "c6cf90f7bf8cd51f": "Worktree-submoduler",
   "c6f1cf8fa65bd731": "Fråga agenten om de här raderna…",
+  "c6f6e63d11fb9a6f": "Ingen jämförelse",
   "c6f9bb1c747cc0f0": "Bryt rader",
   "c6fd2848c9e031cd": ["Licensposten ", ["number"], " är inget objekt."],
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
@@ -20834,6 +20844,7 @@
   "e305f798ec528d2f": ["Ingen SSH-rutt till ", ["environment"]],
   "e30ed48a0b98a0ca": ["Försöker igen om ", ["delay"], " ms."],
   "e3149348ae6d1a75": "Avbryt inloggning",
+  "e31a629be45a137c": "T3-token per 1 % av den valda kvoten. Modellval och aktivitet utanför T3 kan påverka värdet.",
   "e31ab43e664b6759": "Linta",
   "e3202f9db28aaf1c": [
     "Be en administratör på ",

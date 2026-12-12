@@ -256,3 +256,14 @@ Every invariant specifies:
   - `packages/contracts/src/workflow.ts` (`applyWorkflowRunsUpdate`, `merged`, `workflowQuestionKey`, lines 249–303).
 - **Proof method & bounds**:
   - Exhaustive delta-sequence exploration over up to 4 runs and 4 questions with inserts, updates, removals, and closures.
+
+## Subscription token efficiency
+
+1. **One source.** Match the environment, source, account epoch, driver and meter. Select one series per account and pool. A second meter cannot fill a gap in the first.
+2. **Adjacent periods.** Each end equals the next start. The two hourly views roll back from the read time. Daily uses local midnight, including daylight saving transitions. Weekly uses the reported weekly reset when available.
+3. **Observed spend.** Count changes only between readings inside the same period and reset cycle. A correction from 50 to 45 followed by 50 and 52 contributes two points. Never prorate a pair across a boundary.
+4. **Token conservation.** Count each attributable record once within the union of observed half-open intervals. A boundary token belongs to the later interval. Records in reset gaps belong to neither.
+5. **Attribution.** An unresolved owner, conflicting account, unknown meter scope or missing token evidence cannot produce an estimate.
+6. **Early comparison.** Divide total observed tokens by total observed percentage points, including fractional readings. Compare the current rate only to the immediately preceding rate. Missing evidence cannot imply zero. Partial observations can still be compared.
+
+The generated cases in `quotaComparison.property.test.ts` exercise SQLite history, attribution and wire round trips. `UsageLimitsRpcWiring.browser.test.tsx` checks period selection, the signed change, missing baselines and the original provider balance.

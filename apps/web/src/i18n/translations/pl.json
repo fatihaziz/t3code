@@ -771,6 +771,7 @@
   "08a29ac62ed7b44d": "Odepnij",
   "08a52827eb121ee5": "Rozszerzenie zainstalowane",
   "08a665e9d68c0120": "Nie udało się połączyć z transkrypcją na żywo.",
+  "08a8b5437bd06428": "Okres porównania",
   "08b028810a47dcf4": "Typografia",
   "08c7ad8e62cb1049": [["names"], " zareagowali emoji kciuka w dół"],
   "08cbda46f4044edb": "Niepowiązany",
@@ -1578,6 +1579,7 @@
   "1225c4b6cfbd1c9c": "Ładowanie ostatniego uruchomienia…",
   "122c3e355699e69d": "Agenci tutaj będą wtedy mogli uruchamiać wątki tam, wysyłać wiadomości i czekać na nie. Pojawi się w sekcji Autoryzowani klienci w Udostępnianiu i dostępie tamtego środowiska, gdzie można to unieważnić.",
   "122d06b433fc7581": "Nie udało się wczytać pliku. Mógł zostać przeniesiony lub usunięty.",
+  "1237acb401f9c215": "Tokeny na 1%",
   "123b603bb41f3798": "Nie udało się powiązać",
   "123cfce37039602e": "Niedostępny checkout",
   "123d5a1dc0423a93": ["Konflikt z ", ["commands"], "."],
@@ -2253,6 +2255,7 @@
   "1a8f76b3aee18b3c": "Sprawdzanie bieżącej instalacji",
   "1a91e028fcc66d25": "Spróbuj innej sieci lub dodaj bezpośrednią trasę, na przykład adres Tailscale.",
   "1ab7dd271817a331": "Zresetuj potwierdzenie usunięcia do domyślnego",
+  "1aba15d288267a0f": "Dziennie",
   "1abe7fdace9bed26": "Dodaj filtr",
   "1ac7f8808875fbe3": "Odłącz Magic Keyboard",
   "1acdad1899cb6e45": "Obróć do…",
@@ -2524,6 +2527,7 @@
     " znaków, więc T3 Code go nie otworzył."
   ],
   "1d5611cd739be5bb": "Nie można otworzyć menu kontekstowego terminala",
+  "1d67e2b51b8f816a": [["tokens"], " tokenów · ", ["percent"], "% zużycia"],
   "1d680532b84734ad": "Composer: Zwiększ wysiłek",
   "1d682d16a7fd7437": "Ten projekt nie jest już dostępny.",
   "1d68310f4882ee9a": "Pojawiło się inne zatwierdzenie, więc Twoja wiadomość nie została wysłana.",
@@ -5010,6 +5014,7 @@
       }
     ]
   ],
+  "37666f923f5c0a7b": ["Stan na ", ["time"]],
   "376c1a919cb09310": "Wczytaj więcej plików",
   "376ea36e2bc8b32e": "Nowy kod",
   "3771eea5f0948aef": "Wszystkie",
@@ -8786,6 +8791,7 @@
   "5ab6871c01dee1db": "Wpisz własną odpowiedź albo zostaw puste, aby użyć wybranej opcji",
   "5ac1024352ce36a5": "Treść ustawień",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
+  "5acb8ff76f36e56f": "12 godz.",
   "5ad5aa4104cfe16f": "Wiele środowisk",
   "5ada4dd68270c9ff": "Dodano",
   "5adabd515ad931c3": "użycie źródła CLIProxyAPI CLI proxy hub limit subskrypcja limity zarządzanie klucz dodaj usuń",
@@ -12861,6 +12867,7 @@
   "82b10d50406f35b8": "Współdzielona nazwa tej grupy projektów w panelu bocznym i listach wątków.",
   "82b13c46005c2eab": "Kiedy kompaktować bezczynny wątek powyżej 200 000 tokenów: po Twoim powrocie, tuż przed wygaśnięciem jego cache promptów czy nigdy. Nadpisuje domyślne ustawienie w Dostawcy > Zaawansowane.",
   "82b53d699f86a160": "Która aplikacja?",
+  "82b79f3fa0e2ddca": "O wydajności tokenów",
   "82bae19370780d87": "Sprawdź ponownie",
   "82be4cf064746ea6": "Konfiguracja worktree nie powiodła się",
   "82c10a877d1455e8": "Może być nieaktualne",
@@ -12882,6 +12889,7 @@
   "82e06f1c9780e8ed": [["days"], "d"],
   "82e38af285845cd4": "Wczytywanie diffa...",
   "82e51b23022c7c0d": "Właściciel",
+  "82ec5844a645f920": "Brak danych",
   "82f90776dbf36695": [
     ["size"],
     " ",
@@ -13601,6 +13609,7 @@
   "8a51da6d48b38844": "Zapis cache",
   "8a52f98a7c002b34": "Komentarze do wierszy są zapisywane z całej zmiany",
   "8a671ec441369708": "Odświeżenie nie powiodło się. Ponów próbę",
+  "8a6b0d63122f7e3d": "Wydajność tokenów",
   "8a6e05d6d20b1069": ["Wzrost o ", ["change"], " względem okresu bazowego"],
   "8a7223f16f4cb7a3": [
     [
@@ -19555,6 +19564,7 @@
   "c6ceeb7c952fb716": "Proces zakończony",
   "c6cf90f7bf8cd51f": "Submoduły worktree",
   "c6f1cf8fa65bd731": "Zapytaj agenta o te linie…",
+  "c6f6e63d11fb9a6f": "Brak porównania",
   "c6f9bb1c747cc0f0": "Zawijaj wiersze",
   "c6fd2848c9e031cd": ["Wpis licencji ", ["number"], " nie jest obiektem."],
   "c70997735272aa6c": "Skopiuj token i sparuj z innego klienta, używając osiągalnego hosta tego backendu.",
@@ -22462,6 +22472,7 @@
   "e305f798ec528d2f": ["Brak trasy SSH do ", ["environment"]],
   "e30ed48a0b98a0ca": ["Ponawianie za ", ["delay"], "ms."],
   "e3149348ae6d1a75": "Anuluj logowanie",
+  "e31a629be45a137c": "Tokeny T3 na 1% wybranego limitu. Wartość zależy też od użytych modeli i aktywności poza T3.",
   "e31ab43e664b6759": "Lintuj",
   "e3202f9db28aaf1c": [
     "Poproś administratora w ",

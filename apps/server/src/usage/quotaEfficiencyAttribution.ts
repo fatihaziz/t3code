@@ -56,6 +56,7 @@ import {
   normalizeIdentityFields,
   serializeIdentityFields,
   type IdentityFields,
+  type UsageQuotaHistoryService,
 } from "./UsageQuotaHistoryService.ts";
 import type {
   UsageAttributedRecord,
@@ -64,11 +65,7 @@ import type {
 } from "./UsageService.ts";
 
 export interface QuotaEfficiencyAttributionDeps {
-  readonly usageQuotaHistory: {
-    readonly getHistory: (
-      input?: UsageQuotaHistoryInput,
-    ) => Effect.Effect<UsageQuotaHistory, UsageReadError>;
-  };
+  readonly usageQuotaHistory: Pick<UsageQuotaHistoryService["Service"], "getHistory">;
   readonly usage: {
     readonly queryTokenAttribution: (input: UsageTokenAttributionInput) => Effect.Effect<
       {
@@ -529,17 +526,17 @@ function hasOverlappingOtherEpoch(input: {
   }
 
   for (const cycle of input.allCycles) {
+    if (
+      cycle.scopeTargetKey === input.scopeTargetKey &&
+      (input.targetEpochId === null || cycle.accountScopeKey === input.targetEpochId)
+    )
+      continue;
     const startMs = parseIsoMs(cycle.startedAt);
     const endMs = parseIsoMs(cycle.closedAt ?? cycle.lastObservedAt) ?? input.nowMs;
     if (startMs === null || endMs <= input.windowStartMs || startMs >= input.windowEndMs) {
       continue;
     }
-    if (cycle.scopeTargetKey === input.scopeTargetKey) {
-      if (input.targetEpochId !== null && cycle.accountScopeKey !== input.targetEpochId) {
-        return true;
-      }
-      continue;
-    }
+    if (cycle.scopeTargetKey === input.scopeTargetKey) return true;
     if (ownedDirs.size === 0) continue;
     const otherOwner = input.ownerByScopeKey.get(cycle.scopeTargetKey);
     const sharesDir = (otherOwner?.attributedInstanceIds ?? []).some((id) =>
@@ -548,30 +545,6 @@ function hasOverlappingOtherEpoch(input: {
     if (!sharesDir) continue;
     if (input.targetEpochId === null || cycle.accountScopeKey !== input.targetEpochId) {
       return true;
-    }
-  }
-  return false;
-}
-
-function sourcesMissingForWindow(
-  attributedIds: ReadonlyArray<ProviderInstanceId>,
-  sources: ReadonlyArray<UsageAttributedSource>,
-  bounds: Extract<ResolvedQuotaWindowBounds, { readonly ok: true }>,
-): boolean {
-  if (attributedIds.length === 0) return true;
-  const ownedSet = new Set<ProviderInstanceId>(attributedIds);
-  const matching = sources.filter((source) => source.instanceIds.some((id) => ownedSet.has(id)));
-  if (matching.length === 0) return true;
-  for (const source of matching) {
-    if (source.status === "failed") return true;
-    if (source.refreshing && source.scannedFiles === 0) return true;
-    if (source.status === "partial") {
-      if (source.scannedFiles === 0 || source.malformedRecords.length === 0) return true;
-      if (
-        source.malformedRecords.some((ts) => ts >= bounds.windowStartMs && ts < bounds.windowEndMs)
-      ) {
-        return true;
-      }
     }
   }
   return false;
@@ -622,6 +595,7 @@ function sourcesMissingForRange(
   sources: ReadonlyArray<UsageAttributedSource>,
   rangeStartMs: number,
   rangeEndMs: number,
+  intervals?: readonly { readonly start: number; readonly end: number }[],
 ): boolean {
   if (attributedIds.length === 0) return true;
   const ownedSet = new Set<ProviderInstanceId>(attributedIds);
@@ -632,7 +606,14 @@ function sourcesMissingForRange(
     if (source.refreshing && source.scannedFiles === 0) return true;
     if (source.status === "partial") {
       if (source.scannedFiles === 0 || source.malformedRecords.length === 0) return true;
-      if (source.malformedRecords.some((ts) => ts >= rangeStartMs && ts < rangeEndMs)) {
+      if (
+        source.malformedRecords.some(
+          (ts) =>
+            ts >= rangeStartMs &&
+            ts < rangeEndMs &&
+            (!intervals || intervals.some(({ start, end }) => ts >= start && ts < end)),
+        )
+      ) {
         return true;
       }
     }
@@ -686,22 +667,36 @@ function compareModelWindowEfficiency(
   );
 }
 
+function lowerBound(records: readonly QuotaTokenRecordInput[], time: number) {
+  let lo = 0;
+  let hi = records.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (records[mid]!.timestampMs < time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
   "quotaEfficiencyAttribution.readUsageQuotaHistoryWithEfficiency",
 )(function* (
   input: UsageQuotaHistoryInput | undefined,
   deps: QuotaEfficiencyAttributionDeps,
 ): Effect.fn.Return<UsageQuotaHistory, UsageReadError> {
-  const history = yield* deps.usageQuotaHistory.getHistory(input);
   const wantsEfficiency = input?.includeTokenEfficiency === true;
   const wantsModels = input?.includeModelEfficiencies === true;
+  const hideModelSnapshots = wantsModels && input?.includeSnapshots === false;
+  const { comparisonIntervals, ...history } = yield* deps.usageQuotaHistory.getHistory(
+    hideModelSnapshots ? { ...input, includeSnapshots: true } : input,
+  );
   if (!wantsEfficiency && !wantsModels) {
     return history;
   }
 
   const nowMs = yield* Clock.currentTimeMillis;
   const needUnfilteredHistory = input?.sinceTime !== undefined || input?.untilTime !== undefined;
-  const [providers, limitSources, settings, unfilteredHistory, snapshotHistory] = yield* Effect.all(
+  const [providers, limitSources, settings, unfilteredHistory] = yield* Effect.all(
     [
       deps.providerRegistry.getProviders,
       deps.usageLimitSources.current,
@@ -724,26 +719,13 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
             includeSnapshots: false,
           })
         : Effect.succeed<UsageQuotaHistory | null>(null),
-      wantsModels && input?.includeSnapshots === false
-        ? deps.usageQuotaHistory.getHistory({
-            ...(input?.sinceTime === undefined ? {} : { sinceTime: input.sinceTime }),
-            ...(input?.untilTime === undefined ? {} : { untilTime: input.untilTime }),
-            ...(input?.scopeTargetKey === undefined
-              ? {}
-              : { scopeTargetKey: input.scopeTargetKey }),
-            ...(input?.driver === undefined ? {} : { driver: input.driver }),
-            includeSnapshots: true,
-          })
-        : Effect.succeed<UsageQuotaHistory | null>(null),
     ],
     { concurrency: "unbounded" },
   );
 
   const allCycles = unfilteredHistory?.cycles ?? history.cycles;
   const allScopes = unfilteredHistory?.scopes ?? history.scopes;
-  const rawSnapshots: ReadonlyArray<UsageQuotaSnapshotPoint> = wantsModels
-    ? (snapshotHistory?.snapshots ?? history.snapshots)
-    : [];
+  const rawSnapshots: ReadonlyArray<UsageQuotaSnapshotPoint> = wantsModels ? history.snapshots : [];
 
   const scopeMap = new Map<string, UsageQuotaHistoryScope>(
     allScopes.map((scope) => [scope.scopeTargetKey, scope] as const),
@@ -915,6 +897,17 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
   let needsAttributionScan = false;
 
   if (wantsEfficiency) {
+    for (const [period, spans] of comparisonIntervals ?? []) {
+      if (!period.usedPercent || !spans.length) continue;
+      const owner = ownerByScopeKey.get(period.scopeTargetKey);
+      if (!owner?.usageProvider || owner.driver !== period.driver || owner.tokenRecordsMissing) {
+        continue;
+      }
+      providersToScan.add(owner.usageProvider);
+      needsAttributionScan = true;
+      minWindowStartMs = Math.min(minWindowStartMs, spans[0]!.start);
+      maxWindowEndMs = Math.max(maxWindowEndMs, spans.at(-1)!.end);
+    }
     for (const { target, bounds } of liveBounds) {
       if (!bounds.ok) continue;
       const owner = ownerByScopeKey.get(target.scopeTargetKey)!;
@@ -1003,29 +996,35 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
     }
   }
 
+  // One record can be shared by several managed instances. Index references, not
+  // copies, and include it just once when a pooled owner covers several of them.
+  const byInstance = new Map<ProviderInstanceId, UsageAttributedRecord[]>();
+  for (const record of attribution.records) {
+    if (!Number.isFinite(record.timestampMs)) continue;
+    for (const id of record.instanceIds) {
+      const list = byInstance.get(id);
+      if (list) list.push(record);
+      else byInstance.set(id, [record]);
+    }
+  }
   const recordsCache = new Map<string, ReadonlyArray<QuotaTokenRecordInput>>();
   const recordsForOwner = (owner: ScopeOwnerContext): ReadonlyArray<QuotaTokenRecordInput> => {
-    if (owner.attributedInstanceIds.length === 0) return [];
-    const cacheKey = owner.attributedInstanceIds.join("\0");
+    const ids = owner.attributedInstanceIds;
+    if (!ids.length) return [];
+    const cacheKey = ids.join("\0");
     const cached = recordsCache.get(cacheKey);
     if (cached !== undefined) return cached;
-    const ownedSet = new Set<ProviderInstanceId>(owner.attributedInstanceIds);
-    const filtered: QuotaTokenRecordInput[] = [];
-    for (const record of attribution.records) {
-      if (!record.instanceIds.some((id) => ownedSet.has(id))) continue;
-      filtered.push({
-        provider: record.provider,
-        timestampMs: record.timestampMs,
-        model: record.model,
-        ...(record.rateModel === undefined ? {} : { rateModel: record.rateModel }),
-        tokens: record.tokens,
-        ...(record.tokensUnknown === true ? { tokensUnknown: true } : {}),
-        ...(record.costUsd === undefined ? {} : { costUsd: record.costUsd }),
-        ...(record.costUnknown === true ? { costUnknown: true } : {}),
-      });
-    }
-    recordsCache.set(cacheKey, filtered);
-    return filtered;
+    const records =
+      ids.length === 1
+        ? (byInstance.get(ids[0]!) ?? [])
+        : ids.flatMap((id) =>
+            (byInstance.get(id) ?? []).filter(
+              (record) => record.instanceIds.find((candidate) => ids.includes(candidate)) === id,
+            ),
+          );
+    records.sort((a, b) => a.timestampMs - b.timestampMs);
+    recordsCache.set(cacheKey, records);
+    return records;
   };
 
   const evaluateWindow = (params: {
@@ -1039,6 +1038,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
     readonly usedPercent: number;
     readonly epochId: string | null;
     readonly checkLiveIdentity: boolean;
+    readonly intervals?: readonly { readonly start: number; readonly end: number }[];
   }): QuotaTokenEfficiency => {
     if (!params.resolvedBounds.ok) {
       return { kind: "unavailable", reason: params.resolvedBounds.reason };
@@ -1076,12 +1076,24 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
 
     const tokenRecordsMissing =
       params.owner.tokenRecordsMissing ||
-      sourcesMissingForWindow(
+      sourcesMissingForRange(
         params.owner.attributedInstanceIds,
         attribution.sources,
-        params.resolvedBounds,
+        params.resolvedBounds.windowStartMs,
+        params.resolvedBounds.windowEndMs,
+        params.intervals,
       );
 
+    const records = accountMismatch || tokenRecordsMissing ? [] : recordsForOwner(params.owner);
+    const range = (start: number, end: number) =>
+      records.slice(lowerBound(records, start), lowerBound(records, end));
+    const ranges = params.intervals;
+    const matching =
+      ranges && ranges.length > 1
+        ? Array<QuotaTokenRecordInput>().concat(
+            ...ranges.map(({ start, end }) => range(start, end)),
+          )
+        : range(params.resolvedBounds.windowStartMs, params.resolvedBounds.windowEndMs);
     return computeQuotaTokenEfficiency({
       scope: {
         driver: params.owner.driver,
@@ -1094,13 +1106,57 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
       usedPercent: params.usedPercent,
       accountMismatch,
       tokenRecordsMissing,
-      records: recordsForOwner(params.owner),
+      records: matching,
     });
   };
 
   let windowEfficiencies: UsageQuotaWindowEfficiency[] | undefined;
   const liveWindowEfficiencyByKey = new Map<string, UsageQuotaWindowEfficiency>();
   const cycleEfficiencyById = new Map<number, QuotaTokenEfficiency>();
+
+  const comparisonUsage =
+    wantsEfficiency && comparisonIntervals
+      ? history.comparisonUsage?.map((period) => {
+          const intervals = comparisonIntervals.get(period);
+          if (!intervals?.length || period.usedPercent === null) return period;
+          const owner = ownerByScopeKey.get(period.scopeTargetKey);
+          if (
+            !owner ||
+            owner.driver !== period.driver ||
+            scopeMap.get(period.scopeTargetKey)?.epochId !== period.accountScopeKey
+          ) {
+            return period;
+          }
+          const window = liveTargets.find(
+            (target) =>
+              target.scopeTargetKey === period.scopeTargetKey &&
+              target.driver === period.driver &&
+              target.window.id === period.windowId,
+          )?.window;
+          // Historical snapshots lack model and provider filters. Without the live
+          // meter, a restricted pool could silently include every model.
+          if (!window) return period;
+          const boundsInput = {
+            mode: "observed",
+            start: intervals[0]!.start,
+            end: intervals.at(-1)!.end,
+          } as const;
+          const tokenEfficiency = evaluateWindow({
+            scopeTargetKey: period.scopeTargetKey,
+            owner,
+            boundsInput,
+            resolvedBounds: resolveQuotaWindowBounds(boundsInput),
+            windowId: period.windowId,
+            modelIds: "modelIds" in window ? window.modelIds : undefined,
+            providerIds: "providerIds" in window ? window.providerIds : undefined,
+            usedPercent: period.usedPercent,
+            epochId: period.accountScopeKey,
+            checkLiveIdentity: true,
+            intervals,
+          });
+          return { ...period, tokenEfficiency };
+        })
+      : history.comparisonUsage;
 
   const evaluateRegisteredCycleEfficiency = (cycle: UsageQuotaCycle): QuotaTokenEfficiency => {
     const cached = cycleEfficiencyById.get(cycle.id);
@@ -1581,7 +1637,9 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
 
   return {
     ...history,
+    snapshots: hideModelSnapshots ? [] : history.snapshots,
     cycles,
+    ...(comparisonUsage === undefined ? {} : { comparisonUsage }),
     ...(windowEfficiencies === undefined ? {} : { windowEfficiencies }),
     ...(modelEfficiencies === undefined ? {} : { modelEfficiencies }),
   };

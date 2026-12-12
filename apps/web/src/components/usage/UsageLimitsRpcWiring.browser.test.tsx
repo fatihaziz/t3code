@@ -7,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
+  UsageLimitSourceId,
   type AuthSessionState,
   type ServerConfig,
   type ServerProvider,
@@ -15,6 +16,7 @@ import {
   type UsageDay,
   type UsageQuotaHistory,
   type UsageQuotaHistoryInput,
+  type UsageQuotaPeriod,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
@@ -440,6 +442,156 @@ function setupEnvironment(options?: {
 }
 
 describe("Usage Limits includeTokenEfficiency RPC wiring (Chromium)", () => {
+  it("compares a weekly-only CLI subscription locally, without skipping a missing baseline", async () => {
+    await page.viewport(940, 760);
+    const scopeTargetKey = "usageLimitSource:codex-cli:local";
+    const accountScopeKey = "cli-epoch";
+    const driver = ProviderDriverKind.make("codex");
+    const comparisonUsage: UsageQuotaPeriod[] = [];
+    for (const [period, hours, current] of [
+      ["5h", 5, 30_000],
+      ["12h", 12, 75_000],
+      ["daily", 24, 50_000],
+      ["weekly", 168, 125_000],
+    ] as const) {
+      for (const age of [2, 1, 0]) {
+        const startedAt = new Date(NOW_MS - (age + 1) * hours * 3_600_000).toISOString();
+        const endedAt = new Date(NOW_MS - age * hours * 3_600_000).toISOString();
+        const rate = age === 0 ? current : 100_000;
+        const missing = period === "12h" && age === 1;
+        comparisonUsage.push({
+          driver,
+          scopeTargetKey,
+          accountScopeKey,
+          windowId: "secondary",
+          period,
+          startedAt,
+          endedAt,
+          partial: age === 0,
+          usedPercent: missing ? null : 2,
+          tokenEfficiency: missing
+            ? undefined
+            : {
+                kind: "estimate",
+                tokensPerPercent: rate,
+                tokens: rate * 2,
+                percentUsed: 2,
+                windowStart: startedAt,
+                windowEnd: endedAt,
+              },
+        });
+      }
+    }
+    const generatedAt = new Date(NOW_MS).toISOString();
+    using _env = setupEnvironment({
+      quotaResolver: (_, input) =>
+        AsyncResult.success({
+          ...makeServerGatedQuotaHistory(input),
+          windowEfficiencies: [
+            {
+              sourceKind: "usageLimitSource",
+              scopeTargetKey,
+              accountScopeKey,
+              driver,
+              windowId: "secondary",
+              windowKind: "weekly",
+              windowLabel: "Weekly",
+              resetsAt: "2026-08-20T00:00:00.000Z",
+              windowDurationMins: 10080,
+              usedPercent: 17,
+              tokenEfficiency: {
+                kind: "estimate",
+                tokensPerPercent: 125_000,
+                tokens: 2_125_000,
+                percentUsed: 17,
+                windowStart: "2026-08-13T00:00:00.000Z",
+                windowEnd: generatedAt,
+              },
+            },
+          ],
+          scopes: [
+            {
+              sourceKind: "usageLimitSource",
+              scopeTargetKey,
+              driver,
+              epochId: accountScopeKey,
+              identityFingerprint: null,
+              lastAuthStatus: "authenticated",
+              trackingSince: generatedAt,
+              lastObservedAt: generatedAt,
+              capacityStatus: "unavailable",
+            },
+          ],
+          comparisonUsage: input.comparisonTimeZone ? comparisonUsage : undefined,
+        }),
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <UsageLimitsPooled
+          now={NOW_MS}
+          presentations={
+            new Map([
+              [
+                ENV_ID,
+                {
+                  entry: { target: { label: "Desk" } },
+                  serverConfig: {
+                    providers: [],
+                    usageLimitSources: [
+                      {
+                        id: UsageLimitSourceId.make("codex-cli"),
+                        kind: "codexCli",
+                        label: "Codex CLI",
+                        checkedAt: generatedAt,
+                        accounts: [],
+                        quotaAccounts: [
+                          {
+                            id: "local",
+                            label: "Pro",
+                            windows: [
+                              {
+                                id: "secondary",
+                                kind: "weekly",
+                                label: "Weekly",
+                                usedPercent: 17,
+                                windowDurationMins: 10080,
+                                resetsAt: "2026-08-20T00:00:00.000Z",
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            ])
+          }
+        />
+      </RegistryContext.Provider>,
+    );
+    const daily = screen.getByRole("button", { name: "Daily", exact: true });
+    await expect.element(daily).toHaveAttribute("aria-pressed", "true");
+    const panel = daily.element().closest<HTMLElement>('[data-slot="quota-yield"]')!;
+    const delta = () => panel.querySelector('[data-slot="quota-yield-delta"]')?.textContent;
+    expect(delta()).toMatch(/[-−]50%/);
+    const reads = mocks.quotaRequests.length;
+    await page.screenshot({ path: "__screenshots__/subscription-daily.png" });
+    await screen.getByRole("button", { name: "5h", exact: true }).click();
+    expect(delta()).toMatch(/[-−]70%/);
+    await screen.getByRole("button", { name: "12h", exact: true }).click();
+    expect(delta()).toBeUndefined();
+    await page.viewport(360, 740);
+    await screen.getByRole("button", { name: "Weekly", exact: true }).click();
+    expect(delta()).toContain("+25%");
+    expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+    await expect
+      .element(screen.getByRole("meter", { name: "Weekly" }))
+      .toHaveAttribute("aria-valuenow", "83");
+    expect(mocks.quotaRequests).toHaveLength(reads);
+    await page.screenshot({ path: "__screenshots__/subscription-compact.png" });
+  });
+
   it("UsagePage in Limits mode requests includeTokenEfficiency: true and renders live window + cycle estimates", async () => {
     await page.viewport(1280, 800);
     using _env = setupEnvironment();
@@ -461,7 +613,9 @@ describe("Usage Limits includeTokenEfficiency RPC wiring (Chromium)", () => {
     expect(
       mocks.quotaRequests.every(
         (call) =>
-          call.input.includeSnapshots === false && call.input.includeTokenEfficiency === true,
+          call.input.includeSnapshots === false &&
+          call.input.includeTokenEfficiency === true &&
+          call.input.comparisonTimeZone === Intl.DateTimeFormat().resolvedOptions().timeZone,
       ),
     ).toBe(true);
 
@@ -489,7 +643,9 @@ describe("Usage Limits includeTokenEfficiency RPC wiring (Chromium)", () => {
     expect(
       mocks.quotaRequests.every(
         (call) =>
-          call.input.includeSnapshots === false && call.input.includeTokenEfficiency === true,
+          call.input.includeSnapshots === false &&
+          call.input.includeTokenEfficiency === true &&
+          call.input.comparisonTimeZone === Intl.DateTimeFormat().resolvedOptions().timeZone,
       ),
     ).toBe(true);
   });
@@ -507,7 +663,9 @@ describe("Usage Limits includeTokenEfficiency RPC wiring (Chromium)", () => {
     expect(
       mocks.quotaRequests.every(
         (call) =>
-          call.input.includeSnapshots === false && call.input.includeTokenEfficiency === true,
+          call.input.includeSnapshots === false &&
+          call.input.includeTokenEfficiency === true &&
+          call.input.comparisonTimeZone === Intl.DateTimeFormat().resolvedOptions().timeZone,
       ),
     ).toBe(true);
   });
@@ -898,6 +1056,7 @@ describe("Usage Tokens efficiency RPC wiring & UI (Chromium)", () => {
           call.input.includeSnapshots === false &&
           call.input.includeTokenEfficiency === true &&
           call.input.includeModelEfficiencies === true &&
+          call.input.comparisonTimeZone === undefined &&
           typeof call.input.sinceTime === "string" &&
           typeof call.input.untilTime === "string",
       ),

@@ -4,7 +4,6 @@ import {
   AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
-  type ProviderDriverKind,
   type UsageBucket,
   type UsageAccessRequest,
   type UsageQuotaHistory,
@@ -278,30 +277,12 @@ const quotaHistoryByFilterAtom = Atom.family((filterKey: string) =>
 
 export function useUsageQuotaHistory(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
-  options?: {
-    readonly sinceTime?: string | undefined;
-    readonly untilTime?: string | undefined;
-    readonly scopeTargetKey?: string | undefined;
-    readonly driver?: ProviderDriverKind | undefined;
-    readonly includeSnapshots?: boolean | undefined;
-    readonly includeTokenEfficiency?: boolean | undefined;
-    readonly includeModelEfficiencies?: boolean | undefined;
-    readonly enabled?: boolean | undefined;
-  },
+  options: UsageQuotaHistoryInput & { readonly enabled?: boolean | undefined } = {},
 ): UsageQuotaHistoryView {
-  const enabled = options?.enabled ?? true;
+  const { enabled = true, ...request } = options;
   const filterKey = JSON.stringify({
-    ...(options?.sinceTime !== undefined ? { sinceTime: options.sinceTime } : {}),
-    ...(options?.untilTime !== undefined ? { untilTime: options.untilTime } : {}),
-    ...(options?.scopeTargetKey !== undefined ? { scopeTargetKey: options.scopeTargetKey } : {}),
-    ...(options?.driver !== undefined ? { driver: options.driver } : {}),
-    includeSnapshots: options?.includeSnapshots ?? false,
-    ...(options?.includeTokenEfficiency !== undefined
-      ? { includeTokenEfficiency: options.includeTokenEfficiency }
-      : {}),
-    ...(options?.includeModelEfficiencies !== undefined
-      ? { includeModelEfficiencies: options.includeModelEfficiencies }
-      : {}),
+    ...request,
+    includeSnapshots: request.includeSnapshots ?? false,
   });
   const environments = useAtomValue(
     enabled ? quotaHistoryByFilterAtom(filterKey) : EMPTY_QUOTA_HISTORY_ATOM,

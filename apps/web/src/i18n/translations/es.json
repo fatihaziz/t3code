@@ -718,6 +718,7 @@
   "08a29ac62ed7b44d": "Desfijar",
   "08a52827eb121ee5": "Extensión instalada",
   "08a665e9d68c0120": "No se pudo conectar con la transcripción en directo.",
+  "08a8b5437bd06428": "Intervalo de comparación",
   "08b028810a47dcf4": "Tipografía",
   "08c7ad8e62cb1049": [["names"], " reaccionó con el emoji de pulgar abajo"],
   "08cbda46f4044edb": "Sin vincular",
@@ -1501,6 +1502,7 @@
   "1225c4b6cfbd1c9c": "Cargando la última ejecución…",
   "122c3e355699e69d": "Así los agentes de aquí podrán iniciar hilos allí, enviarles mensajes y esperarlos. Aparece en Clientes autorizados, en Compartir y acceso de ese entorno, donde se puede revocar.",
   "122d06b433fc7581": "No se pudo cargar el archivo. Puede que se haya movido o eliminado.",
+  "1237acb401f9c215": "Tokens por 1 %",
   "123b603bb41f3798": "No se pudo vincular",
   "123cfce37039602e": "Checkout no disponible",
   "123d5a1dc0423a93": ["Entra en conflicto con ", ["commands"], "."],
@@ -2148,6 +2150,7 @@
   "1a8f76b3aee18b3c": "Comprobando la instalación actual",
   "1a91e028fcc66d25": "Prueba otra red o añade una ruta directa, como una dirección de Tailscale.",
   "1ab7dd271817a331": "Restablecer la confirmación al eliminar al valor predeterminado",
+  "1aba15d288267a0f": "Diario",
   "1abe7fdace9bed26": "Añadir filtro",
   "1ac7f8808875fbe3": "Separar el Magic Keyboard",
   "1acdad1899cb6e45": "Girar a…",
@@ -2409,6 +2412,7 @@
     " caracteres, así que T3 Code no lo abrió."
   ],
   "1d5611cd739be5bb": "No se puede abrir el menú contextual de la terminal",
+  "1d67e2b51b8f816a": [["tokens"], " tokens · ", ["percent"], " % usado"],
   "1d680532b84734ad": "Cuadro de mensaje: aumentar esfuerzo",
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
   "1d68310f4882ee9a": "Llegó otra aprobación, así que tu mensaje no se envió.",
@@ -4765,6 +4769,7 @@
       }
     ]
   ],
+  "37666f923f5c0a7b": ["A las ", ["time"]],
   "376c1a919cb09310": "Cargar más archivos",
   "376ea36e2bc8b32e": "Código nuevo",
   "3771eea5f0948aef": "Todos",
@@ -8295,6 +8300,7 @@
   "5ab6871c01dee1db": "Escribe tu propia respuesta o déjalo en blanco para usar la opción seleccionada",
   "5ac1024352ce36a5": "Contenido de los ajustes",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
+  "5acb8ff76f36e56f": "12 h",
   "5ad5aa4104cfe16f": "Varios entornos",
   "5ada4dd68270c9ff": "Añadido",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
@@ -12093,6 +12099,7 @@
   "82b10d50406f35b8": "El nombre compartido de este grupo de proyectos en la barra lateral y en las listas de hilos.",
   "82b13c46005c2eab": "Cuándo compactar un hilo inactivo de más de 200 000 tokens: cuando vuelvas, justo antes de que caduque su caché de prompts, o nunca. Sustituye el valor predeterminado de Proveedores > Avanzado.",
   "82b53d699f86a160": "¿Qué app?",
+  "82b79f3fa0e2ddca": "Sobre la eficiencia de tokens",
   "82bae19370780d87": "Volver a comprobar",
   "82be4cf064746ea6": "Falló la configuración del worktree",
   "82c10a877d1455e8": "Puede estar desactualizado",
@@ -12114,6 +12121,7 @@
   "82e06f1c9780e8ed": [["days"], " d"],
   "82e38af285845cd4": "Cargando el diff...",
   "82e51b23022c7c0d": "Responsable",
+  "82ec5844a645f920": "Sin datos",
   "82f90776dbf36695": [
     ["size"],
     " ",
@@ -12798,6 +12806,7 @@
   "8a51da6d48b38844": "Escritura de caché",
   "8a52f98a7c002b34": "Los comentarios de línea se escriben sobre el cambio completo",
   "8a671ec441369708": "Falló la actualización. Reintentar",
+  "8a6b0d63122f7e3d": "Eficiencia de tokens",
   "8a6e05d6d20b1069": ["Aumentó un ", ["change"], " respecto a la referencia"],
   "8a7223f16f4cb7a3": [
     [
@@ -18281,6 +18290,7 @@
   "c6ceeb7c952fb716": "El proceso terminó",
   "c6cf90f7bf8cd51f": "Submódulos de worktrees",
   "c6f1cf8fa65bd731": "Pregunta al agente sobre estas líneas…",
+  "c6f6e63d11fb9a6f": "Sin comparación",
   "c6f9bb1c747cc0f0": "Ajustar líneas",
   "c6fd2848c9e031cd": ["La entrada de licencia ", ["number"], " no es un objeto."],
   "c70997735272aa6c": "Copia el token y empareja desde otro cliente usando el host accesible de este backend.",
@@ -20967,6 +20977,7 @@
   "e305f798ec528d2f": ["No hay ruta SSH a ", ["environment"]],
   "e30ed48a0b98a0ca": ["Reintentando en ", ["delay"], " ms."],
   "e3149348ae6d1a75": "Cancelar inicio de sesión",
+  "e31a629be45a137c": "Tokens de T3 por cada 1 % de la cuota seleccionada. Los modelos usados y la actividad fuera de T3 pueden afectar al valor.",
   "e31ab43e664b6759": "Lint",
   "e3202f9db28aaf1c": [
     "Pide a un administrador de ",

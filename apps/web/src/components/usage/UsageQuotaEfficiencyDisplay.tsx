@@ -474,8 +474,8 @@ interface ProviderPoolBucket {
   readonly label: string | null;
 }
 
-function resolveWindowPoolBucket(
-  entry: UsageQuotaWindowEfficiency,
+export function resolveWindowPoolBucket(
+  entry: Pick<UsageQuotaWindowEfficiency, "windowId" | "windowLabel" | "driver">,
   gt: ReturnType<typeof useGT>,
 ): ProviderPoolBucket {
   if (entry.driver === "antigravity") {

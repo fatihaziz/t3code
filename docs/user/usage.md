@@ -37,6 +37,10 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
+**Token efficiency** compares how many recorded tokens you got per percentage point of subscription usage. **Daily** opens first and compares today with yesterday in your local time zone. Pick **5h**, **12h**, or **Weekly** to compare adjacent periods. Even a weekly-only subscription can show a five-hour change. The selector leaves the provider's actual remaining balance and reset schedule alone.
+
+For example, 60,000 tokens for 2% today versus 80,000 for 2% yesterday means 25% fewer tokens per point. A different mix of models, cached tokens, or use outside T3 can also move this estimate. A drop alone cannot establish that a provider cut your allowance. Partial periods reflect observed usage so far. If either period lacks comparable readings, the change stays unavailable.
+
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Cycle history (forward-only)**: Expand **Cycle history** on a quota card under **Usage → Limits** to inspect recorded open and closed cycles per account and window. Rows label timing (**At reset** within 15 minutes of reset, otherwise **Last observed** with remaining time or age), completeness, and `pp` change, and include **View tokens** to jump to **Usage → Tokens** for that cycle's timeframe. Cycle history notes **Capacity: Unavailable** and **T3-recorded usage only** because traffic outside T3 Code is excluded and provider quota capacity cannot be inferred from percentages.
