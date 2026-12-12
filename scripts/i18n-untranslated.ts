@@ -17,10 +17,14 @@ const SPLIT = new Set([
   "apps/mobile-nitro/src/features",
 ]);
 
-const lint = NodeChildProcess.spawnSync("vp", ["lint", "--format=json", ...ROOTS], {
-  encoding: "utf8",
-  maxBuffer: 512 * 1024 * 1024,
-});
+const lint = NodeChildProcess.spawnSync(
+  "vp",
+  ["exec", "effect-tsgo", "vp", "lint", "--format=json", ...ROOTS],
+  {
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  },
+);
 const report: { diagnostics: ReadonlyArray<{ code?: string; filename: string }> } = JSON.parse(
   lint.stdout,
 );
