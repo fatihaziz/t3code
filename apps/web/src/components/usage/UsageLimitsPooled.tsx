@@ -676,90 +676,19 @@ interface AccountCycleSeries {
   readonly liveWindowEfficiency: UsageQuotaWindowEfficiency | null;
 }
 
-function resolveMemberQuotaTargets(
-  presentations: Parameters<typeof collectLimitAccounts>[0],
-  member: LimitPoolMember,
-  accountKeys: ReadonlySet<string>,
-): readonly QuotaScopeTarget[] {
-  const targets: QuotaScopeTarget[] = [];
-  const account = member.account;
-  const accountEmail = account.email?.trim().toLowerCase();
-  const accountFingerprint = account.limits.credentialFingerprint;
-  const displayName =
-    account.displayName ??
-    account.email ??
-    providerClients.get(account.driver)?.label ??
-    String(account.driver);
-
-  const meter = {
+function resolveMemberQuotaTargets({
+  account,
+  window,
+}: LimitPoolMember): readonly QuotaScopeTarget[] {
+  return (account.historySources ?? []).map((source) => ({
+    ...source,
     driver: account.driver,
     accountKey: account.key,
-    windowId: member.window.id,
-    windowLabel: member.window.label,
-    windowKind: member.window.kind,
-  };
-
-  for (const [environmentId, presentation] of presentations) {
-    const envLabel = presentation.entry.target.label;
-    for (const provider of presentation.serverConfig?.providers ?? []) {
-      if (provider.driver !== account.driver) continue;
-      const providerKey = `${environmentId}:${provider.instanceId}`;
-      const keyMatch = account.key === providerKey;
-      // The same email can hold subscriptions in several workspaces.
-      if (!keyMatch && accountKeys.has(providerKey)) continue;
-      const redeemMatch =
-        account.redeem !== null &&
-        account.redeem.environmentId === environmentId &&
-        "instanceId" in account.redeem.input &&
-        account.redeem.input.instanceId === provider.instanceId;
-      const emailMatch =
-        accountEmail !== undefined && provider.auth.email?.trim().toLowerCase() === accountEmail;
-      const fpMatch =
-        accountFingerprint !== undefined &&
-        provider.usageLimits?.credentialFingerprint === accountFingerprint;
-      if (keyMatch || redeemMatch || emailMatch || fpMatch) {
-        targets.push({
-          ...meter,
-          environmentId,
-          environmentLabel: envLabel,
-          scopeTargetKey: `provider:${provider.instanceId}`,
-          accountLabel: provider.auth.email ?? provider.displayName ?? displayName,
-        });
-      }
-    }
-
-    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      for (const sourceAccount of source.accounts) {
-        if (sourceAccount.driver !== account.driver) continue;
-        const sourceKey = `${environmentId}:${source.id}:${sourceAccount.id}${sourceAccount.workspaceId ? `:${sourceAccount.workspaceId}` : ""}`;
-        if (account.key !== sourceKey && accountKeys.has(sourceKey)) continue;
-        const emailMatch =
-          accountEmail !== undefined && sourceAccount.email?.trim().toLowerCase() === accountEmail;
-        const fpMatch =
-          accountFingerprint !== undefined &&
-          sourceAccount.usageLimits.credentialFingerprint === accountFingerprint;
-        const redeemMatch =
-          account.redeem !== null &&
-          account.redeem.environmentId === environmentId &&
-          "sourceId" in account.redeem.input &&
-          account.redeem.input.sourceId === source.id &&
-          account.redeem.input.accountId === sourceAccount.id;
-        const keySuffixMatch =
-          account.key === sourceKey || account.key.endsWith(`:${sourceAccount.id}`);
-        if (redeemMatch || emailMatch || fpMatch || keySuffixMatch) {
-          targets.push({
-            ...meter,
-            environmentId,
-            environmentLabel: envLabel,
-            scopeTargetKey: `usageLimitSource:${source.id}:${sourceAccount.id}`,
-            accountLabel: sourceAccount.email ?? displayName,
-          });
-        }
-      }
-    }
-  }
-
-  return targets;
+    accountLabel: account.email ?? account.displayName ?? String(account.driver),
+    windowId: window.id,
+    windowLabel: window.label,
+    windowKind: window.kind,
+  }));
 }
 
 function resolveAccountCycleSeries(
@@ -1430,13 +1359,11 @@ function ProviderHeading({
 function PoolSection({
   pool,
   now,
-  presentations,
   quotaHistoryByEnvironment,
   onViewTokensForCycle,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly quotaHistoryByEnvironment: ReadonlyMap<EnvironmentId, EnvironmentQuotaHistoryStatus>;
   readonly onViewTokensForCycle?:
     | ((range: { readonly sinceDay: UsageDay; readonly untilDay: UsageDay }) => void)
@@ -1444,17 +1371,10 @@ function PoolSection({
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const accountKeys = new Set(pool.accounts.map((account) => account.key));
-  const cards = displayLimitWindows(pool).map((window) => {
-    const targets = new Map<string, QuotaScopeTarget>();
-    for (const member of window.members) {
-      for (const target of resolveMemberQuotaTargets(presentations, member, accountKeys)) {
-        const key = targetKey(target);
-        if (!targets.has(key)) targets.set(key, target);
-      }
-    }
-    return { window, targets: [...targets.values()] };
-  });
+  const cards = displayLimitWindows(pool).map((window) => ({
+    window,
+    targets: window.members.flatMap(resolveMemberQuotaTargets),
+  }));
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
@@ -1546,7 +1466,6 @@ export function UsageLimitsPooled({
             key={pool.driver}
             pool={pool}
             now={now}
-            presentations={presentations}
             quotaHistoryByEnvironment={resolvedQuotaHistory}
             onViewTokensForCycle={onViewTokensForCycle}
           />
