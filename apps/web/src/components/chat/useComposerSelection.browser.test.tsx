@@ -79,6 +79,7 @@ function Picker(props: {
   thread: EnvironmentThreadShell;
   runtime: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
   model?: string;
+  effort?: string;
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
@@ -109,6 +110,7 @@ function Picker(props: {
         onProviderModelSelectStable(
           props.thread.modelSelection.instanceId,
           props.model ?? stored.model,
+          props.effort ? { effort: { id: "effort", value: props.effort } } : undefined,
         )
       }
     >
@@ -116,6 +118,65 @@ function Picker(props: {
     </button>
   );
 }
+
+it("saves effort on the shown model once without replacing its other options", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const speed = { id: "serviceTier", value: "fast" };
+  const thread = {
+    ...cursorThread("thread-repick-effort"),
+    modelSelection: createModelSelection(cursor, stored.model, [
+      { id: "effort", value: "medium" },
+      speed,
+    ]),
+  };
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  const catalog = [
+    {
+      ...providers[0]!,
+      models: [
+        {
+          slug: stored.model,
+          name: "Opus",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                type: "select" as const,
+                id: "effort",
+                label: "Effort",
+                options: [
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={thread} runtime={null} providers={catalog} effort="high" />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  await vi.waitFor(() =>
+    expect(setModelSelection).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: {
+          threadId: thread.id,
+          modelSelection: {
+            instanceId: cursor,
+            model: stored.model,
+            options: [{ id: "effort", value: "high" }, speed],
+          },
+        },
+      }),
+    ),
+  );
+});
 
 it("saves a re-picked model again when its first save failed", async () => {
   const { setModelSelection } = setup();

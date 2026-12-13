@@ -242,6 +242,7 @@ export function ComposerControlsBar(props: {
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      promptUltrathink={promptUltrathink}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}

@@ -47,9 +47,10 @@ function describeUnavailableInstance(
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const RAIL_BUTTON_CLASS_NAME =
-  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none";
+  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
+  horizontal: boolean;
   entry: ProviderInstanceEntry;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   selected: boolean;
@@ -77,6 +78,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
     <Toolbar.Button
       className={cn(
         RAIL_BUTTON_CLASS_NAME,
+        props.horizontal && "aria-pressed:bg-primary/15 aria-pressed:text-primary",
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
       data-provider-accent-color={props.entry.accentColor}
@@ -123,11 +125,14 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   const trigger = isDisabled ? <span className="relative block w-full">{button}</span> : button;
 
   return (
-    <div className="relative w-full" data-model-picker-provider={props.entry.instanceId}>
+    <div
+      className={props.horizontal ? "relative w-9 shrink-0" : "relative w-full"}
+      data-model-picker-provider={props.entry.instanceId}
+    >
       <Tooltip>
         <TooltipTrigger render={trigger} />
         <TooltipPopup
-          side={PICKER_TOOLTIP_SIDE}
+          side={props.horizontal ? "top" : PICKER_TOOLTIP_SIDE}
           sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
           align="center"
         >
@@ -139,6 +144,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
 });
 
 export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
+  horizontal?: boolean;
   selectedInstanceId: ProviderInstanceId | "favorites";
   onSelectInstance: (instanceId: ProviderInstanceId | "favorites") => void;
   onFocusSearch: () => void;
@@ -152,6 +158,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 }) {
   const m = useMessages();
   const showFavorites = props.showFavorites ?? true;
+  const horizontal = props.horizontal === true;
   const [hoveredInstanceId, setHoveredInstanceId] = useState<ProviderInstanceId | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement>(null);
   const [selectedIndicatorTop, setSelectedIndicatorTop] = useState<number | null>(null);
@@ -164,6 +171,10 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     const selectedItem = Array.from(
       content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
     ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
+    if (horizontal) {
+      selectedItem?.scrollIntoView({ inline: "nearest", block: "nearest" });
+      return;
+    }
     if (!selectedItem) {
       setSelectedIndicatorTop(null);
       return;
@@ -173,27 +184,39 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     // Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
     props.instanceEntries,
     props.selectedInstanceId,
+    horizontal,
     showFavorites,
   ]);
 
   return (
     <Toolbar.Root
-      className="flex w-11 shrink-0 flex-col overflow-hidden bg-muted/30"
+      className={cn(
+        "flex shrink-0 overflow-hidden",
+        horizontal ? "items-center px-1" : "w-11 flex-col bg-muted/30",
+      )}
       data-model-picker-sidebar="true"
       aria-label={m(msg("Providers"))}
-      orientation="vertical"
+      orientation={horizontal ? "horizontal" : "vertical"}
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "ArrowRight") {
+        if (event.key === (horizontal ? "ArrowUp" : "ArrowRight")) {
           event.preventDefault();
           props.onFocusSearch();
           return;
         }
       }}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div ref={sidebarContentRef} className="relative flex min-h-full flex-col gap-1 p-1">
-          {selectedIndicatorTop !== null ? (
+      <div
+        className={cn(
+          "flex-1 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          horizontal ? "min-w-0 overflow-x-auto" : "min-h-0 overflow-y-auto",
+        )}
+      >
+        <div
+          ref={sidebarContentRef}
+          className={cn("relative flex gap-1 p-1", !horizontal && "min-h-full flex-col")}
+        >
+          {!horizontal && selectedIndicatorTop !== null ? (
             <div
               data-model-picker-selected-indicator="true"
               className="pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out forced-colors:bg-[Highlight] motion-reduce:transition-none"
@@ -202,12 +225,18 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ) : null}
           {showFavorites ? (
             <>
-              <div className="relative w-full" data-model-picker-provider="favorites">
+              <div
+                className={horizontal ? "relative w-9 shrink-0" : "relative w-full"}
+                data-model-picker-provider="favorites"
+              >
                 <Tooltip>
                   <TooltipTrigger
                     render={
                       <Toolbar.Button
-                        className={RAIL_BUTTON_CLASS_NAME}
+                        className={cn(
+                          RAIL_BUTTON_CLASS_NAME,
+                          horizontal && "aria-pressed:bg-primary/15 aria-pressed:text-primary",
+                        )}
                         onClick={() => props.onSelectInstance("favorites")}
                         type="button"
                         aria-label={m(msg("Favorites"))}
@@ -218,7 +247,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                     }
                   />
                   <TooltipPopup
-                    side={PICKER_TOOLTIP_SIDE}
+                    side={horizontal ? "top" : PICKER_TOOLTIP_SIDE}
                     sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
                     align="center"
                   >
@@ -226,12 +255,16 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   </TooltipPopup>
                 </Tooltip>
               </div>
-              <div className="border-b border-border/70" aria-hidden="true" />
+              <div
+                className={cn("border-border/70", horizontal ? "my-2 border-r" : "border-b")}
+                aria-hidden="true"
+              />
             </>
           ) : null}
 
           {props.instanceEntries.map((entry) => (
             <ModelPickerSidebarItem
+              horizontal={horizontal}
               key={entry.instanceId}
               entry={entry}
               instanceEntries={props.instanceEntries}
@@ -248,7 +281,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
         </div>
       </div>
       {props.onAddProvider ? (
-        <div className="shrink-0 p-1 pt-0">
+        <div className={cn("shrink-0 p-1", horizontal ? "w-11" : "pt-0")}>
           <Tooltip>
             <TooltipTrigger
               render={
@@ -266,7 +299,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               }
             />
             <TooltipPopup
-              side={PICKER_TOOLTIP_SIDE}
+              side={horizontal ? "top" : PICKER_TOOLTIP_SIDE}
               sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
               align="center"
             >

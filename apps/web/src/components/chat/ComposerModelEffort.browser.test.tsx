@@ -12,7 +12,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
+import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -95,14 +100,16 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   expect(status.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
   await expect.element(status).toHaveTextContent("");
 
-  const levels = screen.getByRole("radiogroup", { name: "Thinking" });
-  await expect.element(levels.getByRole("radio")).toHaveLength(3);
+  const levels = screen.getByRole("slider", { name: "Thinking" });
+  await expect.element(levels).toHaveAttribute("aria-valuetext", "Medium");
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
 
   // Up and Down walk from the levels through the option rows without opening their menus.
   await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  await expect.element(levels).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(levels).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.keyboard("{ArrowLeft}{ArrowDown}{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
   await expect.element(speed).toHaveFocus();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
@@ -123,4 +130,37 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
+
+it("previews permissions, cancels on Escape and cannot confirm a restricted mode", async () => {
+  const changes: string[] = [];
+  await using screen = await render(
+    <ComposerPickerFooter
+      traits={null}
+      runtimeMode="approval-required"
+      runtimeModeOptions={runtimeModeOptions.map((mode) => ({
+        ...resolveRuntimeModeOption(mode),
+        ...(mode === "full-access" ? { disabledReason: "Blocked by policy" } : {}),
+      }))}
+      onRuntimeModeChange={(mode) => changes.push(mode)}
+    />,
+    { router: false },
+  );
+  const permissions = screen.getByRole("button", { name: "Permissions: Supervised" });
+  const slider = page.getByRole("slider", { name: "Permissions" });
+  await permissions.click();
+  await expect.element(slider).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Auto-accept edits");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(permissions).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(slider).toHaveFocus();
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Supervised");
+  await userEvent.keyboard("{End}{Enter}");
+  await expect.element(page.getByText("Blocked by policy")).toBeVisible();
+  expect(changes).toEqual([]);
+  await userEvent.keyboard("{Home}{ArrowRight}{Enter}");
+  await expect.element(slider).not.toBeInTheDocument();
+  expect(changes).toEqual(["auto-accept-edits"]);
 });

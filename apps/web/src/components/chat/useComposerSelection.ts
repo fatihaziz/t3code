@@ -1,5 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
+import {
+  isReasoningControl,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -9,6 +13,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   ProviderInstanceId,
+  type ProviderOptionSelection,
   type ServerProvider,
   type ThreadId,
   RuntimeMode,
@@ -134,7 +139,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; effort?: ProviderOptionSelection },
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
@@ -190,12 +195,12 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       activeThread.modelSelection.instanceId;
     const shownSelection =
       draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
-    if (
-      !resolvedModel ||
-      (instanceId === shownInstanceId &&
-        shownSelection.instanceId === instanceId &&
-        shownSelection.model === resolvedModel)
-    ) {
+    const pickingShown =
+      instanceId === shownInstanceId &&
+      shownSelection.instanceId === instanceId &&
+      shownSelection.model === resolvedModel;
+    const effort = options?.effort;
+    if (!resolvedModel || (pickingShown && !effort)) {
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
       if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -205,8 +210,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
-    const pickOptions =
-      rememberedOptions !== undefined && rememberedOptions.length > 0
+    const pickOptions = pickingShown
+      ? shownSelection.options
+      : rememberedOptions !== undefined && rememberedOptions.length > 0
         ? rememberedOptions
         : threadSelection.instanceId === instanceId &&
             entry !== undefined &&
@@ -217,9 +223,30 @@ export function useComposerSelection(input: ComposerSelectionInput) {
             )
           ? threadSelection.options
           : undefined;
+    const nextOptions = [...(pickOptions ?? [])];
+    if (effort) {
+      // The catalog may have refreshed since the row was rendered. Never apply a stale
+      // level or carry another instance's choices across a model switch.
+      const target = entry?.models.find((candidate) => candidate.slug === resolvedModel);
+      const descriptor = target?.capabilities?.optionDescriptors?.find(isReasoningControl);
+      if (
+        resolvedModel !== model ||
+        !descriptor ||
+        descriptor.id !== effort.id ||
+        (descriptor.type === "boolean"
+          ? typeof effort.value !== "boolean"
+          : !selectableProviderOptionChoices(descriptor).some(
+              (choice) => choice.id === effort.value,
+            ))
+      )
+        return;
+      const index = nextOptions.findIndex((option) => option.id === effort.id);
+      if (index < 0) nextOptions.push(effort);
+      else nextOptions[index] = effort;
+    }
     const nextModelSelection: ModelSelection =
-      pickOptions !== undefined && pickOptions.length > 0
-        ? { instanceId, model: resolvedModel, options: [...pickOptions] }
+      nextOptions.length > 0
+        ? { instanceId, model: resolvedModel, options: nextOptions }
         : { instanceId, model: resolvedModel };
     const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({
       hasStartedSession: activeRuntime !== null,

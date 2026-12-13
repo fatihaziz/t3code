@@ -25,7 +25,9 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
 
-In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.
+Type `/model ` in a draft to search. Use `Up` and `Down` to highlight a model, `Alt+Enter` to toggle its favorite star, and `Enter` to select it. `Escape` returns to the draft. With an empty search, `Left` focuses the provider strip; use `Left` and `Right` there to browse and `Up` to return to search.
+
+Hover a model and click one of its bars to choose the model and effort together. The slider below the list changes effort for the selected model only. In the editor, `Tab` and `Shift+Tab` cycle supported levels unless the editor needs the key. Press `Escape` then `Tab` to leave the editor. In the permissions popover, moving the slider previews a mode. Press `Enter` or choose **Confirm** to apply it.
 
 ## Copy pull request and thread references
 

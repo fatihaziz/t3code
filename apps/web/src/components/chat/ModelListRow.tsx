@@ -1,6 +1,12 @@
-import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
+} from "@t3tools/contracts";
+import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -11,6 +17,65 @@ import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+function QuickEffort(props: {
+  descriptor: ProviderOptionDescriptor;
+  onPick: (effort: ProviderOptionSelection) => void;
+}) {
+  const gt = useGT();
+  const [preview, setPreview] = useState<number | null>(null);
+  const { descriptor } = props;
+  const choices =
+    descriptor.type === "boolean"
+      ? [
+          { id: false, label: gt({ context: "option state" })`Off` },
+          { id: true, label: gt({ context: "option state" })`On` },
+        ]
+      : selectableProviderOptionChoices(descriptor);
+  if (!choices.length) return null;
+  return (
+    <div
+      data-quick-effort
+      className="hidden max-w-[50%] shrink-0 items-center group-hover:flex"
+      onPointerLeave={() => setPreview(null)}
+    >
+      <span aria-hidden="true" className="me-1 max-w-18 truncate text-xs text-muted-foreground">
+        {preview !== null ? choices[preview]?.label : null}
+      </span>
+      {choices.map((choice, index) => (
+        <button
+          key={String(choice.id)}
+          type="button"
+          tabIndex={-1}
+          aria-label={`${descriptor.label}: ${choice.label}`}
+          className={cn(
+            "flex h-6 shrink-0 cursor-pointer items-end justify-center pb-1",
+            choices.length > 6 ? "w-3.5" : "w-4",
+          )}
+          onPointerEnter={() => setPreview(index)}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onPick({ id: descriptor.id, value: choice.id });
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "w-1 rounded-full",
+              preview === null
+                ? "bg-foreground/55"
+                : index <= preview
+                  ? "bg-foreground"
+                  : "bg-foreground/20",
+            )}
+            style={{ height: 5 + Math.round((11 * index) / Math.max(1, choices.length - 1)) }}
+          />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -33,6 +98,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
   unavailable?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
+  quickEffort?: {
+    descriptor: ProviderOptionDescriptor;
+    onPick: (effort: ProviderOptionSelection) => void;
+  };
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
@@ -102,12 +171,16 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
+      {props.quickEffort ? <QuickEffort {...props.quickEffort} /> : null}
       <div className="flex shrink-0 items-center gap-1.5">
         <SharedTooltipTrigger
           render={
             <Button
               size="icon-xs"
               variant="ghost-muted"
+              tabIndex={-1}
+              aria-keyshortcuts="Alt+Enter"
+              onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
                 event.stopPropagation();
                 props.onToggleFavorite(props.instanceId, props.slug);
@@ -128,7 +201,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
               />
             </Button>
           }
-          label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
+          label={
+            <>
+              {props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}{" "}
+              <Kbd>Alt+Enter</Kbd>
+            </>
+          }
           align="center"
         />
         {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}

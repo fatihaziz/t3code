@@ -5,6 +5,7 @@ import {
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
+  type ProviderOptionSelection,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
@@ -29,6 +30,8 @@ import {
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
+import type { PromptUltrathink } from "./TraitsPicker";
+import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -363,10 +366,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string, commit?: boolean) => void;
+  onInstanceModelChange: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    commit?: boolean,
+    effort?: ProviderOptionSelection,
+  ) => void;
+  promptUltrathink?: PromptUltrathink;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
-  /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
+  /** The composer stacks search, providers and results above the selected model's controls. */
   docked?: boolean;
   /** Right at the end of the search text moves into the popup's effort column. */
   onFocusEffort?: () => void;
@@ -395,7 +404,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
-  const [railKey, setRailKey] = useState<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
@@ -535,6 +543,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     instanceId: ProviderInstanceId,
     additive = false,
     commit = false,
+    effort?: ProviderOptionSelection,
   ): string | null => {
     if (getModelDisabledReason?.(instanceId, modelSlug)) {
       return null;
@@ -548,11 +557,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return null;
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
-    if (!resolvedModel) return null;
+    if (!resolvedModel || (effort && resolvedModel !== modelSlug)) return null;
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
-      onInstanceModelChange(instanceId, resolvedModel, commit);
+      if (effort) onInstanceModelChange(instanceId, resolvedModel, true, effort);
+      else onInstanceModelChange(instanceId, resolvedModel, commit);
     }
     return resolvedModel;
   };
@@ -890,9 +900,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
     ))();
 
-  const railIndex = Math.max(0, selectableModelKeys.indexOf(railKey ?? activeModelKey ?? ""));
-  const railModel = filteredModelByKey.get(selectableModelKeys[railIndex] ?? "");
-  const railProgress = railIndex / Math.max(1, selectableModelKeys.length - 1);
   const modelJumpLabelByKey = modelJumpLabelsByKey(
     modelJumpModelKeys,
     keybindings,
@@ -967,6 +974,25 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
   };
 
+  const providers = showSidebar && (
+    <ModelPickerSidebar
+      horizontal={props.docked === true}
+      selectedInstanceId={selectedInstanceId}
+      onSelectInstance={handleSelectInstance}
+      onFocusSearch={focusSearchInput}
+      instanceEntries={sidebarInstanceEntries}
+      showFavorites
+      {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
+      {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
+      {...(lockedDisabledInstanceIds
+        ? {
+            disabledInstanceIds: lockedDisabledInstanceIds,
+            getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
+              gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+          }
+        : {})}
+    />
+  );
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
@@ -974,8 +1000,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex overflow-hidden",
+          props.docked ? "h-75 min-h-36 w-full" : "max-h-86.5 w-screen max-w-90",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -989,24 +1015,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         }
         data-model-picker-content="true"
       >
-        {showSidebar && (
-          <ModelPickerSidebar
-            selectedInstanceId={selectedInstanceId}
-            onSelectInstance={handleSelectInstance}
-            onFocusSearch={focusSearchInput}
-            instanceEntries={sidebarInstanceEntries}
-            showFavorites
-            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
-            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
-            {...(lockedDisabledInstanceIds
-              ? {
-                  disabledInstanceIds: lockedDisabledInstanceIds,
-                  getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
-                    gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
-                }
-              : {})}
-          />
-        )}
+        {!props.docked && providers}
 
         <Combobox<string, boolean>
           inline
@@ -1020,7 +1029,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
-            if (props.docked) setRailKey(highlightedModelKeyRef.current);
             if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
               void modelListRef.current?.scrollIndexIntoView?.({
                 index: eventDetails.index,
@@ -1058,7 +1066,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           <div
             className={cn(
               "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
-              showSidebar && "border-l border-border/70",
+              showSidebar && !props.docked && "border-l border-border/70",
             )}
           >
             <ComboboxSearchInput
@@ -1096,6 +1104,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     button.focus();
                     return;
                   }
+                }
+                if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                  (e as typeof e & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const key = highlightedModelKeyRef.current;
+                  const item = key && filteredModelByKey.get(key);
+                  if (!e.repeat && item && !getModelDisabledReason?.(item.instanceId, item.slug)) {
+                    toggleFavorite(item.instanceId, item.slug);
+                  }
+                  return;
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
@@ -1158,56 +1177,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
-            {props.docked && railModel && selectableModelKeys.length > 1 ? (
-              <div className="flex items-center gap-3 border-b border-border/60 bg-background/40 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                  {railModel.shortName ?? railModel.name}
-                </span>
-                <input
-                  aria-label={gt`Choose model`}
-                  aria-valuetext={`${railModel.instanceDisplayName} · ${railModel.name}`}
-                  type="range"
-                  className="settings-slider w-2/5 min-w-0"
-                  style={
-                    {
-                      "--settings-slider-progress": `${railProgress * 100}%`,
-                      "--settings-slider-fill-offset": `${0.5 - railProgress}rem`,
-                    } as React.CSSProperties
-                  }
-                  min={0}
-                  max={selectableModelKeys.length - 1}
-                  value={railIndex}
-                  onChange={(event) => {
-                    const key = selectableModelKeys[event.currentTarget.valueAsNumber];
-                    if (!key) return;
-                    setRailKey(key);
-                    void modelListRef.current?.scrollIndexIntoView?.({
-                      index: filteredItemKeys.indexOf(key),
-                      animated: false,
-                    });
-                  }}
-                  onPointerUp={(event) => {
-                    const key = selectableModelKeys[event.currentTarget.valueAsNumber];
-                    const model = key && filteredModelByKey.get(key);
-                    if (model) handleModelSelect(model.slug, model.instanceId);
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key !== "Enter" ||
-                      event.nativeEvent.isComposing ||
-                      event.keyCode === 229
-                    )
-                      return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    handleModelSelect(railModel.slug, railModel.instanceId, event.shiftKey, true);
-                  }}
-                />
-                <span className="text-2xs text-muted-foreground tabular-nums">
-                  {railIndex + 1}/{selectableModelKeys.length}
-                </span>
-              </div>
-            ) : null}
+            {props.docked && providers}
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
@@ -1281,6 +1251,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const effort =
+                  props.docked && !disabledReason && !model.isUnavailable
+                    ? entryByInstanceId
+                        .get(model.instanceId)
+                        ?.models.find((candidate) => candidate.slug === model.slug)
+                        ?.capabilities?.optionDescriptors?.find(isReasoningControl)
+                    : undefined;
                 return (
                   <ModelListRow
                     key={modelKey}
@@ -1306,6 +1283,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     unavailable={model.isUnavailable === true}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
+                    {...(effort &&
+                    !(
+                      effort.type === "select" &&
+                      effort.promptInjectedValues?.length &&
+                      props.promptUltrathink !== "none"
+                    )
+                      ? {
+                          quickEffort: {
+                            descriptor: effort,
+                            onPick: (choice) =>
+                              handleModelSelect(model.slug, model.instanceId, false, true, choice),
+                          },
+                        }
+                      : {})}
                     onToggleFavorite={toggleFavorite}
                   />
                 );

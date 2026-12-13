@@ -496,7 +496,162 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
-it.each([390, 920])("keyboard model rail at %i", async (width) => {
+it.each([390, 920])("one-click effort on matching model slugs at %i", async (width) => {
+  await using stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(width, 844);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = threadWithHistory("quick-effort-" + width, 0);
+  const providers = ["codex", "work"].map((instanceId) => ({
+    ...CODEX_PROVIDER,
+    instanceId,
+    displayName: instanceId === "work" ? "Work" : "Personal",
+    models: CODEX_PROVIDER.models.map((model) => ({
+      ...model,
+      name: instanceId === "work" ? "Work " + model.name : model.name,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: instanceId === "work" ? "work_level" : "reasoningEffort",
+            role: "reasoning",
+            type: "select",
+            label: "Reasoning",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "medium", label: "Medium", isDefault: true },
+              { id: "high", label: "High" },
+              { id: "xhigh", label: "Extra High" },
+              { id: "max", label: "Max" },
+              { id: "ultra", label: "Ultra" },
+              { id: "persistent", label: "persistent" },
+            ],
+          },
+          { id: "fastMode", type: "boolean", label: "Fast", currentValue: false },
+        ],
+      },
+    })),
+  }));
+  const settings = {
+    favorites: providers.flatMap((provider) =>
+      provider.models.map((model) => ({ provider: provider.instanceId, model: model.slug })),
+    ),
+    providerInstances: { work: { driver: "codex", enabled: true, config: {} } },
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers,
+    settings,
+  });
+  const favorites = vi.fn(() => Effect.succeed(settings));
+  using _save = answerRpc(WS_METHODS.serverUpdateSettings, favorites);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    effortDisplay: "label",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  (editor.element() as HTMLElement).focus();
+  await userEvent.keyboard("draft /model ");
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toHaveFocus();
+  const work = page.getByRole("option", { name: /Work GPT-5\.5/ });
+  const personal = page.getByRole("option", { name: /GPT-5\.5.*Personal/ });
+  await page
+    .getByRole("toolbar", { name: "Providers" })
+    .getByRole("button", { name: "Favorites" })
+    .click();
+  await expect.element(search).toHaveFocus();
+  await expect.element(work).toBeVisible();
+  const levels = page.getByRole("slider", { name: "Reasoning" });
+  const initial = levels.element().getAttribute("aria-valuetext");
+  await expect
+    .element(page.getByRole("toolbar", { name: "Providers" }))
+    .toHaveAttribute("aria-orientation", "horizontal");
+  await userEvent.keyboard("{ArrowDown}{Alt>}{Enter}{/Alt}");
+  await vi.waitFor(() =>
+    expect(favorites).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        patch: expect.objectContaining({
+          setModelFavorites: [expect.objectContaining({ favorite: false })],
+        }),
+      }),
+    ),
+  );
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-model-picker-sidebar]")).not.toBeNull(),
+  );
+  await userEvent.keyboard("{Tab}");
+  await expect.element(levels).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Shift>}{Tab}{/Shift}");
+  await expect.element(search).toHaveFocus();
+  for (const row of [work, personal, work]) await row.hover();
+  const effort = work.getByRole("button", { name: "Reasoning: Max" });
+  await effort.hover();
+  await expect.element(work.getByText("Max")).toBeVisible();
+  expect(levels.element().getAttribute("aria-valuetext")).toBe(initial);
+  const picks = () =>
+    dispatchedCommands().filter((command) => command.type === "thread.model-selection.set");
+  expect(picks()).toHaveLength(0);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  await page.screenshot({ path: `__screenshots__/quick-effort-${width}.png` });
+  await effort.click();
+  await expect.element(editor).toHaveFocus();
+  const selected = {
+    instanceId: "work",
+    model: "gpt-5.5",
+    options: [{ id: "work_level", value: "max" }],
+  };
+  // Changing instances stays local until send; an intermediate write can replace a live session.
+  expect(picks()).toHaveLength(0);
+  await userEvent.keyboard("/model ");
+  await expect.element(levels).toHaveAttribute("aria-valuetext", "Max");
+  const permissionButton = document.querySelector<HTMLButtonElement>(
+    "[data-composer-permissions-trigger]",
+  );
+  if (!permissionButton) throw new Error("Missing permissions");
+  await userEvent.click(permissionButton);
+  const permissions = page.getByRole("slider", { name: "Permissions" });
+  await expect.element(permissions).toHaveFocus();
+  await userEvent.keyboard("{Home}");
+  await expect.element(permissions).toHaveAttribute("aria-valuetext", "Supervised");
+  await page.screenshot({ path: `__screenshots__/permissions-${width}.png` });
+  await userEvent.keyboard("{Escape}");
+  await expect.element(permissions).not.toBeInTheDocument();
+  await expect.element(search).toBeVisible();
+  expect(dispatchedCommands().some((command) => command.type === "thread.runtime-mode.set")).toBe(
+    false,
+  );
+  await userEvent.keyboard("{Escape}");
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("kept{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "draft kept",
+        modelSelection: expect.objectContaining({
+          instanceId: "work",
+          model: "gpt-5.5",
+          options: expect.arrayContaining(selected.options),
+        }),
+      }),
+    ),
+  );
+});
+
+it.each([390, 920])("keyboard model and effort picker at %i", async (width) => {
   await using stack = new AsyncDisposableStack();
   const { innerWidth, innerHeight } = window;
   stack.defer(() => page.viewport(innerWidth, innerHeight));
@@ -563,15 +718,18 @@ it.each([390, 920])("keyboard model rail at %i", async (width) => {
   await expect.element(search).toHaveValue("gpt");
   await expect.element(page.getByRole("option", { name: /GPT-5.5/ })).toBeVisible();
   await userEvent.keyboard("{ArrowDown}");
-  const slider = page.getByRole("slider", { name: "Choose model" });
-  await expect.element(slider).toHaveValue("1");
-  if (width === 920) {
-    await userEvent.keyboard("{Tab}");
-    await expect.element(slider).toHaveFocus();
-    await userEvent.keyboard("{ArrowLeft}");
-    await expect.element(slider).toHaveValue("0");
-    await userEvent.keyboard("{ArrowRight}");
-  }
+  await expect.element(page.getByRole("slider", { name: "Choose model" })).not.toBeInTheDocument();
+  const slider = page.getByRole("slider", { name: "Reasoning" });
+  await userEvent.keyboard("{Tab}");
+  await expect.element(slider).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Home}{ArrowDown}");
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="option"][data-highlighted]')?.textContent).toContain(
+      "GPT-5.5",
+    ),
+  );
   await userEvent.keyboard("{Enter}");
   await expect.element(editor).toHaveFocus();
   const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
