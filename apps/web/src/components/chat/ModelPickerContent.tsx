@@ -309,6 +309,7 @@ function ModelPickerList({
       <ComboboxListVirtualized>
         <LegendList<string>
           ref={scrollRef}
+          tabIndex={-1}
           data={itemKeys}
           extraData={extraData}
           keyExtractor={(modelKey) => modelKey}

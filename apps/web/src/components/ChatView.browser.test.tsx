@@ -510,7 +510,15 @@ it.each([390, 920])("one-click effort on matching model slugs at %i", async (wid
     ...CODEX_PROVIDER,
     instanceId,
     displayName: instanceId === "work" ? "Work" : "Personal",
-    models: CODEX_PROVIDER.models.map((model) => ({
+    models: [
+      ...CODEX_PROVIDER.models,
+      // Overflow matters: Chromium puts scrollable lists in the native tab order.
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...CODEX_PROVIDER.models[0]!,
+        slug: `extra-${i}`,
+        name: `Extra ${i}`,
+      })),
+    ].map((model) => ({
       ...model,
       name: instanceId === "work" ? "Work " + model.name : model.name,
       capabilities: {
@@ -574,6 +582,9 @@ it.each([390, 920])("one-click effort on matching model slugs at %i", async (wid
   await expect.element(work).toBeVisible();
   const levels = page.getByRole("slider", { name: "Reasoning" });
   const initial = levels.element().getAttribute("aria-valuetext");
+  const labels = document.querySelectorAll("[data-model-picker-effort] button[tabindex='-1']");
+  expect(labels).toHaveLength(7);
+  for (const label of labels) expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
   await expect
     .element(page.getByRole("toolbar", { name: "Providers" }))
     .toHaveAttribute("aria-orientation", "horizontal");

@@ -272,7 +272,7 @@ function PickerSlider(props: {
         />
       </div>
       {!permission && (
-        <div className="relative mx-3.5 mt-1 h-4">
+        <div className="mt-1 flex h-4 items-center justify-between gap-1 px-0.5">
           {stops.map((stop, i) => (
             <SharedTooltipTrigger
               key={stop.label}
@@ -283,20 +283,10 @@ function PickerSlider(props: {
                   tabIndex={-1}
                   disabled={props.locked}
                   className={cn(
-                    "absolute cursor-pointer truncate text-muted-foreground hover:text-foreground disabled:cursor-not-allowed",
+                    "cursor-pointer truncate text-muted-foreground hover:text-foreground disabled:cursor-not-allowed",
                     stops.length > 6 ? "text-2xs" : "text-xs",
                     index === i && "font-medium text-foreground",
                   )}
-                  style={{
-                    insetInlineStart: `${(100 * i) / Math.max(1, stops.length - 1)}%`,
-                    translate:
-                      i === 0
-                        ? "-0.75rem"
-                        : i === stops.length - 1
-                          ? "calc(-100% + 0.75rem)"
-                          : "-50%",
-                    maxWidth: `calc(${100 / Math.max(1, stops.length - 1)}% - 1px)`,
-                  }}
                   onClick={() => props.onChange(i)}
                 />
               }
