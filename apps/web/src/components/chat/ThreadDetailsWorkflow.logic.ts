@@ -29,6 +29,7 @@ export interface WorkflowStageStepItem {
 export interface WorkflowDisplayState {
   readonly assistantMode: ThreadWorkflowSummary["assistantMode"];
   readonly executions: NonNullable<ThreadWorkflowSummary["executions"]>;
+  readonly usageTruncated: boolean;
   readonly steeringUsage: ThreadWorkflowSummary["steeringUsage"];
   readonly workerUsage: ThreadWorkflowSummary["workerUsage"];
   readonly stage: ThreadWorkflowStage;
@@ -139,6 +140,7 @@ export function resolveWorkflowDisplayState(
     workerCounts: summary.workerCounts,
     assistantMode: summary.assistantMode,
     executions: summary.executions ?? [],
+    usageTruncated: summary.usageTruncated === true,
     steeringUsage: summary.steeringUsage,
     workerUsage: summary.workerUsage,
     openCheckCount: summary.openCheckCount,
@@ -199,6 +201,21 @@ export function resolveTokenSaverDisplay(input: {
     netSavedTokens: accounting.netSavedTokens,
     accounting,
   };
+}
+
+export function estimatedContextSaved(
+  executions: WorkflowDisplayState["executions"],
+  truncated = false,
+) {
+  if (truncated || !executions.length) return null;
+  let bytes = 0;
+  for (const execution of executions) {
+    const basis = execution.delegationContext;
+    if (execution.executionStatus !== "completed" || !basis?.toolBytes || !basis.handoffBytes)
+      return null;
+    bytes += basis.toolBytes - basis.handoffBytes;
+  }
+  return Math.trunc(bytes / 4) || 0;
 }
 
 export function formatTokenSavingsAmount(value: number, locale: string | undefined): string {

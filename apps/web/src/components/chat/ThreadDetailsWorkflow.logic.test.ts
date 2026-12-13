@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  estimatedContextSaved,
   formatTokenSavingsAmount,
   resolveStageProgressSteps,
   resolveTokenSaverDisplay,
@@ -18,6 +19,26 @@ import {
 } from "./ThreadDetailsWorkflow.logic";
 
 const NOW = IsoDateTime.make("2026-12-09T20:00:00.000Z");
+
+it("compares only measured delegated output and handoff, including losses and incomplete coverage", () => {
+  const worker = {
+    workerId: "worker",
+    scope: "audit",
+    updatedAt: NOW,
+    status: "completed",
+    executionStatus: "completed",
+    usage: { usageStatus: "complete", inputTokens: 90_000, outputTokens: 40 },
+  } as const;
+  const saved = { ...worker, delegationContext: { toolBytes: 500, handoffBytes: 100 } };
+  const loss = { ...worker, delegationContext: { toolBytes: 80, handoffBytes: 120 } };
+  expect(estimatedContextSaved([])).toBeNull();
+  expect(estimatedContextSaved([saved, worker])).toBeNull();
+  expect(estimatedContextSaved([{ ...saved, executionStatus: "failed" }])).toBeNull();
+  expect(estimatedContextSaved([saved])).toBe(100);
+  expect(estimatedContextSaved([saved], true)).toBeNull();
+  expect(estimatedContextSaved([loss])).toBe(-10);
+  expect(estimatedContextSaved([saved, loss])).toBe(90);
+});
 
 function makeWorkflowState(overrides?: Partial<ThreadWorkflowState>): ThreadWorkflowState {
   return {

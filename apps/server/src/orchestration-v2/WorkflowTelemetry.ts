@@ -108,8 +108,24 @@ export function projectWorkflowTelemetry(
         previous?.selectedModel,
       selectedEffort: effort ?? previous?.selectedEffort,
       executedModel,
-      executedEffort:
-        task.origin === "provider_native" && selected?.model === executedModel ? effort : undefined,
+      executedEffort: turn?.model
+        ? turn.reasoningEffort
+        : task.origin === "provider_native" && selected?.model === executedModel
+          ? effort
+          : previous?.executedModel === executedModel
+            ? previous?.executedEffort
+            : undefined,
+      delegationContext:
+        task.origin === "app_owned" &&
+        task.status === "completed" &&
+        task.workerToolOutputBytes &&
+        task.result?.trim() &&
+        task.prompt.trim()
+          ? {
+              toolBytes: task.workerToolOutputBytes,
+              handoffBytes: Buffer.byteLength(task.prompt) + Buffer.byteLength(task.result),
+            }
+          : undefined,
       ownerRunId: task.runId,
       executionStatus: task.status,
       status: workerStatus(task.status),

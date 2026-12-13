@@ -139,6 +139,10 @@ describe("OrchestratorMcpService", () => {
       thinking: "medium",
       spawnModel: "openai-codex/example:medium",
       quota: "available",
+      choice: "delegate",
+      method: "judge-fit+deterministic",
+      judge: "typesafe/jev-1.14.0",
+      fitJudge: "typesafe/jev-1.14.0",
     };
     for (const invalid of [
       undefined,
@@ -146,10 +150,19 @@ describe("OrchestratorMcpService", () => {
       JSON.stringify({ ...pick, quota: "reserve" }),
       JSON.stringify({ ...pick, quota: "depleted" }),
       JSON.stringify({ ...pick, spawnModel: "wrong" }),
+      JSON.stringify({ ...pick, choice: "inline" }),
+      JSON.stringify({ ...pick, choice: "needs_evidence" }),
+      JSON.stringify({ ...pick, method: "deterministic" }),
+      JSON.stringify({ ...pick, fitJudge: "" }),
     ]) {
       assert.throws(() => decodeSelection(invalid));
     }
     const selected = decodeSelection(JSON.stringify(pick));
+    assert.equal(selected.source, "jev");
+    assert.equal(
+      decodeSelection(JSON.stringify({ ...pick, fitJudge: "chat/backup" })).source,
+      "omp",
+    );
     const provider = {
       driver: ProviderDriverKind.make("codex"),
       instanceId: ProviderInstanceId.make("codex"),
@@ -164,14 +177,19 @@ describe("OrchestratorMcpService", () => {
                 type: "select",
                 id: "reasoningEffort",
                 label: "Effort",
-                options: [{ id: "medium", label: "Medium" }],
+                options: [
+                  { id: "high", label: "High" },
+                  { id: "medium", label: "Medium", isDefault: true },
+                ],
               },
             ],
           },
         },
       ],
     } as const;
-    assert.deepEqual(assistantCandidates([provider])[selected.selector], ["medium"]);
+    assert.deepEqual(assistantCandidates([provider])[selected.selector], {
+      defaultEffort: "medium",
+    });
     assert.deepEqual(assistantCandidates([provider, provider]), {});
     assert.deepEqual(reviewedTarget(selected, [provider]), {
       providerInstanceId: provider.instanceId,
@@ -179,7 +197,7 @@ describe("OrchestratorMcpService", () => {
       options: [{ id: "reasoningEffort", value: "medium" }],
     });
     assert.isUndefined(reviewedTarget(selected, [provider, provider]));
-    assert.isUndefined(reviewedTarget({ ...selected, thinking: "high" }, [provider]));
+    assert.isUndefined(reviewedTarget({ ...selected, thinking: "max" }, [provider]));
     assert.isUndefined(reviewedTarget({ ...selected, selector: "other/example" }, [provider]));
   });
 

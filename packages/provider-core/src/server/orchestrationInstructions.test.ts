@@ -187,6 +187,8 @@ describe("T3 session hygiene and handoff instructions", () => {
     for (const nativeSubagents of [true, false]) {
       const joined = t3CodeOrchestrationSections(nativeSubagents).join("\n\n");
       assert.include(joined, "steer exactly one assistant via `delegate_task`");
+      assert.include(joined, 'owner "Assistant"');
+      assert.include(joined, 'title "Assistant"');
       assert.include(joined, "Never start another assistant or subagent.");
       assert.include(joined, "If Assistant mode is off");
       assert.include(joined, "Durable Labs workflows (`t3_workflow`) only when asked.");

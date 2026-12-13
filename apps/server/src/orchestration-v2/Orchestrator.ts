@@ -11541,6 +11541,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workerDecision: undefined,
       workerRole: undefined,
       executedModel: undefined,
+      workerToolOutputBytes: undefined,
       createdBy: command.createdBy,
       driver: adapter.driver,
       id: taskId,
@@ -17478,8 +17479,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
+      // Count persisted tool text, not every billed input or the child's whole conversation.
+      const workerToolOutputBytes =
+        terminalStatus === "completed" &&
+        parentProjection.thread.workflowState &&
+        result.text.trim() &&
+        workflowTaskId(childRun, forkedFrom.nodeId) === task.id
+          ? yield* projectionStore
+              .getTranscriptByteFloor(childThreadId, 0, childRun.id)
+              .pipe(Effect.orElseSucceed(() => 0))
+          : 0;
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
+        ...(workerToolOutputBytes > 0 ? { workerToolOutputBytes } : {}),
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,

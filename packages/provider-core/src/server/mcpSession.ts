@@ -13,9 +13,14 @@ import type * as Effect from "effect/Effect";
  * freeze their toolbox per turn).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
-/** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
+/** Codex must see the first workflow and delegation calls without guessing Code Mode namespaces. */
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
-export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_T3_TOOLS = [
+  "t3_thread_wait",
+  "delegate_task",
+  "workflow_phase",
+  "orchestrator_capabilities",
+] as const;
 export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );

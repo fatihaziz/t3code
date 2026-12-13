@@ -508,13 +508,23 @@ export const ThreadWorkflowAssistantMode = Schema.Struct({
 export type ThreadWorkflowAssistantMode = typeof ThreadWorkflowAssistantMode.Type;
 
 export const ThreadWorkflowWorkerDecision = Schema.Struct({
-  source: Schema.Literal("jev"),
+  source: Schema.Literals(["jev", "omp"]),
+  judge: Schema.optional(TrimmedNonEmptyString),
+  fitJudge: Schema.optional(TrimmedNonEmptyString),
   selector: TrimmedNonEmptyString,
   thinking: TrimmedNonEmptyString,
   spawnModel: TrimmedNonEmptyString,
   quota: Schema.Literals(["available", "unknown"]),
 });
 export type ThreadWorkflowWorkerDecision = typeof ThreadWorkflowWorkerDecision.Type;
+
+// Older snapshots unconditionally stamped "jev", even for deterministic fallbacks.
+export function workflowDecisionSource(
+  decision: Pick<ThreadWorkflowWorkerDecision, "judge" | "fitJudge">,
+) {
+  const jev = /^typesafe\/jev(?:-|$)/;
+  return jev.test(decision.judge ?? "") && jev.test(decision.fitJudge ?? "") ? "jev" : "omp";
+}
 
 export const ThreadWorkflowWorker = Schema.Struct({
   workerId: TrimmedNonEmptyString,
@@ -528,6 +538,12 @@ export const ThreadWorkflowWorker = Schema.Struct({
   selectedEffort: Schema.optional(Schema.String),
   executedEffort: Schema.optional(Schema.String),
   executionStatus: Schema.optional(Schema.String),
+  delegationContext: Schema.optional(
+    Schema.Struct({
+      toolBytes: NonNegativeInt,
+      handoffBytes: NonNegativeInt,
+    }),
+  ),
   usage: Schema.optional(WorkflowUsage),
   scope: TrimmedNonEmptyString,
   role: Schema.optional(TrimmedNonEmptyString),
@@ -644,6 +660,7 @@ export const ThreadWorkflowSummary = Schema.Struct({
   planOnly: Schema.Boolean,
   workerCounts: ThreadWorkflowWorkerCounts,
   executions: Schema.optional(Schema.Array(ThreadWorkflowWorker)),
+  usageTruncated: Schema.optional(Schema.Boolean),
   steeringUsage: Schema.optional(WorkflowUsage),
   workerUsage: Schema.optional(WorkflowUsage),
   openCheckCount: NonNegativeInt,
@@ -825,6 +842,7 @@ export function threadWorkflowSummary(
     ...(executions.length || state.usageTurns?.length
       ? {
           executions,
+          ...(state.usageTruncated ? { usageTruncated: true } : {}),
           steeringUsage: workflowUsage(
             state.usageTurns?.filter((row) => row.workerId === null) ?? [],
             state.usageTruncated,

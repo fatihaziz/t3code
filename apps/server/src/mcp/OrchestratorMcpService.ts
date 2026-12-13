@@ -3258,7 +3258,10 @@ const make = Effect.gen(function* () {
       let pick: Awaited<ReturnType<typeof runAssistantReview>>;
       if (route === "review") {
         const capable = yield* loadOrchestrationCapableInstanceIds();
-        const available = yield* Effect.filter(withWorkspaceModels(providers, cwd), (provider) =>
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        const enabled = yield* Effect.filter(withWorkspaceModels(providers, cwd), (provider) =>
           providerConstraints(provider, capable.has(provider.instanceId)).length === 0
             ? threadManagement.isProviderInstanceEnabledForProject({
                 projectId: parent.thread.projectId,
@@ -3266,6 +3269,10 @@ const make = Effect.gen(function* () {
               })
             : Effect.succeed(false),
         );
+        const available = enabled.map((provider) => ({
+          ...provider,
+          models: visibleModels(provider, settings.providerModelPreferences?.[provider.instanceId]),
+        }));
         pick = yield* Effect.tryPromise({
           try: (signal) =>
             runAssistantReview(input.role ?? "general", signal, home, windows, available),
@@ -3382,7 +3389,7 @@ const make = Effect.gen(function* () {
             .dispatch({
               type: "delegated_task.request",
               ...(input.role ? { workerRole: input.role } : {}),
-              ...(pick ? { workerDecision: { source: "jev" as const, ...pick } } : {}),
+              ...(pick ? { workerDecision: pick } : {}),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,

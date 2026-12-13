@@ -725,6 +725,7 @@ export interface ProjectionStoreV2Shape {
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
     limit: number,
+    completedRunId?: RunId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -8150,12 +8151,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getTranscriptByteFloor: ProjectionStoreV2Shape["getTranscriptByteFloor"] = (
       threadId,
       limit,
+      completedRunId,
     ) =>
       sql<{ bytes: number }>`
         WITH tool_rows AS (
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
             AND type IN ('command_execution', 'dynamic_tool')
+            ${completedRunId === undefined ? sql`` : sql`AND run_id = ${completedRunId} AND status = 'completed'`}
             AND (run_id IS NULL OR run_id NOT IN (
               SELECT run_id FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'rolled_back'

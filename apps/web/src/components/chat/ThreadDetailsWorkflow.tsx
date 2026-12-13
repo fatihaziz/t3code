@@ -1,3 +1,4 @@
+import { workflowDecisionSource } from "@t3tools/contracts";
 import type {
   ThreadWorkflowAcceptanceCheck,
   ThreadWorkflowAssistantMode,
@@ -41,6 +42,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
+  estimatedContextSaved,
   formatTokenSavingsAmount,
   resolveTokenSaverDisplay,
   resolveWorkflowDisplayState,
@@ -217,6 +219,7 @@ function TokenSaverPill({
     >
       <Badge variant={pill.variant} size="sm">
         {pill.icon}
+        <span>TokenSaver</span>
         {pill.state === "saved" || pill.state === "negative" ? <span>{gt`Estimated`}</span> : null}
         <span className={pill.tabular === false ? undefined : "tabular-nums"}>{pill.label}</span>
       </Badge>
@@ -420,6 +423,8 @@ function WorkflowExecutions({
     cancelled: gt`Cancelled`,
     interrupted: gt`Interrupted`,
   };
+  const estimate = estimatedContextSaved(executions, workflow.usageTruncated);
+  const basis = gt`Worker tool output minus assignment and report, at 4 bytes per token. Not billing savings.`;
   const visible = expanded
     ? executions
     : executions
@@ -446,16 +451,24 @@ function WorkflowExecutions({
             .filter(Boolean)
             .join("/");
         const status = statuses[worker.executionStatus ?? ""] ?? gt`Unknown`;
+        const owned = workflow.acceptanceChecks.filter(
+          (check) =>
+            check.owner === worker.workerId ||
+            (check.owner === name && executions.filter((row) => row.name === name).length === 1),
+        );
+        const chipModel =
+          worker.executedModel || !selected ? model : `${gt`Selected`}: ${selected}`;
+        const checkLabel = owned.map((check) => check.id).join(", ");
         if (!expanded)
           return (
             <SharedTooltipTrigger
               key={worker.workerId}
-              label={`${name} · ${model} · ${status}`}
+              label={[name, chipModel, status, checkLabel].filter(Boolean).join(" · ")}
               render={
                 <span
                   tabIndex={0}
                   data-workflow-worker-chip
-                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-0.5"
+                  className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-md bg-muted px-1.5 py-0.5"
                 />
               }
             >
@@ -467,16 +480,24 @@ function WorkflowExecutions({
                 )}
               />
               <span className="max-w-28 truncate">{name}</span> ·{" "}
-              <span className="truncate font-medium">
-                {worker.executedModel || !selected ? model : `${gt`Selected`}: ${selected}`}
-              </span>
+              <span className="max-w-full truncate font-medium">{chipModel}</span>
+              {worker.executedModel &&
+              !worker.executedEffort &&
+              worker.selectedEffort &&
+              worker.executedModel === worker.selectedModel ? (
+                <span className="text-muted-foreground">
+                  {gt`Selected`}: {worker.selectedEffort}
+                </span>
+              ) : null}
+              <span className="text-muted-foreground">· {status}</span>
+              {checkLabel ? (
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                  <FileCheck2Icon aria-hidden className="size-3 shrink-0" />
+                  <span className="truncate">{checkLabel}</span>
+                </span>
+              ) : null}
             </SharedTooltipTrigger>
           );
-        const owned = workflow.acceptanceChecks.filter(
-          (check) =>
-            check.owner === worker.workerId ||
-            (check.owner === name && executions.filter((row) => row.name === name).length === 1),
-        );
         return (
           <div
             data-workflow-worker-row
@@ -500,13 +521,22 @@ function WorkflowExecutions({
             ) : null}
             {worker.workerDecision ? (
               <div data-workflow-worker-decision className="text-muted-foreground">
-                {worker.workerDecision.source.toUpperCase()} · {worker.workerDecision.selector} →{" "}
-                {worker.workerDecision.spawnModel}
+                {workflowDecisionSource(worker.workerDecision).toUpperCase()} ·{" "}
+                {worker.workerDecision.selector} → {worker.workerDecision.spawnModel}
                 {worker.workerDecision.spawnModel.endsWith(":" + worker.workerDecision.thinking)
                   ? null
                   : "@" + worker.workerDecision.thinking}
                 {" · "}
                 {worker.workerDecision.quota === "available" ? gt`Available` : gt`Unknown`}
+                {worker.workerDecision.judge ? (
+                  <span>
+                    {" "}
+                    · {worker.workerDecision.judge}
+                    {worker.workerDecision.fitJudge !== worker.workerDecision.judge
+                      ? ` → ${worker.workerDecision.fitJudge}`
+                      : null}
+                  </span>
+                ) : null}
               </div>
             ) : null}
             <div className="tabular-nums">
@@ -523,6 +553,12 @@ function WorkflowExecutions({
                 {check.id} · {check.description}
               </div>
             ))}
+            {worker.delegationContext ? (
+              <div className="text-muted-foreground tabular-nums">
+                {worker.delegationContext.toolBytes.toLocaleString(locale)} B −{" "}
+                {worker.delegationContext.handoffBytes.toLocaleString(locale)} B
+              </div>
+            ) : null}
           </div>
         );
       })}
@@ -535,6 +571,24 @@ function WorkflowExecutions({
           {usageLabel(workflow.workerUsage)}
         </span>
       ) : null}
+      {expanded ? (
+        <span className="text-muted-foreground">{basis}</span>
+      ) : (
+        <SharedTooltipTrigger
+          label={basis}
+          render={
+            <span
+              tabIndex={0}
+              data-delegation-estimate
+              className="inline-flex items-center gap-1 text-muted-foreground tabular-nums"
+            />
+          }
+        >
+          <Minimize2Icon aria-hidden className="size-3 shrink-0" />
+          {gt`Est. main context saved`}:{" "}
+          {estimate === null ? gt`Unavailable` : `${estimate.toLocaleString(locale)} ${gt`tokens`}`}
+        </SharedTooltipTrigger>
+      )}
     </div>
   );
 }

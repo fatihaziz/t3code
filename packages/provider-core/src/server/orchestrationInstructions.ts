@@ -17,7 +17,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Assistant mode defaults on for main threads. After framing substantive work, steer exactly one assistant via \`delegate_task\` for reads, commands, edits and verification. Omit target for automatic review unless the user specifies a target. Main integrates evidence and delivers. Use multiple workers only for an explicit swarm or parallel request. Handle casual chat and simple definitions directly. If Assistant mode is off or the user says no delegates, work directly. If automatic routing fails, report it and continue directly unless the user requires delegation.
+Assistant mode defaults on for main threads. For substantive work, frame a check with owner "Assistant"; steer exactly one assistant via \`delegate_task\` with title "Assistant". Omit target for automatic review unless the user pins one. Verify evidence before passing. Multiple workers only for explicit swarm or parallel work; match owners to unique titles. Answer casual chat and definitions directly. If Assistant mode is off or delegates forbidden, work directly. Report routing failure; proceed directly unless delegation is required.
 
 - ${
     nativeSubagents

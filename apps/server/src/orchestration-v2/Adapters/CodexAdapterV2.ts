@@ -2677,13 +2677,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
         const reroutedThreads = new Set<string>();
-        const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
+        const reportedTurnSelection = (nativeThreadId: string, nativeTurnId: string) => {
           const rerouted = reroutedTurnModels.get(nativeTurnId);
           reroutedTurnModels.delete(nativeTurnId);
-          if (rerouted !== undefined) return rerouted;
+          if (rerouted !== undefined) return { model: rerouted };
           return reroutedThreads.has(nativeThreadId)
             ? undefined
-            : subagentSelections.get(nativeThreadId)?.model;
+            : subagentSelections.get(nativeThreadId);
         };
         const pendingSubagentTurns = yield* Ref.make(
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
@@ -4043,7 +4043,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const model = value?.trim();
           if (!model) return;
           const previous = subagentSelections.get(nativeThreadId);
-          const previousOptions = previous?.options;
+          const previousOptions = previous?.model === model ? previous.options : undefined;
           const options =
             effort === undefined && tier === undefined
               ? previousOptions
@@ -7998,7 +7998,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeThreadId != null &&
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
-              const executedModel = reportedTurnModel(nativeThreadId ?? "", input.nativeTurnId);
+              const reported = reportedTurnSelection(nativeThreadId ?? "", input.nativeTurnId);
+              const executedModel = reported?.model;
+              const reasoningEffort =
+                reported && "options" in reported
+                  ? reported.options?.find((option) => option.id === "reasoningEffort")?.value
+                  : undefined;
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,
@@ -8025,6 +8030,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   executedModel,
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
+                ...(typeof reasoningEffort === "string" ? { reasoningEffort } : {}),
               };
               if (!holdsForGoal) {
                 yield* emitProviderEvent({

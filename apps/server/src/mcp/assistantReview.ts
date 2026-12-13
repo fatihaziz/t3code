@@ -3,20 +3,26 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { workflowDecisionSource } from "@t3tools/contracts";
 import type {
   OrchestratorMcpTarget,
   ServerProvider,
   ThreadWorkflowState,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 
 const Selection = Schema.Struct({
-  selector: Schema.String,
-  thinking: Schema.String,
-  spawnModel: Schema.String,
+  selector: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  spawnModel: Schema.NonEmptyString,
   quota: Schema.Literals(["available", "unknown"]),
+  judge: Schema.NonEmptyString,
+  fitJudge: Schema.NonEmptyString,
+  choice: Schema.Literal("delegate"),
+  method: Schema.Literal("judge-fit+deterministic"),
 });
-export type AssistantSelection = typeof Selection.Type;
+export type AssistantSelection = ReturnType<typeof decodeSelection>;
 
 export function assistantRoute(input: {
   readonly workflow: Pick<ThreadWorkflowState, "stage" | "assistantMode"> | null | undefined;
@@ -81,19 +87,30 @@ try {
     if(!enabled.length) throw Error("No shared assistant models");
     // Restrict this in-memory session without widening OMP's own allowlist or changing disk settings.
     cfgEnabledModels.override(settings,enabled);
-    const efforts = new Set(enabled.flatMap(id=>candidates[id]));
+    // A common advertised default is a budget constraint, not a model override.
+    const efforts = new Set(enabled.map(id=>candidates[id].defaultEffort));
+    const effort = efforts.size===1 ? [...efforts][0] : undefined;
     const result = await review.execute("t3-assistant",{
-      slices:[{name:"Assistant",role,task:"Perform the assigned "+role+" work and return verification evidence.",
-        paths:[],dependsOn:[],requirements:{tools:true,...(efforts.size===1?{effort:[...efforts][0]}:{})}}],
-      evidence:["T3 main requested one local delegate for this role."],
+      slices:[{name:"Assistant",role,task:"Independently perform the assigned "+role+" work item using workspace tools. Return a concise report with findings, supporting file locations or measured results, and any unresolved gaps.",
+        paths:[],dependsOn:[],requirements:{tools:true,...(effort?{effort}:{})}}],
+      evidence:["A T3 main workflow submitted a nonempty standalone worker assignment for this role in its active workspace. No other slice is required for this assignment."],
       constraints:["Main coordinates. Keep caller permissions and runtime restrictions."]
     },undefined,undefined,{hasUI:false,ui,abort:()=>{},addAdditionalContext:()=>{}});
     const details = result.details;
-    if(result.isError || details.approvalRequired!==false || details.selections.length!==1) throw Error();
+    if(result.isError || details.approvalRequired!==false || details.selections.length!==1 ||
+       details.decisions.length!==1 || details.judgments.length!==2 ||
+       details.judgments.some(x=>x.judgeError || x.authorityError)) throw Error();
+    const [route] = details.decisions;
+    const fit = details.judgments[1];
+    if(route.name!=="Assistant" || route.readiness.choice!=="ready" || route.ownership.choice!=="worker" ||
+       (route.scope && route.scope.choice!=="within") || (route.permission && route.permission.choice!=="routine") ||
+       !fit.provider || !fit.model) throw Error();
     const pick = details.selections[0];
-    if(pick.approvalRequired!==false || pick.name!=="Assistant") throw Error();
-    const {selector,thinking,spawnModel} = pick;
-    console.log("T3:"+JSON.stringify({selector,thinking,spawnModel,quota:pick.quota?.state}));
+    if(pick.approvalRequired!==false || pick.name!=="Assistant" || pick.role!==role ||
+       !enabled.includes(pick.selector) || (effort && pick.thinking!==effort)) throw Error();
+    const {selector,thinking,spawnModel,method} = pick;
+    console.log("T3:"+JSON.stringify({selector,thinking,spawnModel,method,quota:pick.quota?.state,
+      choice:route.choice,judge:route.model,fitJudge:fit.provider+"/"+fit.model}));
   }
 } finally { await session.dispose(); }
 process.exit(0);
@@ -143,9 +160,9 @@ export async function runAssistantReview(
 const decodePick = Schema.decodeUnknownSync(Schema.fromJsonString(Selection));
 
 export function decodeSelection(result: unknown) {
-  const pick = decodePick(result);
+  const { choice: _choice, method: _method, ...pick } = decodePick(result);
   if (pick.spawnModel !== pick.selector + ":" + pick.thinking) throw new Error("Invalid review");
-  return pick;
+  return { ...pick, source: workflowDecisionSource(pick) } as const;
 }
 
 type AssistantProvider = Pick<ServerProvider, "driver" | "instanceId" | "models">;
@@ -162,7 +179,11 @@ function effortOptions(model: AssistantProvider["models"][number]) {
       )
       .flatMap((option) =>
         option.type === "select"
-          ? option.options.map((choice) => ({ id: option.id, value: choice.id }))
+          ? option.options.map((choice) => ({
+              id: option.id,
+              value: choice.id,
+              preferred: choice.id === getProviderOptionCurrentValue(option),
+            }))
           : [],
       ) ?? []
   );
@@ -175,21 +196,24 @@ const routes = new Map([
 ]);
 
 export function assistantCandidates(providers: readonly AssistantProvider[]) {
-  const candidates = new Map<string, string[]>();
+  const candidates = new Map<string, { defaultEffort?: string | undefined } | null>();
   for (const provider of providers) {
     const aliases = [...routes]
       .filter(([, driver]) => driver === provider.driver)
       .map(([route]) => route);
     for (const model of provider.models) {
-      const efforts = effortOptions(model).map((option) => option.value);
+      const efforts = effortOptions(model);
       if (!efforts.length) continue;
+      const defaultEffort =
+        efforts.find((option) => option.preferred)?.value ??
+        (efforts.length === 1 ? efforts[0]?.value : undefined);
       for (const alias of new Set([...aliases, provider.driver, provider.instanceId])) {
         const key = alias + "/" + model.slug;
-        candidates.set(key, candidates.has(key) ? [] : efforts);
+        candidates.set(key, candidates.has(key) ? null : { defaultEffort });
       }
     }
   }
-  return Object.fromEntries([...candidates].filter(([, efforts]) => efforts.length));
+  return Object.fromEntries([...candidates].filter(([, candidate]) => candidate !== null));
 }
 
 export function reviewedTarget(

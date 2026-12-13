@@ -184,6 +184,40 @@ it("records remote completion without inventing usage or reusing the selected mo
     executedModel: "reported",
     usage: { usageStatus: "unavailable" },
   });
+  expect(done.workers[0]?.delegationContext).toBeUndefined();
+});
+
+it("preserves only reported effort and keeps local tool-output evidence separate from usage", () => {
+  const running = projectWorkflowTelemetry(framed, task, { ...turn, reasoningEffort: "low" });
+  expect(running.workers[0]).toMatchObject({ selectedEffort: "medium", executedEffort: "low" });
+  const done = {
+    ...task,
+    status: "completed",
+    result: "Résumé",
+    workerToolOutputBytes: 900,
+  } as const;
+  const saved = projectWorkflowTelemetry(running, done);
+  expect(saved.workers[0]).toMatchObject({
+    executedModel: "actual",
+    executedEffort: "low",
+    delegationContext: { toolBytes: 900, handoffBytes: Buffer.byteLength(task.prompt) + 8 },
+    usage: { inputTokens: 30, outputTokens: 7 },
+  });
+  expect(projectWorkflowTelemetry(saved, done)).toEqual(saved);
+  expect(
+    projectWorkflowTelemetry(saved, done, { ...turn, model: "rerouted" }).workers[0]
+      ?.executedEffort,
+  ).toBeUndefined();
+  for (const unmeasured of [
+    { ...done, result: null },
+    { ...done, status: "failed" as const },
+    { ...done, workerToolOutputBytes: 0 },
+    { ...done, origin: "provider_native" as const },
+  ]) {
+    expect(
+      projectWorkflowTelemetry(framed, unmeasured, turn).workers[0]?.delegationContext,
+    ).toBeUndefined();
+  }
 });
 
 it("replaces turn snapshots, excludes compaction and marks bounded totals partial", () => {
@@ -219,6 +253,25 @@ it("replaces turn snapshots, excludes compaction and marks bounded totals partia
   expect(threadWorkflowSummary(state)?.workerUsage?.inputTokens).toBe(12 + 126 * 30);
   expect(state.usageTurns).toHaveLength(128);
   expect(threadWorkflowSummary(state)?.workerUsage?.usageStatus).toBe("partial");
+});
+
+it("flags incomplete execution history even if all retained handoffs were measured", () => {
+  let state = framed;
+  for (let i = 0; i < 33; i++) {
+    state = projectWorkflowTelemetry(state, {
+      ...task,
+      id: NodeId.make("completed-" + i),
+      status: "completed",
+      result: "report",
+      workerToolOutputBytes: i === 0 ? 400_000 : 500,
+    });
+  }
+  const summary = threadWorkflowSummary(state);
+  expect(summary?.executions).toHaveLength(32);
+  expect(summary?.executions?.every((worker) => worker.delegationContext?.toolBytes === 500)).toBe(
+    true,
+  );
+  expect(summary?.usageTruncated).toBe(true);
 });
 
 it("retains the assistant preference but clears old evidence and workers on a changed task", () => {

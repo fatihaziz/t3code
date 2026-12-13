@@ -149,6 +149,9 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       const chip = bar.querySelector("[data-workflow-worker-chip]")!;
       expect(chip.textContent).toContain("Aster · reported-model");
       expect(chip.textContent).not.toContain("requested-model");
+      expect(chip.textContent).toContain("Running");
+      expect(chip.textContent).toContain("W1");
+      expect(bar.querySelector("[data-delegation-estimate]")?.textContent).toContain("Unavailable");
       expect(bar.textContent).not.toContain("0 workers");
       expect(bar.querySelector("[data-workflow-token-split]")?.textContent).toContain(
         "Steering: 42 / Workers: 330 (Partial)",
@@ -161,12 +164,67 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       expect(row.textContent).toContain("W1 · Verify thread status");
       expect(row.textContent).toContain("review");
       expect(row.textContent).toContain("Running");
-      expect(row.textContent).toContain("JEV · ranked → recommended@medium");
+      expect(row.textContent).toContain("OMP · ranked → recommended@medium");
+      expect(row.textContent).not.toContain("JEV");
       await userEvent.click(page.getByRole("switch", { name: "Assistant mode" }));
       expect(changes).toEqual([{ enabled: false, workerModel: "preferred" }]);
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
     },
   );
+
+  it.each([390, 920])("distinguishes worker evidence from TokenSaver at %i px", async (width) => {
+    using _style = mountStylesheet();
+    await page.viewport(width, 780);
+    const state = makeBuildWorkflowState({
+      workers: [
+        {
+          workerId: "desktop-ui",
+          name: "Assistant",
+          origin: "app_owned",
+          scope: "audit",
+          role: "review",
+          provider: "codex",
+          selectedProvider: "codex",
+          selectedModel: "gpt-6.3-astra",
+          selectedEffort: "medium",
+          executedModel: "gpt-6.3-astra",
+          executedEffort: "medium",
+          workerDecision: {
+            source: "jev",
+            selector: "openai-codex/gpt-6.3-astra",
+            thinking: "medium",
+            spawnModel: "openai-codex/gpt-6.3-astra:medium",
+            judge: "typesafe/jev-1.14.0",
+            fitJudge: "typesafe/jev-1.14.0",
+            quota: "available",
+          },
+          executionStatus: "completed",
+          status: "completed",
+          updatedAt: NOW,
+          usage: { usageStatus: "complete", inputTokens: 2800, outputTokens: 200 },
+          delegationContext: { toolBytes: 4000, handoffBytes: 800 },
+        },
+      ],
+    });
+    await using screen = await render(
+      <TooltipProvider>
+        <ThreadWorkflowStatusBar workflowState={state} tokenSaver={makeSavedAccounting()} />
+      </TooltipProvider>,
+    );
+    const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
+    const chip = bar.querySelector("[data-workflow-worker-chip]")!;
+    expect(chip.textContent).toContain("gpt-6.3-astra@medium");
+    expect(chip.textContent).toContain("Completed");
+    expect(chip.textContent).toContain("W1");
+    expect(bar.querySelector("[data-delegation-estimate]")?.textContent).toContain("800 tokens");
+    expect(bar.querySelector("[data-token-saver-state]")?.textContent).toContain("TokenSaver");
+    expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+    await userEvent.click(screen.getByRole("button", { name: "Expand workflow details" }));
+    expect(bar.textContent).toContain("typesafe/jev-1.14.0");
+    expect(bar.textContent).toContain("JEV · openai-codex/gpt-6.3-astra");
+    expect(bar.textContent).toContain("4 bytes per token");
+    expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+  });
 
   it("renders stage, auto, repair round, current task, worker counts, savings, and expands open acceptance check with owner and evidence", async () => {
     using _style = mountStylesheet();
