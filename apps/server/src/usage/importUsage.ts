@@ -220,7 +220,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
     if (!installed && !preview) throw new Error("Usage import migration required.");
     const initial = preview ? undefined : snapshot(db);
     const stored = new Map<string, Stored>();
-    const legacyAux = new Set<string>();
+    const legacyAux = new Map<string, Stored>();
     const others: Stored[] = [];
     const cursors = new Map<string, Cursor>();
     if (installed) {
@@ -241,7 +241,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
             entry.record.timestampMs >= cutoff &&
             !denied.has(entry.upstream)
           )
-            legacyAux.add(entry.id);
+            legacyAux.set(entry.id, entry);
           else stored.set(entry.id, entry);
         } else if (entry.record.timestampMs >= cutoff && !denied.has(entry.upstream))
           others.push(entry);
@@ -315,7 +315,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
         const { files, failedPaths } = await listTranscriptFiles(sourcePath, 0);
         if (failedPaths) throw new Error("Could not enumerate OMP sessions.");
         // Upgrade legacy session-local keys only if the complete set can be recovered.
-        const missing = new Set(legacyAux);
+        const missing = new Set(legacyAux.keys());
         if (missing.size) cursors.clear();
         let resumed = false;
         async function scanFiles() {
@@ -347,8 +347,15 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
                   string | null,
                   string | null,
                 ];
-                if (legacy && record.timestampMs >= cutoff && !denied.has(upstream))
-                  missing.delete(legacy);
+                // Short entry IDs may be reused even within one session.
+                const old = legacy ? legacyAux.get(legacy) : undefined;
+                if (
+                  old &&
+                  old.upstream === upstream &&
+                  old.record.timestampMs === record.timestampMs &&
+                  old.record.model === record.model
+                )
+                  missing.delete(old.id);
                 add(id, upstream, { ...record, provider, dedupeKey: piKey });
               }
             updates.set(key, { signature: before, position: JSON.stringify(result.position) });
@@ -403,7 +410,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
       } else {
         if (legacyAux.size) {
           const retire = db.prepare("DELETE FROM usage_imports WHERE source='omp' AND source_id=?");
-          for (const id of legacyAux) retire.run(id);
+          for (const id of legacyAux.keys()) retire.run(id);
           db.prepare("DELETE FROM usage_import_scan WHERE source='omp'").run();
         }
         db.prepare("DELETE FROM usage_imports WHERE source=? AND timestamp_ms<?").run(

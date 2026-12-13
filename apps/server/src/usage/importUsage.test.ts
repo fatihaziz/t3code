@@ -159,6 +159,15 @@ it.effect("counts forked auxiliary events once without confusing them with Pi me
         );
         write("fork", "unexpected", aux);
         yield* Effect.promise(() => NodeAssert.rejects(runUsageImport(options), /legacy OMP/));
+        for (const reused of [
+          { ...aux, timestamp: "2026-01-02T03:04:05.679Z" },
+          { ...aux, model: "cc/other" },
+          { ...aux, provider: "anthropic" },
+        ]) {
+          write("fork", "fork", reused);
+          yield* Effect.promise(() => NodeAssert.rejects(runUsageImport(options), /legacy OMP/));
+          assert.equal(piKey.get(legacy)?.k, null);
+        }
         write("fork", "fork", aux);
         const preview = yield* Effect.promise(() =>
           runUsageImport({ ...options, mode: "preview" }),
