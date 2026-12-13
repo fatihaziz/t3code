@@ -29,6 +29,85 @@ export function canonicalUpstream(provider: string) {
   }
 }
 
+const routerUpstream = canonicalUpstream("9router");
+const routedProviders = new Map([
+  ["cmc", canonicalUpstream("commandcode")],
+  ["openrouter", canonicalUpstream("openrouter")],
+  ["cx", "codex"],
+  ["cc", "claude"],
+  ["ag", "antigravity"],
+]);
+const routerWindowMs = 2_000;
+
+function routedOverlaps(rows: readonly ImportedUsage[], nativePi: ReadonlySet<string>) {
+  const buckets = new Map<string, { omp: ImportedUsage[]; router: ImportedUsage[] }>();
+  for (const row of rows) {
+    const { source, record, upstream } = row;
+    let provider: string | undefined = upstream;
+    let model = record.model;
+    if (source === "omp") {
+      if (upstream !== routerUpstream) continue;
+      const slash = model.indexOf("/");
+      if (slash < 1) continue;
+      provider = routedProviders.get(model.slice(0, slash));
+      model = model.slice(slash + 1);
+    }
+    const { uncachedInputTokens, cachedInputTokens, cacheCreationTokens, outputTokens } =
+      record.totals;
+    if (!provider || !model.trim() || outputTokens <= 0) continue;
+    const index = (input: number, read: number, write: number) => {
+      if (input < 0 || input + cachedInputTokens + cacheCreationTokens <= 0) return;
+      const key = JSON.stringify([provider, model, input, read, write, outputTokens]);
+      let bucket = buckets.get(key);
+      if (!bucket) buckets.set(key, (bucket = { omp: [], router: [] }));
+      (source === "omp" ? bucket.omp : bucket.router).push(row);
+    };
+    index(uncachedInputTokens, cachedInputTokens, cacheCreationTokens);
+    if (source === "omp") {
+      // 9Router's addBufferToUsage adds 2,000 to returned input, not stored usage.
+      index(uncachedInputTokens - 2_000, cachedInputTokens, cacheCreationTokens);
+    } else if (provider === "claude" && (cachedInputTokens || cacheCreationTokens)) {
+      // Claude clients can omit both cache counters while still reporting net input.
+      index(uncachedInputTokens, 0, 0);
+    }
+  }
+
+  const partners = new Map<ImportedUsage, ImportedUsage | null>();
+  const byTime = (a: ImportedUsage, b: ImportedUsage) =>
+    a.record.timestampMs - b.record.timestampMs;
+  function findPartners(calls: ImportedUsage[], other: ImportedUsage[]) {
+    let j = 0;
+    for (const call of calls) {
+      const at = call.record.timestampMs;
+      while (j < other.length && other[j]!.record.timestampMs < at - routerWindowMs) j++;
+      const candidate = other[j];
+      if (!candidate || candidate.record.timestampMs > at + routerWindowMs) continue;
+      const multiple =
+        partners.has(call) || (other[j + 1]?.record.timestampMs ?? Infinity) <= at + routerWindowMs;
+      partners.set(call, multiple ? null : candidate);
+    }
+  }
+  for (const { omp, router } of buckets.values()) {
+    if (!omp.length || !router.length) continue;
+    omp.sort(byTime);
+    router.sort(byTime);
+    findPartners(omp, router);
+    findPartners(router, omp);
+  }
+  const suppressed = new Set<ImportedUsage>();
+  let ambiguous = 0;
+  for (const [call, route] of partners) {
+    if (call.source !== "omp") continue;
+    if (!route || partners.get(route) !== call) {
+      ambiguous++;
+      continue;
+    }
+    const piKey = call.record.dedupeKey;
+    suppressed.add(piKey && nativePi.has(piKey) ? route : call);
+  }
+  return { suppressed, ambiguous };
+}
+
 // One occurrence from each source may represent the same call. Keep the maximum
 // multiplicity, never collapse repeats within one source.
 export function makeReconciler() {
@@ -73,6 +152,8 @@ export function makeReconciler() {
     },
     imports(rows: readonly ImportedUsage[]) {
       const groups = new Map<string, UsageRecord<UsageReportingKind>[]>();
+      const routed = routedOverlaps(rows, nativePi);
+      ambiguous += routed.ambiguous;
       // Register Pi matches first so a corresponding router call cannot win by row order.
       for (const { source, upstream, record } of rows) {
         if (source === "omp" && record.dedupeKey && nativePi.has(record.dedupeKey)) {
@@ -80,7 +161,12 @@ export function makeReconciler() {
           matched++;
         }
       }
-      for (const { source, upstream, record } of rows) {
+      for (const row of rows) {
+        const { source, upstream, record } = row;
+        if (routed.suppressed.has(row)) {
+          matched++;
+          continue;
+        }
         if (source === "omp" && record.dedupeKey && nativePi.has(record.dedupeKey)) continue;
         if (!accept(record, source, upstream)) continue;
         const dir = "import:" + source + ":" + record.provider;

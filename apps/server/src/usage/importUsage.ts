@@ -11,7 +11,7 @@ import {
 import { usageProviderForDriver } from "@t3tools/shared/usageFormat";
 import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as Schema from "effect/Schema";
-import { ompUsageFormat } from "./ompUsageFormat.ts";
+import { OMP_AUX_PREFIX, ompUsageFormat } from "./ompUsageFormat.ts";
 import {
   canonicalUpstream,
   makeReconciler,
@@ -81,8 +81,15 @@ function routerRows(
   const db = new NodeSqlite.DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA query_only=ON; BEGIN");
+    const hasTokens = db
+      .prepare("PRAGMA table_info(usageHistory)")
+      .all()
+      .some((column) => column.name === "tokens");
     const query = db.prepare(
-      "SELECT CAST(id AS TEXT) AS id,timestamp,provider,model,promptTokens,completionTokens,cost FROM usageHistory ORDER BY id",
+      `SELECT CAST(id AS TEXT) AS id,timestamp,provider,model,promptTokens,completionTokens,cost,
+        ${hasTokens ? "json_extract(tokens,'$.cached_tokens')" : "NULL"} AS cacheRead,
+        ${hasTokens ? "json_extract(tokens,'$.cache_creation_input_tokens')" : "NULL"} AS cacheWrite
+        FROM usageHistory ORDER BY id`,
     );
     let rows = 0,
       tokens = 0;
@@ -111,6 +118,18 @@ function routerRows(
         completionTokens < 0
       )
         throw new Error("Invalid 9router usage row; import cancelled.");
+      const cachedInputTokens = row.cacheRead ?? 0;
+      const cacheCreationTokens = row.cacheWrite ?? 0;
+      if (
+        typeof cachedInputTokens !== "number" ||
+        typeof cacheCreationTokens !== "number" ||
+        !Number.isSafeInteger(cachedInputTokens) ||
+        !Number.isSafeInteger(cacheCreationTokens) ||
+        cachedInputTokens < 0 ||
+        cacheCreationTokens < 0 ||
+        cachedInputTokens + cacheCreationTokens > promptTokens
+      )
+        throw new Error("Invalid 9router cache counts; import cancelled.");
       rows++;
       tokens += promptTokens + completionTokens;
       add(hash(generation + ":" + id + ":" + timestampMs), canonicalUpstream(upstream), {
@@ -120,7 +139,9 @@ function routerRows(
         sessionId: "",
         totals: {
           ...EMPTY_TOTALS,
-          uncachedInputTokens: promptTokens,
+          uncachedInputTokens: promptTokens - cachedInputTokens - cacheCreationTokens,
+          cachedInputTokens,
+          cacheCreationTokens,
           outputTokens: completionTokens,
         },
         reportedCostUsd:
@@ -199,6 +220,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
     if (!installed && !preview) throw new Error("Usage import migration required.");
     const initial = preview ? undefined : snapshot(db);
     const stored = new Map<string, Stored>();
+    const legacyAux = new Set<string>();
     const others: Stored[] = [];
     const cursors = new Map<string, Cursor>();
     if (installed) {
@@ -210,8 +232,18 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
           fingerprint: String(row.fingerprint),
           record: JSON.parse(String(row.record)),
         };
-        if (entry.source === source) stored.set(entry.id, entry);
-        else if (entry.record.timestampMs >= cutoff && !denied.has(entry.upstream))
+        if (entry.source === source) {
+          if (
+            !remove &&
+            source === "omp" &&
+            entry.record.dedupeKey === null &&
+            !entry.id.startsWith(OMP_AUX_PREFIX) &&
+            entry.record.timestampMs >= cutoff &&
+            !denied.has(entry.upstream)
+          )
+            legacyAux.add(entry.id);
+          else stored.set(entry.id, entry);
+        } else if (entry.record.timestampMs >= cutoff && !denied.has(entry.upstream))
           others.push(entry);
       }
       for (const row of db
@@ -226,6 +258,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
     if (!preview) db.exec("COMMIT");
     const changes = new Map<string, Stored>();
     const updates = new Map<string, Cursor>();
+    const priceOnlyDuplicates = new Set<string>();
     let skipped = 0,
       scanned = 0,
       duplicates = 0,
@@ -239,15 +272,23 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
       }
       if (isNativeProvider(upstream)) record = { ...record, provider: upstream };
       const fingerprint = hash(JSON.stringify([upstream, record]));
+      if (source === "9router" && stored.get(id)?.fingerprint === fingerprint) return;
       const earlier = changes.get(id);
       if (earlier) {
-        if (earlier.fingerprint !== fingerprint)
-          throw new Error("Conflicting OMP session copies; import cancelled.");
         duplicates++;
-        return;
+        if (earlier.fingerprint === fingerprint) return;
+        // Forks may omit pricing. Match native dedupe's maximum reported cost, never sum copies.
+        const priorCost = earlier.record.reportedCostUsd;
+        if (
+          source !== "omp" ||
+          hash(JSON.stringify([upstream, { ...record, reportedCostUsd: priorCost }])) !==
+            earlier.fingerprint
+        )
+          throw new Error("Conflicting OMP session copies; import cancelled.");
+        priceOnlyDuplicates.add(id);
+        if ((record.reportedCostUsd ?? 0) <= (priorCost ?? 0)) return;
       }
-      if (stored.get(id)?.fingerprint !== fingerprint)
-        changes.set(id, { source, id, upstream, record, fingerprint });
+      changes.set(id, { source, id, upstream, record, fingerprint });
     }
     if (!remove) {
       const policy = hash(
@@ -255,7 +296,8 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
       );
       if (source === "9router") {
         const key = hash(sourcePath);
-        const stamp = () => policy + signature(sourcePath) + "|" + signature(sourcePath + "-wal");
+        const stamp = () =>
+          "cache-v1:" + policy + signature(sourcePath) + "|" + signature(sourcePath + "-wal");
         const before = stamp();
         const prior = cursors.get(key);
         if (prior?.signature === before) {
@@ -272,43 +314,76 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
           throw new Error("OMP sessions directory missing.");
         const { files, failedPaths } = await listTranscriptFiles(sourcePath, 0);
         if (failedPaths) throw new Error("Could not enumerate OMP sessions.");
-        for (const file of files) {
-          const key = hash(file.path);
-          const before = policy + signature(file.path);
-          const prior = cursors.get(key);
-          if (prior?.signature === before) {
-            skipped++;
-            continue;
-          }
-          scanned++;
-          const saved = prior?.signature.startsWith(policy)
-            ? (JSON.parse(prior.position) as TranscriptParsePosition)
-            : undefined;
-          const result = await readTranscriptRecords(
-            file.path,
-            ompUsageFormat,
-            saved && file.size > saved.resumeOffset ? saved : undefined,
-          );
-          if (!result || before !== policy + signature(file.path))
-            throw new Error("OMP session unreadable or changed during scan; retry.");
-          for (const batch of [result.records, result.tailRecords])
-            for (const record of batch) {
-              const [upstream, id, piKey] = JSON.parse(record.dedupeKey!) as [
-                string,
-                string,
-                string | null,
-              ];
-              add(id, upstream, { ...record, provider, dedupeKey: piKey });
+        // Upgrade legacy session-local keys only if the complete set can be recovered.
+        const missing = new Set(legacyAux);
+        if (missing.size) cursors.clear();
+        let resumed = false;
+        async function scanFiles() {
+          for (const file of files) {
+            const key = hash(file.path);
+            const before = policy + signature(file.path);
+            const prior = cursors.get(key);
+            if (prior?.signature === before) {
+              skipped++;
+              continue;
             }
-          updates.set(key, { signature: before, position: JSON.stringify(result.position) });
+            scanned++;
+            const saved = prior?.signature.startsWith(policy)
+              ? (JSON.parse(prior.position) as TranscriptParsePosition)
+              : undefined;
+            const result = await readTranscriptRecords(
+              file.path,
+              ompUsageFormat,
+              saved && file.size > saved.resumeOffset ? saved : undefined,
+            );
+            if (!result || before !== policy + signature(file.path))
+              throw new Error("OMP session unreadable or changed during scan; retry.");
+            resumed ||= result.resumed;
+            for (const batch of [result.records, result.tailRecords])
+              for (const record of batch) {
+                const [upstream, id, piKey, legacy] = JSON.parse(record.dedupeKey!) as [
+                  string,
+                  string,
+                  string | null,
+                  string | null,
+                ];
+                if (legacy && record.timestampMs >= cutoff && !denied.has(upstream))
+                  missing.delete(legacy);
+                add(id, upstream, { ...record, provider, dedupeKey: piKey });
+              }
+            updates.set(key, { signature: before, position: JSON.stringify(result.position) });
+          }
+        }
+        await scanFiles();
+        if (missing.size) throw new Error("Incomplete legacy OMP source; import cancelled.");
+        // Cursors don't identify which forks contributed a row. Verify corrections against
+        // skipped copies and resumed prefixes before replacing a previously merged price.
+        if (
+          (skipped || resumed) &&
+          changes.values().some(({ id, fingerprint }) => {
+            const prior = stored.get(id);
+            return prior && prior.fingerprint !== fingerprint;
+          })
+        ) {
+          cursors.clear();
+          changes.clear();
+          updates.clear();
+          priceOnlyDuplicates.clear();
+          scanned = skipped = duplicates = excluded = 0;
+          await scanFiles();
         }
       }
     }
-    const removed = remove ? stored.size : 0;
+    const removed = remove ? stored.size : legacyAux.size;
     if (remove) stored.clear();
     let inserted = 0;
     for (const entry of changes.values()) {
-      if (!stored.has(entry.id)) inserted++;
+      const prior = stored.get(entry.id);
+      if (prior?.fingerprint === entry.fingerprint) {
+        changes.delete(entry.id);
+        continue;
+      }
+      if (!prior) inserted++;
       stored.set(entry.id, entry);
     }
     const retained = [...stored.values()].filter(
@@ -326,6 +401,11 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
         db.prepare("DELETE FROM usage_imports WHERE source=?").run(source);
         db.prepare("DELETE FROM usage_import_scan WHERE source=?").run(source);
       } else {
+        if (legacyAux.size) {
+          const retire = db.prepare("DELETE FROM usage_imports WHERE source='omp' AND source_id=?");
+          for (const id of legacyAux) retire.run(id);
+          db.prepare("DELETE FROM usage_import_scan WHERE source='omp'").run();
+        }
         db.prepare("DELETE FROM usage_imports WHERE source=? AND timestamp_ms<?").run(
           source,
           cutoff,
@@ -362,6 +442,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
       scanned,
       skipped,
       duplicates,
+      priceOnlyDuplicates: priceOnlyDuplicates.size,
       excluded,
       inserted,
       corrected: changes.size - inserted,

@@ -4,6 +4,7 @@ import { hashCacheDiscriminator } from "./usageTranscriptReader.ts";
 import { canonicalUpstream } from "./usageImports.ts";
 
 type State = Parameters<typeof piUsageFormat.parseProjected>[1];
+export const OMP_AUX_PREFIX = "model_usage:";
 
 function parseProjected(value: unknown, state: State) {
   if (!value || typeof value !== "object" || !("type" in value)) return [];
@@ -38,17 +39,17 @@ function parseProjected(value: unknown, state: State) {
   );
   return records.map((record) => {
     const upstream = canonicalUpstream(record.model.split("/")[0]!);
-    // Pi's entry identity survives forked sessions. Auxiliary OMP calls have no native Pi row.
-    const piKey =
-      value.type === "message" && record.dedupeKey
-        ? hashCacheDiscriminator(record.dedupeKey)
-        : null;
-    const id = piKey ?? hashCacheDiscriminator(state.sessionId + ":" + value.id);
+    // Forks preserve Pi's entry id, timestamp and provider/model, not the session id.
+    if (!record.dedupeKey) throw new Error("Missing OMP entry identity.");
+    const key = hashCacheDiscriminator(record.dedupeKey);
+    const piKey = value.type === "message" ? key : null;
+    const id = piKey ?? OMP_AUX_PREFIX + key;
+    const legacy = piKey ? null : hashCacheDiscriminator(state.sessionId + ":" + value.id);
     return {
       ...record,
       sessionId: "",
       model: record.rateModel ?? record.model,
-      dedupeKey: JSON.stringify([upstream, id, piKey]),
+      dedupeKey: JSON.stringify([upstream, id, piKey, legacy]),
     };
   });
 }
