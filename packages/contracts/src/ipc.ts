@@ -373,6 +373,7 @@ export type NineRouterAction = typeof NineRouterAction.Type;
 export const NineRouterStatus = Schema.Struct({
   version: Schema.NullOr(Schema.String),
   installed: Schema.Boolean,
+  port: Schema.optionalKey(Schema.Int),
   owned: Schema.Boolean,
   authenticated: Schema.Boolean,
   healthy: Schema.Boolean,

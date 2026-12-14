@@ -30,6 +30,7 @@ vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 vi.mock("./NineRouter.ts", () => ({ autoStartNineRouter: vi.fn(async () => undefined) }));
 
 import * as DesktopApp from "./DesktopApp.ts";
+import { autoStartNineRouter } from "./NineRouter.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -402,4 +403,37 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect("starts the vault 9Router once on a Windows launch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-nine-router-" });
+    const windowStarted = yield* Deferred.make<void>();
+    const mock = vi.mocked(autoStartNineRouter);
+    mock.mockClear();
+
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: true,
+      environment: {
+        platform: "win32",
+        path,
+        baseDir,
+        serverRoot: path.join(baseDir, "resources", "app.asar"),
+      },
+      fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+      record: () => Effect.void,
+      windowStarted,
+      registerLinuxUrlHandler: Effect.void,
+    });
+    yield* Deferred.await(windowStarted);
+    yield* Effect.promise(() =>
+      vi.waitFor(() => {
+        assert.equal(mock.mock.calls.length, 1, "Windows startup did not start the vault 9Router");
+      }),
+    );
+    yield* (yield* DesktopShutdown.DesktopShutdown).request;
+    yield* Fiber.join(app);
+  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

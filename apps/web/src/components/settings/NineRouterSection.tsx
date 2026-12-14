@@ -62,6 +62,12 @@ function LiveLogs({ controls }: { controls: Controls }) {
   );
 }
 
+/** Loopback dashboard URL from the launcher's reported port; null when the port is missing or invalid. */
+function loopbackUrl(port: number, page: "dashboard" | "dashboard/cli-tools") {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return `http://127.0.0.1:${port}/${page}`;
+}
+
 function RouterPanel({ controls }: { controls: Controls }) {
   const gt = useGT();
   const [result, setResult] = useState<NineRouterResult | null>(null);
@@ -114,9 +120,11 @@ function RouterPanel({ controls }: { controls: Controls }) {
   const state = result?.status;
   const busy = pending !== null || result?.busy === true;
   const failure = error ?? result?.error;
-  async function openDashboard(page: "dashboard" | "dashboard/cli-tools") {
+  const dashboardUrl = state == null ? null : loopbackUrl(state.port ?? 0, "dashboard");
+  const toolsUrl = state == null ? null : loopbackUrl(state.port ?? 0, "dashboard/cli-tools");
+  async function openDashboard(url: string | null) {
     try {
-      if (await window.desktopBridge?.openExternal(`http://127.0.0.1:20129/${page}`)) return;
+      if (url && (await window.desktopBridge?.openExternal(url))) return;
     } catch {
       // Electron reports both rejected links and shell failures.
     }
@@ -235,8 +243,8 @@ function RouterPanel({ controls }: { controls: Controls }) {
           <Button
             variant="outline"
             size="compact"
-            disabled={!state?.running || busy}
-            onClick={() => void openDashboard("dashboard")}
+            disabled={!state?.running || !dashboardUrl || busy}
+            onClick={() => void openDashboard(dashboardUrl)}
           >
             <ExternalLinkIcon />
             <T>Dashboard</T>
@@ -270,8 +278,8 @@ function RouterPanel({ controls }: { controls: Controls }) {
           <Button
             variant="ghost"
             size="compact"
-            disabled={!state?.running || busy}
-            onClick={() => void openDashboard("dashboard/cli-tools")}
+            disabled={!state?.running || !toolsUrl || busy}
+            onClick={() => void openDashboard(toolsUrl)}
           >
             <WrenchIcon />
             <T>Tools &amp; config</T>
