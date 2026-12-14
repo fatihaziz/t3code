@@ -1,10 +1,12 @@
 import {
   IsoDateTime,
   MessageId,
+  NodeId,
   RunId,
   threadWorkflowSummary,
   unavailableTokenSaverAccounting,
   zeroTokenSaverAccounting,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type ThreadWorkflowAcceptanceCheck,
   type ThreadWorkflowCoreStage,
@@ -142,7 +144,7 @@ function makeRun(input: {
   readonly id: string;
   readonly ordinal: number;
   readonly status: OrchestrationV2Run["status"];
-  readonly delegatedCompletion?: boolean;
+  readonly delegatedCompletion?: OrchestrationV2Run["delegatedCompletion"];
   readonly userMessageId?: MessageId | null;
 }): OrchestrationV2Run {
   return {
@@ -150,7 +152,9 @@ function makeRun(input: {
     ordinal: input.ordinal,
     status: input.status,
     userMessageId: input.userMessageId ?? null,
-    delegatedCompletion: input.delegatedCompletion ?? false,
+    ...(input.delegatedCompletion === undefined
+      ? {}
+      : { delegatedCompletion: input.delegatedCompletion }),
     createdAt: FIXED_UTC,
     updatedAt: FIXED_UTC,
   } as unknown as OrchestrationV2Run;
@@ -440,17 +444,28 @@ describe("ThreadDetailsWorkflow display properties", () => {
 
   it("preserves actionable proposed plans across arbitrary trailing compaction, interrupted, and delegated runs", () => {
     const rng = new SeededRng(0xbeef0004);
+    const completedCohort: NonNullable<OrchestrationV2Run["delegatedCompletion"]> = {
+      disposition: "open",
+      nextGeneration: 2,
+      delivery: null,
+    };
 
     for (let trial = 0; trial < 150; trial++) {
       const planRunId = RunId.make(`run:plan-${trial}`);
       const runs: OrchestrationV2Run[] = [
-        makeRun({ id: `run:plan-${trial}`, ordinal: 1, status: "completed" }),
+        makeRun({
+          id: `run:plan-${trial}`,
+          ordinal: 1,
+          status: "completed",
+          delegatedCompletion: completedCohort,
+        }),
       ];
       const messages: Array<{
         readonly id: MessageId;
         readonly runId: RunId | null;
         readonly role: string;
         readonly text: string;
+        readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
       }> = [];
 
       const trailingCount = rng.int(0, 6);
@@ -485,15 +500,28 @@ describe("ThreadDetailsWorkflow display properties", () => {
             }),
           );
         } else {
-          // Delegated completion run.
+          // Delegated completion wake-up run; the marker lives on its actual user message.
+          const msgId = MessageId.make(`msg:delegated-wake-${trial}-${i}`);
+          const delegatedCompletion: OrchestrationV2ConversationMessage["delegatedCompletion"] = {
+            parentRunId: planRunId,
+            generation: 1,
+            taskIds: [NodeId.make(`task:delegated-${trial}-${i}`)],
+          };
           runs.push(
             makeRun({
               id: runIdStr,
               ordinal,
               status: "completed",
-              delegatedCompletion: true,
+              userMessageId: msgId,
             }),
           );
+          messages.push({
+            id: msgId,
+            runId: RunId.make(runIdStr),
+            role: "user",
+            text: "Delegated task reached a terminal state.",
+            delegatedCompletion,
+          });
         }
       }
 

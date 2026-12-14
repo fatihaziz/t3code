@@ -148,6 +148,7 @@ interface CompactionCheckMessage {
   readonly role: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
+  readonly delegatedCompletion?: unknown;
 }
 
 function isCompactionOnlyRun(input: {
@@ -202,6 +203,18 @@ function isCompactionOnlyRun(input: {
   return hasCompactionEvidence;
 }
 
+function isDelegatedCompletionWakeRun(input: {
+  readonly run: OrchestrationV2Run;
+  readonly messages: ReadonlyArray<CompactionCheckMessage>;
+}): boolean {
+  return input.messages.some(
+    (message) =>
+      (message.id === input.run.userMessageId || message.runId === input.run.id) &&
+      message.role === "user" &&
+      message.delegatedCompletion !== undefined,
+  );
+}
+
 /**
  * Resolves the completed run whose plan can still be accepted or rethought.
  * Trailing delegated, recoverable, or compaction-only runs do not hide an
@@ -224,11 +237,26 @@ export function resolveActionablePlanRun(input: {
   let latestCompleted: OrchestrationV2Run | undefined;
   for (let index = input.runs.length - 1; index >= 0; index--) {
     const run = input.runs[index]!;
-    if (run.delegatedCompletion) continue;
     if (run.status === "completed") {
       if (isCompactionOnlyRun({ run, plans: input.plans, turnItems, messages })) {
         continue;
       }
+      const hasOwnPlan = input.plans.some((plan) => plan.runId === run.id);
+      const hasOtherActiveProposedPlan = input.plans.some(
+        (plan) =>
+          plan.kind === "proposed_plan" &&
+          plan.status === "active" &&
+          plan.runId !== null &&
+          plan.runId !== run.id,
+      );
+      if (
+        isDelegatedCompletionWakeRun({ run, messages }) &&
+        !hasOwnPlan &&
+        hasOtherActiveProposedPlan
+      ) {
+        continue;
+      }
+      if (run.delegatedCompletion?.delivery != null) return undefined;
       latestCompleted = run;
       break;
     }

@@ -1,9 +1,11 @@
 import {
   MessageId,
+  NodeId,
   PlanId,
   ProviderDriverKind,
   RunId,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -76,13 +78,13 @@ describe("buildProposedPlanMarkdownFilename", () => {
 function fakeRun(
   id: string,
   status: OrchestrationV2Run["status"],
-  delegatedCompletion = false,
+  delegatedCompletion?: OrchestrationV2Run["delegatedCompletion"],
 ): OrchestrationV2Run {
   return {
     id: RunId.make(id),
     userMessageId: MessageId.make(`msg-${id}`),
     status,
-    delegatedCompletion,
+    ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
   } as unknown as OrchestrationV2Run;
 }
 
@@ -130,6 +132,29 @@ function fakeProposedPlan(id: string, runId: string, status: string) {
     runId: RunId.make(runId),
     kind: "proposed_plan",
     status,
+  };
+}
+
+function fakeDelegatedCompletionMessage(input: {
+  readonly id: MessageId;
+  readonly runId: RunId | null;
+  readonly parentRunId: RunId;
+  readonly taskId: NodeId;
+}) {
+  const delegatedCompletion: NonNullable<
+    OrchestrationV2ConversationMessage["delegatedCompletion"]
+  > = {
+    parentRunId: input.parentRunId,
+    generation: 1,
+    taskIds: [input.taskId],
+  };
+  return {
+    id: input.id,
+    runId: input.runId,
+    role: "user",
+    text: "Delegated task reached a terminal state.",
+    attachments: [],
+    delegatedCompletion,
   };
 }
 
@@ -354,5 +379,168 @@ describe("resolveActionablePlanRun", () => {
         interactionMode: "default",
       }),
     ).toBeUndefined();
+  });
+
+  it("treats completed delegated-completion cohorts without pending delivery as actionable", () => {
+    const completedCohort: NonNullable<OrchestrationV2Run["delegatedCompletion"]> = {
+      disposition: "open",
+      nextGeneration: 2,
+      delivery: null,
+    };
+    const formalRun = fakeRun("run-formal", "completed", completedCohort);
+    const formalPlan = fakeProposedPlan("plan-formal", "run-formal", "active");
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [formalRun],
+        plans: [formalPlan],
+        interactionMode: "default",
+      }),
+    ).toBe(formalRun);
+
+    const plainRun = fakeRun("run-plain", "completed", completedCohort);
+    expect(
+      resolveActionablePlanRun({
+        runs: [plainRun],
+        plans: [],
+        interactionMode: "plan",
+      }),
+    ).toBe(plainRun);
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [plainRun],
+        plans: [],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("hides plan actions while a completed run still has a pending delegated completion delivery", () => {
+    const pendingRun = fakeRun("run-pending", "completed", {
+      disposition: "open",
+      nextGeneration: 2,
+      delivery: {
+        generation: 1,
+        messageId: MessageId.make("msg-pending-delivery"),
+        taskIds: [NodeId.make("task-pending")],
+      },
+    });
+    const activePlan = fakeProposedPlan("plan-pending", "run-pending", "active");
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [pendingRun],
+        plans: [activePlan],
+        interactionMode: "default",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [pendingRun],
+        plans: [],
+        interactionMode: "plan",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("selects a delegated-completion wake-up run's own formal plan over an earlier active plan", () => {
+    const earlierRun = fakeRun("run-1", "completed");
+    const wakeRun = fakeRun("run-2", "completed");
+    const earlierPlan = fakeProposedPlan("plan-1", "run-1", "active");
+    const wakePlan = fakeProposedPlan("plan-2", "run-2", "active");
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [earlierRun, wakeRun],
+        plans: [earlierPlan, wakePlan],
+        messages: [
+          fakeDelegatedCompletionMessage({
+            id: wakeRun.userMessageId,
+            runId: wakeRun.id,
+            parentRunId: earlierRun.id,
+            taskId: NodeId.make("task-wake"),
+          }),
+        ],
+        interactionMode: "default",
+      }),
+    ).toBe(wakeRun);
+  });
+
+  it("keeps a delegated-completion wake-up run actionable in plan mode without an earlier active plan", () => {
+    const earlierRun = fakeRun("run-1", "completed");
+    const wakeRun = fakeRun("run-2", "completed");
+    const inactivePlan = fakeProposedPlan("plan-1", "run-1", "completed");
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [earlierRun, wakeRun],
+        plans: [inactivePlan],
+        messages: [
+          fakeDelegatedCompletionMessage({
+            id: wakeRun.userMessageId,
+            runId: wakeRun.id,
+            parentRunId: earlierRun.id,
+            taskId: NodeId.make("task-wake"),
+          }),
+        ],
+        interactionMode: "plan",
+      }),
+    ).toBe(wakeRun);
+  });
+
+  it.each(["userMessageId", "runId"] as const)(
+    "skips a trailing delegated-completion wake-up matched by its %s and preserves the earlier formal plan",
+    (association) => {
+      const planRun = fakeRun("run-1", "completed");
+      const wakeRun = fakeRun("run-2", "completed");
+      const activePlan = fakeProposedPlan("plan-1", "run-1", "active");
+      const wakeMessage = fakeDelegatedCompletionMessage({
+        id: association === "userMessageId" ? wakeRun.userMessageId : MessageId.make("msg-other"),
+        runId: association === "runId" ? wakeRun.id : null,
+        parentRunId: planRun.id,
+        taskId: NodeId.make("task-wake"),
+      });
+
+      for (const interactionMode of ["plan", "default"] as const) {
+        expect(
+          resolveActionablePlanRun({
+            runs: [planRun, wakeRun],
+            plans: [activePlan],
+            messages: [wakeMessage],
+            interactionMode,
+          }),
+        ).toBe(planRun);
+      }
+    },
+  );
+
+  it("does not skip a delegated-completion wake-up run that produced a non-proposed plan", () => {
+    const earlierRun = fakeRun("run-1", "completed");
+    const wakeRun = fakeRun("run-2", "completed");
+    const earlierPlan = fakeProposedPlan("plan-1", "run-1", "active");
+    const wakeTodo = {
+      id: PlanId.make("plan-todo"),
+      runId: wakeRun.id,
+      kind: "todo_list",
+      status: "active",
+    };
+
+    expect(
+      resolveActionablePlanRun({
+        runs: [earlierRun, wakeRun],
+        plans: [earlierPlan, wakeTodo],
+        messages: [
+          fakeDelegatedCompletionMessage({
+            id: wakeRun.userMessageId,
+            runId: wakeRun.id,
+            parentRunId: earlierRun.id,
+            taskId: NodeId.make("task-wake"),
+          }),
+        ],
+        interactionMode: "plan",
+      }),
+    ).toBe(wakeRun);
   });
 });
