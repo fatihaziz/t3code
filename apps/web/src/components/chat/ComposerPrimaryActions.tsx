@@ -55,6 +55,7 @@ interface ComposerPrimaryActionsProps {
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
   speedIcon?: "fast" | "ultrafast" | undefined;
+  stopShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
   voiceInputActive?: boolean;
   isSendBusy: boolean;
@@ -148,6 +149,7 @@ function StopGenerationButton({
   stopPhase,
   canOperateThread,
   insidePendingAction,
+  stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
   onStopRequested,
   onInterrupt,
@@ -155,6 +157,7 @@ function StopGenerationButton({
   stopPhase: StopPhase;
   canOperateThread: boolean;
   insidePendingAction: boolean;
+  stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
   onStopRequested: () => void;
   onInterrupt: () => void;
@@ -183,7 +186,11 @@ function StopGenerationButton({
       label={
         stopPhase === "pending"
           ? gt`Stopping…`
-          : gt({ context: "verb, stops the running agent" })`Interrupt`
+          : stopShortcutLabel === "Esc"
+            ? gt`Interrupt (Esc outside the editor)`
+            : stopShortcutLabel
+              ? gt`Interrupt (${{ shortcut: stopShortcutLabel }})`
+              : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
@@ -196,6 +203,7 @@ function StopGenerationButton({
 /** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
 export function CollapsedComposerStopAction({
   children,
+  stopShortcutLabel = null,
   canOperateThread,
   canInterrupt,
   runId,
@@ -204,6 +212,7 @@ export function CollapsedComposerStopAction({
   onInterrupt,
 }: {
   children: ReactNode;
+  stopShortcutLabel?: string | null;
   canOperateThread: boolean;
   canInterrupt: boolean;
   runId: string | null;
@@ -236,6 +245,7 @@ export function CollapsedComposerStopAction({
         stopPhase={stopPhase}
         canOperateThread={canOperateThread}
         insidePendingAction={false}
+        stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
         onStopRequested={() => setStopPhase("pending")}
         onInterrupt={onInterrupt}
@@ -256,6 +266,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canSteer = true,
   alternateShortcutLabel = null,
   speedIcon,
+  stopShortcutLabel = null,
   voiceInputActive = false,
   isSendBusy,
   isSendHeld = false,
@@ -306,6 +317,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       stopPhase={stopPhase}
       canOperateThread={canOperateThread}
       insidePendingAction={insidePendingAction}
+      stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
       onStopRequested={() => setStopPhase("pending")}
       onInterrupt={onInterrupt}

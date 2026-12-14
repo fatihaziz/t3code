@@ -653,7 +653,7 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   const cliMeter = card.getByRole("link", { name: "Weekly: 83% left" });
   await expect.element(cliMeter).toBeVisible();
   await expect.element(cliMeter).toHaveAccessibleDescription(/cli@example.test.*Resets in 2h/);
-  const track = cliMeter.element().children[1]!;
+  const track = cliMeter.element().querySelector(':scope > span[aria-hidden="true"]')!;
   expect(
     track.firstElementChild!.getBoundingClientRect().width / track.getBoundingClientRect().width,
   ).toBeCloseTo(0.83, 2);

@@ -17,11 +17,12 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import refreshLinkLabelSearchText from "./Migrations/138_RefreshLinkLabelSearchText.ts";
+import pendingGuestConnections from "./Migrations/134_PendingGuestConnections.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
-const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
 
 const history = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -40,10 +41,10 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
-  it.effect.each(["upstream", "fork"])(
+  it.effect.each(["upstream", "fork", "legacy"])(
     "resumes every %s prefix without changing recorded rows",
     (origin) => {
-      const upstream = origin === "upstream";
+      const upstream = origin !== "fork";
       const fork = [
         "PendingGuestConnections",
         "UsageQuotaSnapshots",
@@ -51,9 +52,12 @@ describe("runMigrations", () => {
         "TokenSaverHashOwners",
       ];
       const main = ["RefreshLinkLabelSearchText", "ScheduledTaskGateScript"];
-      const tail = [...(upstream ? [...main, ...fork] : [...fork, ...main]), "UsageImports"].map(
-        (name, index) => [134 + index, name] as const,
-      );
+      const indexes = ["DropUnusedNodeAndTurnItemIndexes", "EffectClaimIndex"];
+      const order =
+        origin === "upstream"
+          ? [...main, ...indexes, ...fork, "UsageImports"]
+          : [...(upstream ? [...main, ...fork] : [...fork, ...main]), "UsageImports", ...indexes];
+      const tail = order.map((name, index) => [134 + index, name] as const);
       return Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 133 });
@@ -62,7 +66,12 @@ describe("runMigrations", () => {
           yield* refreshLinkLabelSearchText;
           yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (134, 'RefreshLinkLabelSearchText')`;
         }
-        for (const [id, name] of tail.slice(upstream ? 1 : 0)) {
+        if (origin === "legacy") {
+          yield* runMigrations({ toMigrationInclusive: 135 });
+          yield* pendingGuestConnections;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (136,'PendingGuestConnections')`;
+        }
+        for (const [id, name] of tail.slice(origin === "legacy" ? 3 : upstream ? 1 : 0)) {
           assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: id }), [[id, name]]);
           assert.deepStrictEqual(yield* history, [...before, ...tail.slice(0, id - 133)]);
         }
@@ -77,6 +86,19 @@ describe("runMigrations", () => {
           'usage_imports', 'usage_import_scan', 'usage_imports_time'
         )`;
         assert.lengthOf(objects, 7);
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM sqlite_master WHERE name IN (
+          'orchestration_v2_projection_nodes_parent_idx', 'orchestration_v2_projection_nodes_provider_turn_idx',
+          'orchestration_v2_projection_turn_items_provider_turn_idx')`,
+          [],
+        );
+        const columnsInIndex = yield* sql<{
+          readonly name: string;
+        }>`SELECT name FROM pragma_index_info('orchestration_v2_effect_outbox_claim_idx') ORDER BY seqno`;
+        assert.deepStrictEqual(
+          columnsInIndex.map((row) => row.name),
+          ["status", "available_at", "created_at", "effect_id"],
+        );
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
     },
   );
@@ -233,18 +255,19 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("rejects an unknown later migration even after a complete prefix", () =>
+  it.effect("rejects unknown migrations but permits a lower partial target", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
       yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (${newerMigrationId}, 'NewerV2Migration')
       `;
 
-      const exit = yield* Effect.exit(runMigrations());
-      assert.isTrue(Exit.isFailure(exit));
-      assert.include(String(exit), "NewerV2Migration");
+      const failure = yield* Effect.flip(runMigrations());
+      assert.equal(failure._tag, "MigrationError");
+      assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

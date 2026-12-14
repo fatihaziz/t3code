@@ -12,6 +12,7 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   dispatchedCommands,
   installFakeEnvironment,
@@ -30,11 +31,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
@@ -47,7 +43,28 @@ it("a model picked for an existing thread reaches the server before any message 
     ...threadWithHistory("thread-model-alias", 1),
     modelSelection: { ...stored, model: "gpt-5-codex" },
   };
-  using _environment = installFakeEnvironment([thread, aliasThread], { acceptCommands: true });
+  const quickModel = {
+    slug: "gpt-6-astra",
+    name: "Astra",
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        {
+          type: "select",
+          id: "reasoningEffort",
+          label: "Effort",
+          options: [
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    },
+  };
+  using _environment = installFakeEnvironment([thread, aliasThread], {
+    acceptCommands: true,
+    providers: [{ ...CODEX_PROVIDER, models: [...CODEX_PROVIDER.models, quickModel] }],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -86,5 +103,24 @@ it("a model picked for an existing thread reaches the server before any message 
     expect(modelSets().at(-1)).toEqual(
       expect.objectContaining({ threadId: aliasThread.id, modelSelection: stored }),
     ),
+  );
+
+  await userEvent.keyboard("{Escape}");
+  const before = modelSets().length;
+  await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+  const row = page.getByRole("option", { name: /astra/i });
+  await row.hover();
+  const high = row.getByRole("button", { name: "Effort: High" });
+  await expect.element(high).toBeVisible();
+  expect(high.element().tabIndex).toBe(-1);
+  expect(modelSets()).toHaveLength(before);
+  await high.click();
+  await vi.waitFor(() =>
+    expect(modelSets().slice(before)).toEqual([
+      expect.objectContaining({
+        threadId: aliasThread.id,
+        modelSelection: { ...stored, model: quickModel.slug },
+      }),
+    ]),
   );
 });

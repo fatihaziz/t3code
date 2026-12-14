@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
+  hasThreadStartCheckpoint,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
@@ -212,7 +213,6 @@ import {
   isLatestRunSettled,
   type TimelineEntry,
 } from "../session-logic";
-import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
@@ -1736,6 +1736,11 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  const questionProvider = activePendingUserInput
+    ? serverProjection?.runtimeRequests.find(
+        (request) => request.id === activePendingUserInput.requestId,
+      )?.nativeRequestRef?.driver
+    : undefined;
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -2014,9 +2019,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
-  // A paged history window cannot identify the first loaded run as the thread start.
-  const threadStartCheckpointAvailable =
-    !serverThreadHistory.hasMoreHistory && findRevertCheckpoint(serverProjection, 0) !== undefined;
+  const threadStartCheckpointAvailable = hasThreadStartCheckpoint(
+    serverProjection,
+    serverThreadHistory.hasMoreHistory,
+  );
 
   const workspaceMutationId = deriveWorkspaceMutationId(
     serverVisibleTurnItems,
@@ -2428,22 +2434,18 @@ export default function ChatView(props: ChatViewProps) {
         projection: serverProjection,
         shells: childSubagentShells,
       }));
-  const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
-    (acc, shell) => {
-      if (acc === "approval") return acc;
-      const kind = subagentRequest(shell);
-      return kind === "approval" ? "approval" : (acc ?? kind);
-    },
-    null,
-  );
-  const subagentsTabStatus =
-    childSubagentPendingRequest === "approval"
-      ? ("approval" as const)
-      : childSubagentPendingRequest === "user_input"
-        ? ("user_input" as const)
-        : hasActiveSubagents
-          ? ("running" as const)
-          : null;
+  const subagentRequests = new Map<ThreadId, "approval" | "user_input">();
+  for (const shell of childSubagentShells) {
+    const request = subagentRequest(shell);
+    if (request) subagentRequests.set(shell.id, request);
+  }
+  const subagentsTabStatus = [...subagentRequests.values()].includes("approval")
+    ? ("approval" as const)
+    : subagentRequests.size > 0
+      ? ("user_input" as const)
+      : hasActiveSubagents
+        ? ("running" as const)
+        : null;
   const proactiveSubagents =
     isServerThread && !embedded
       ? deriveProactiveSubagentsKey({
@@ -3440,6 +3442,13 @@ export default function ChatView(props: ChatViewProps) {
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
         if (!canInterruptRunningThread) return false;
+        // Leave Escape to dictation while it runs.
+        if (
+          event.key === "Escape" &&
+          (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput())
+        ) {
+          return false;
+        }
         if (!event.repeat) void onInterruptStable();
       },
     },
@@ -3901,6 +3910,7 @@ export default function ChatView(props: ChatViewProps) {
       <>
         <QueuedRunsControl
           ref={queuedRunsControlRef}
+          canOperateThread={canOperateThread}
           steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
             context: { composerFocus: true },
@@ -4442,6 +4452,7 @@ export default function ChatView(props: ChatViewProps) {
                   // A fork would promote the side chat.
                   {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
+                  subagentRequests={subagentRequests}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
@@ -4644,6 +4655,7 @@ export default function ChatView(props: ChatViewProps) {
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
+                                questionProvider={questionProvider}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
@@ -4845,7 +4857,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
 
-            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (
+            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (

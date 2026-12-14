@@ -49,6 +49,11 @@ export function isModelCostUnknown(model: ModelTotals<UsageReportingKind>): bool
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
+}
+
 export interface DailyTotals<K extends UsageReportingKind = UsageProviderKind> {
   readonly day: string;
   readonly costUsd: number;

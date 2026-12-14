@@ -9,7 +9,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
-  ClientSettingsPatch,
+  type ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_CLIENT_SETTINGS,
@@ -355,8 +355,6 @@ it.each(["chatgpt", "openai"])(
 );
 
 describe("efficientContextLimitTokens", () => {
-  const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
-
   it("defaults to 180,000, accepts null and bounded integers, and rejects out-of-range values", () => {
     expect(decodeClientSettings({}).efficientContextLimitTokens).toBe(
       DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
@@ -372,10 +370,14 @@ describe("efficientContextLimitTokens", () => {
       decodeClientSettings({ efficientContextLimitTokens: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS })
         .efficientContextLimitTokens,
     ).toBe(MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS);
-    expect(decodeClientSettingsPatch({ efficientContextLimitTokens: 200_000 })).toEqual({
+    expect(
+      decodeClientSettings({ efficientContextLimitTokens: 200_000 } satisfies ClientSettingsPatch),
+    ).toMatchObject({
       efficientContextLimitTokens: 200_000,
     });
-    expect(decodeClientSettingsPatch({ efficientContextLimitTokens: null })).toEqual({
+    expect(
+      decodeClientSettings({ efficientContextLimitTokens: null } satisfies ClientSettingsPatch),
+    ).toMatchObject({
       efficientContextLimitTokens: null,
     });
     expect(() =>
@@ -389,8 +391,6 @@ describe("efficientContextLimitTokens", () => {
 });
 
 describe("usage quota efficiency settings", () => {
-  const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
-
   it("defaults the scale and IDR rate for sparse or older client settings", () => {
     expect(DEFAULT_CLIENT_SETTINGS.usageQuotaEfficiencyScale).toBe(
       DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
@@ -404,10 +404,16 @@ describe("usage quota efficiency settings", () => {
         .usageQuotaEfficiencyScale,
     ).toBe("per_100_percent");
     expect(decodeClientSettings({ usageUsdToIdrRate: 16500 }).usageUsdToIdrRate).toBe(16500);
-    expect(decodeClientSettingsPatch({ usageQuotaEfficiencyScale: "per_100_percent" })).toEqual({
+    expect(
+      decodeClientSettings({
+        usageQuotaEfficiencyScale: "per_100_percent",
+      } satisfies ClientSettingsPatch),
+    ).toMatchObject({
       usageQuotaEfficiencyScale: "per_100_percent",
     });
-    expect(decodeClientSettingsPatch({ usageUsdToIdrRate: 16500 })).toEqual({
+    expect(
+      decodeClientSettings({ usageUsdToIdrRate: 16500 } satisfies ClientSettingsPatch),
+    ).toMatchObject({
       usageUsdToIdrRate: 16500,
     });
     expect(DEFAULT_CLIENT_SETTINGS.usageSubscriptionPricesUsd).toEqual(
@@ -418,7 +424,11 @@ describe("usage quota efficiency settings", () => {
       decodeClientSettings({ usageSubscriptionPricesUsd: { codex: 200, claude: 100 } })
         .usageSubscriptionPricesUsd,
     ).toEqual({ codex: 200, claude: 100 });
-    expect(decodeClientSettingsPatch({ usageSubscriptionPricesUsd: { cursor: 20 } })).toEqual({
+    expect(
+      decodeClientSettings({
+        usageSubscriptionPricesUsd: { cursor: 20 },
+      } satisfies ClientSettingsPatch),
+    ).toMatchObject({
       usageSubscriptionPricesUsd: { cursor: 20 },
     });
   });

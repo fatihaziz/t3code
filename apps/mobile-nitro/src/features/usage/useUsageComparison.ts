@@ -1,4 +1,9 @@
-import { type EnvironmentId, type UsageDay, type UsageSummaryInput } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type UsageProviderKind,
+  type UsageDay,
+  type UsageSummaryInput,
+} from "@t3tools/contracts";
 import { computeComparisonWindows, formatUsageDayInTimeZone } from "@t3tools/shared/usageCompare";
 import { useCallback, useMemo, useState } from "react";
 
@@ -46,6 +51,7 @@ export function useUsageComparison(input: {
   readonly nowMs: number;
   readonly timeZone: string;
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly load: boolean;
   readonly idleWindow: UsageSummaryInput;
 }): UseUsageComparisonResult {
@@ -76,9 +82,13 @@ export function useUsageComparison(input: {
   const windowA = shouldLoad && windows ? windows.current.input : input.idleWindow;
   const windowB = shouldLoad && windows ? windows.baseline.input : input.idleWindow;
 
-  const usageA = useUsage(windowA, input.selectedEnvironmentIds);
-  const usageB = useUsage(windowB, input.selectedEnvironmentIds);
-  const usageFullYesterday = useUsage(fullYesterdayWindow, input.selectedEnvironmentIds);
+  const usageA = useUsage(windowA, input.selectedEnvironmentIds, input.hiddenProviders);
+  const usageB = useUsage(windowB, input.selectedEnvironmentIds, input.hiddenProviders);
+  const usageFullYesterday = useUsage(
+    fullYesterdayWindow,
+    input.selectedEnvironmentIds,
+    input.hiddenProviders,
+  );
 
   const selectionKey = useMemo(
     () => buildComparisonSelectionKey(input.selectedEnvironmentIds),

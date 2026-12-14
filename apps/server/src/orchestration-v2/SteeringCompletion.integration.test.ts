@@ -1541,15 +1541,19 @@ it.effect.each(["complete", "stop-before-end"] as const)(
         yield* Fiber.join(settled);
         yield* worker.drain();
         if (timing === "stop-before-end") {
-          const queued = (yield* orchestrator.getThreadProjection(threadId)).runs
-            .filter((run) => run.status === "queued")
-            .toSorted((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0));
+          const stopped = yield* orchestrator.getThreadProjection(threadId);
+          const queued = stopped.runs.filter((run) => run.status === "queued");
+          // An explicit Stop must not replay a steer or start the queued turn.
+          assert.lengthOf(started, 1);
+          assert.deepEqual(steered, []);
+          const original = stopped.turnItems.find(
+            (item) =>
+              item.type === "user_message" && item.messageId === MessageId.make("message:steer"),
+          );
+          assert.equal(original?.runId, first.runId);
           assert.deepEqual(
             queued.map((run) => [run.userMessageId, run.queueHeld === true]),
-            [
-              [MessageId.make("message:steer"), false],
-              [MessageId.make("message:queued-later"), false],
-            ],
+            [[MessageId.make("message:queued-later"), true]],
           );
           return;
         }

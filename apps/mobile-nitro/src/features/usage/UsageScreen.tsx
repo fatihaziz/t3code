@@ -1,3 +1,4 @@
+import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import {
@@ -32,7 +33,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { formatBaselineTotalText, UsageCompareControls } from "./UsageCompareControls.tsx";
 import { UsageDeltaBadge } from "./UsageDeltaBadge.tsx";
@@ -52,7 +53,7 @@ import {
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
-import { PROVIDER_LABEL } from "./usageProviders.ts";
+import { PROVIDER_ORDER, PROVIDER_LABEL } from "./usageProviders.ts";
 import {
   ModelTokenEfficiencyLine,
   ProviderWindowEfficiencyLines,
@@ -130,16 +131,20 @@ export function UsageScreen() {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
+    () => new Set(),
+  );
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const showingLimits = view === "limits";
-  const singleUsage = useUsage(window, selectedEnvironmentIds);
+  const singleUsage = useUsage(window, selectedEnvironmentIds, hiddenProviders);
   const compareControls = useNitroCompareControls();
   const comparison = useUsageComparison({
     state: compareControls.state,
     nowMs: compareControls.nowMs,
     timeZone: compareControls.timeZone,
     selectedEnvironmentIds,
+    hiddenProviders,
     load: !showingLimits,
     idleWindow: window,
   });
@@ -288,17 +293,38 @@ export function UsageScreen() {
         on: selectedEnvironmentIds === null,
       },
       ...environments.map((environment) => ({
-        id: environment.environmentId,
+        id: `environment:${environment.environmentId}`,
         title: environment.label,
         group: m(msg("Environments")),
         on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
       })),
     ],
-    onSelect: (id: string) =>
-      selectEnvironment(
-        environments.find((environment) => environment.environmentId === id)?.environmentId ?? null,
-      ),
+    select: (id: string) => {
+      const environment = environments.find((entry) => `environment:${entry.environmentId}` === id);
+      if (id !== "all" && !environment) return false;
+      selectEnvironment(environment?.environmentId ?? null);
+      return true;
+    },
   };
+  const providerFilter = {
+    items: [null, ...PROVIDER_ORDER].map((provider) => ({
+      id: `provider:${provider ?? "all"}`,
+      title: provider === null ? m(msg("All providers")) : PROVIDER_LABEL[provider],
+      group: m(msg("Providers")),
+      on: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
+    })),
+    select: (id: string) => {
+      const provider = PROVIDER_ORDER.find((entry) => `provider:${entry}` === id);
+      if (id !== "provider:all" && !provider) return false;
+      setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null));
+      return true;
+    },
+  };
+
+  const filters = [
+    ...(showEnvironmentFilter ? [environmentFilter] : []),
+    ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
+  ];
 
   const blocks: { key: string; node: ReactNode }[] = [];
   const add = (key: string, node: ReactNode) => blocks.push({ key, node });
@@ -370,7 +396,8 @@ export function UsageScreen() {
         baselineLoading={comparison.baselineLoading}
       />,
     );
-    add("chatgpt", <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />);
+    if (!hiddenProviders.has("codex"))
+      add("chatgpt", <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />);
     if (merged.duplicateSources.length > 0) {
       add(
         "duplicates",
@@ -493,7 +520,7 @@ export function UsageScreen() {
       <NavigationBar
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
         railCompose
-        {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
+        {...(filters.length > 0 ? { filters: filterMenu(filters) } : {})}
       />
       <List
         dataSource={rows}

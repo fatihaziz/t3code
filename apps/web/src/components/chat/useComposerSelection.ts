@@ -4,6 +4,7 @@ import {
   isReasoningControl,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
+import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -244,10 +245,14 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (index < 0) nextOptions.push(effort);
       else nextOptions[index] = effort;
     }
-    const nextModelSelection: ModelSelection =
-      nextOptions.length > 0
-        ? { instanceId, model: resolvedModel, options: nextOptions }
-        : { instanceId, model: resolvedModel };
+    const picked = createModelSelection(instanceId, resolvedModel, nextOptions);
+    const nextModelSelection = pickingShown
+      ? picked
+      : normalizeSelectionOptions(
+          picked,
+          entry?.driver,
+          entry?.models.find((candidate) => candidate.slug === resolvedModel)?.capabilities,
+        );
     const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({
       hasStartedSession: activeRuntime !== null,
       supportsProviderSwitchingViaHandoff,

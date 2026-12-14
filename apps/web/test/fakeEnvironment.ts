@@ -69,7 +69,9 @@ const descriptor = {
   capabilities: {
     repositoryIdentity: true,
     sideChats: true,
+    threadStop: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
   },
 };
@@ -320,9 +322,14 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: latest?.status === "running" ? latest.id : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest?.status === "interrupted" ? "interrupted" : latest ? "completed" : "idle",
+    status:
+      latest?.status === "running" || latest?.status === "interrupted"
+        ? latest.status
+        : latest
+          ? "completed"
+          : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,

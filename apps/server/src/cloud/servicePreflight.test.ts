@@ -6,11 +6,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import {
   BUILD_MIGRATION_HEAD,
-  databaseMigrationHead,
-} from "../persistence/databaseMigrationHead.ts";
-import { migrationManifest } from "../persistence/Migrations.ts";
+  checkDatabaseFile,
+  migrationManifest,
+} from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
@@ -61,8 +62,8 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
       for (const [id, name] of migrationManifest) insert.run(id, name);
-      const preflight = () =>
-        runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
+      const preflight = (target = databasePath) =>
+        runServicePreflight({ databasePath: target, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
@@ -70,10 +71,19 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const rename = db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?");
       const fork = migrationManifest.filter(([id]) => id >= 134 && id <= 137);
       const main = migrationManifest.filter(([id]) => id === 138 || id === 139);
-      for (const [index, [, name]] of [...main, ...fork].entries()) rename.run(name, 134 + index);
+      const indexes = migrationManifest.filter(([id]) => id === 141 || id === 142);
+      const imports = migrationManifest.filter(([id]) => id === 140);
+      for (const [index, [, name]] of [...main, ...indexes, ...fork, ...imports].entries())
+        rename.run(name, 134 + index);
+      expect(preflight().status).toBe("ready");
+      yield* checkDatabaseFile(databasePath);
+      for (const [index, [, name]] of [...main, ...fork, ...imports, ...indexes].entries())
+        rename.run(name, 134 + index);
+      yield* checkDatabaseFile(databasePath);
       expect(preflight().status).toBe("ready");
       db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 135");
       expect(preflight().status).toBe("blocked");
+      expect((yield* Effect.flip(checkDatabaseFile(databasePath)))._tag).toBe("MigrationError");
       insert.run(135, "UsageQuotaSnapshots");
       expect(preflight().status).toBe("blocked");
       for (const [id, name] of [...fork, ...main]) rename.run(name, id);
@@ -104,17 +114,16 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       insertPreview.run(54, "OrchestrationV2");
       insertPreview.run(55, "RemoveRedundantProjectionIndexes");
       previewDb.close();
-      expect(
-        runServicePreflight({ databasePath: preview, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
-          .status,
-      ).toBe("ready");
+      expect(preflight(preview).status).toBe("ready");
 
-      const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+      const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");
       db.close();
       const result = preflight();
       expect(result.status).toBe("blocked");
       expect(result.status === "blocked" ? result.reason : "").toContain(`${newerId}_FromNightly`);
+      // The first V2 start would import the incompatible state.sqlite above.
+      expect(preflight(path.join(path.dirname(databasePath), "statev2.sqlite"))).toEqual(result);
       // Servers report this head, so clients see a database a newer build migrated.
       expect(databaseMigrationHead(databasePath)).toBe(newerId);
 
@@ -122,12 +131,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const unreadable = path.join(path.dirname(databasePath), "unreadable.sqlite");
       yield* fs.writeFileString(unreadable, "not a database");
       expect(databaseMigrationHead(unreadable)).toBeUndefined();
-      expect(
-        runServicePreflight({
-          databasePath: unreadable,
-          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-        }).status,
-      ).toBe("blocked");
+      expect(preflight(unreadable).status).toBe("blocked");
+      const orphan = path.join(path.dirname(databasePath), "orphan.sqlite");
+      yield* fs.writeFileString(orphan + "-wal", "uncheckpointed");
+      expect(preflight(orphan).status).toBe("blocked");
+      expect(yield* fs.exists(orphan)).toBe(false);
       // A missing database is a fresh install.
       expect(databaseMigrationHead(path.join(path.dirname(databasePath), "missing.sqlite"))).toBe(
         BUILD_MIGRATION_HEAD,

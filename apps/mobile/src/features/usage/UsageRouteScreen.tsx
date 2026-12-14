@@ -1,3 +1,4 @@
+import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -75,7 +76,12 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
-import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
+import {
+  PROVIDER_ORDER,
+  PROVIDER_LABEL,
+  useProviderColors,
+  useUsageMixColors,
+} from "./usageProviders";
 import {
   ModelTokenEfficiencyLine,
   ProviderWindowEfficiencyLines,
@@ -196,6 +202,9 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
+    () => new Set(),
+  );
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const compareControls = useMobileCompareControls();
@@ -205,12 +214,18 @@ function UsageScreen(props: {
     void savePreferences({ usageQuotaEfficiencyScale: scale });
   };
   const isComparing = compareControls.state.preset !== "off";
-  const singleUsage = useUsage(window, selectedEnvironmentIds, !headerOnly && !isComparing);
+  const singleUsage = useUsage(
+    window,
+    selectedEnvironmentIds,
+    hiddenProviders,
+    !headerOnly && !isComparing,
+  );
   const comparison = useUsageComparison({
     state: compareControls.state,
     nowMs: compareControls.nowMs,
     timeZone: compareControls.timeZone,
     selectedEnvironmentIds,
+    hiddenProviders,
     load: !headerOnly,
   });
   const environments = isComparing ? comparison.environmentsA : singleUsage.environments;
@@ -379,10 +394,20 @@ function UsageScreen(props: {
   );
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
-  const environmentMenu = {
-    title: gt`Filter usage environments`,
+  const providerGroup = {
+    id: "providers",
+    title: gt`Providers`,
+    items: [null, ...PROVIDER_ORDER].map((provider) => ({
+      id: `provider:${provider ?? "all"}`,
+      title: provider === null ? gt`All providers` : PROVIDER_LABEL[provider],
+      selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
+      onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
+    })),
+  };
+  const filterMenu = {
+    title: showingLimits ? gt`Filter usage environments` : gt`Filters`,
     icon:
-      selectedEnvironmentIds === null
+      selectedEnvironmentIds === null && (showingLimits || hiddenProviders.size === 0)
         ? ("line.3.horizontal.decrease" as const)
         : ("line.3.horizontal.decrease.circle.fill" as const),
     items: [
@@ -403,13 +428,14 @@ function UsageScreen(props: {
             toggleUsageEnvironment(selected, environments, environment.environmentId),
           ),
       })),
+      ...(showingLimits ? [] : [providerGroup]),
     ],
   };
 
   return (
     <SettingsScreen
       title={gt({ context: "screen title" })`Usage`}
-      menus={showEnvironmentFilter ? [environmentMenu] : undefined}
+      menus={showEnvironmentFilter ? [filterMenu] : undefined}
       trailing={props.headerTrailing}
       workspaceRoot={props.workspace}
     >
@@ -512,7 +538,9 @@ function UsageScreen(props: {
                     showingKept={comparison.showingKept}
                     baselineLoading={comparison.baselineLoading}
                   />
-                  <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
+                  {hiddenProviders.has("codex") ? null : (
+                    <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
+                  )}
                   {activeMerged.duplicateSources.length > 0 ? (
                     <Text className="text-sm text-foreground-muted">
                       <T>
