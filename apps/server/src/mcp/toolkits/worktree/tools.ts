@@ -4,6 +4,8 @@ import {
   OrchestratorMcpFailure,
   VcsListRefsInput,
   VcsListRefsResult,
+  WorktreeArtifactReviewResult,
+  WorktreeDependencyInstallResult,
   WorktreeMcpHandoffInput,
   WorktreeMcpHandoffResult,
   WorktreeMcpStatusResult,
@@ -12,6 +14,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as WorktreeDependencies from "../../../workspace/WorktreeDependencies.ts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -60,6 +63,44 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const dependencyDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  WorktreeDependencies.WorktreeDependencies,
+];
+
+const WorktreeInstallDependenciesTool = Tool.make("t3_worktree_install_dependencies", {
+  description:
+    "Lazily install dependencies for THIS thread's authorized worktree on demand. Coding work only, never read-only research. Installs once at the workspace root with the project's pinned manager and frozen lock when present; reuses matching inputs and coalesces concurrent calls. Refuses below Full access.",
+  // No `parameters`: Tool.make defaults to Tool.EmptyParams with a top-level object schema.
+  success: WorktreeDependencyInstallResult,
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies: dependencyDependencies,
+})
+  .annotate(Tool.Title, "Install worktree dependencies")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const WorktreeArtifactsTool = Tool.make("t3_worktree_artifacts", {
+  description:
+    "Review generated dependency and build artifacts in THIS thread's worktree after work-preservation checks. Read-only: never deletes. Use at worker completion or retirement and report the review offer.",
+  // No `parameters`: Tool.make defaults to Tool.EmptyParams with a top-level object schema.
+  success: WorktreeArtifactReviewResult,
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies: dependencyDependencies,
+})
+  .annotate(Tool.Title, "Review worktree artifacts")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const WorktreeListTool = Tool.make("t3_worktree_list", {
   description:
     "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
@@ -88,4 +129,6 @@ export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,
   WorktreeListTool,
+  WorktreeInstallDependenciesTool,
+  WorktreeArtifactsTool,
 );

@@ -109,6 +109,8 @@ import {
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
+import * as WorktreeDependencies from "../workspace/WorktreeDependencies.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as TokenSaverHandlers from "./toolkits/tokenSaver/handlers.ts";
 import { TokenSaverToolkit } from "./toolkits/tokenSaver/tools.ts";
@@ -1587,7 +1589,11 @@ export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHa
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
-).pipe(Layer.provide(WorktreeMcpService.layer));
+).pipe(
+  Layer.provide(WorktreeMcpService.layer),
+  Layer.provide(WorktreeDependencies.layer),
+  Layer.provide(ProcessRunner.layer),
+);
 
 const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsToolkit,

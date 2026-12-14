@@ -1,6 +1,7 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, WorktreeMcpFailure } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
+import * as WorktreeDependencies from "../../../workspace/WorktreeDependencies.ts";
 import { readThread, unavailable } from "../../threadAccess.ts";
 import * as Effect from "effect/Effect";
 
@@ -8,6 +9,23 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 import { WorktreeToolkit } from "./tools.ts";
+
+const requireThreadWorktreeCapability = Effect.gen(function* () {
+  const context = yield* McpInvocationContext.McpInvocationContext;
+  if (!context.capabilities.has("worktree")) {
+    return yield* new WorktreeMcpFailure({
+      code: "capability_denied",
+      message: "This credential cannot access worktree capabilities.",
+    });
+  }
+  if (context.thread === undefined) {
+    return yield* new WorktreeMcpFailure({
+      code: "thread_credential_required",
+      message: "This tool acts as the calling T3 thread and needs an agent running inside T3 Code.",
+    });
+  }
+  return context.thread.threadId;
+});
 
 const handlers = {
   t3_worktree_list: McpToolAccess.reads((input) =>
@@ -51,6 +69,20 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
       return yield* service.status(scope);
+    }),
+  ),
+  t3_worktree_install_dependencies: McpToolAccess.actsAsCaller(() =>
+    Effect.gen(function* () {
+      const threadId = yield* requireThreadWorktreeCapability;
+      const service = yield* WorktreeDependencies.WorktreeDependencies;
+      return yield* service.installForThread(threadId);
+    }),
+  ),
+  t3_worktree_artifacts: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const threadId = yield* requireThreadWorktreeCapability;
+      const service = yield* WorktreeDependencies.WorktreeDependencies;
+      return yield* service.reviewArtifactsForThread(threadId);
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof WorktreeToolkit.tools>;

@@ -85,6 +85,47 @@ export const WorktreeMcpStatusResult = Schema.Struct({
 });
 export type WorktreeMcpStatusResult = typeof WorktreeMcpStatusResult.Type;
 
+export const WorktreeDependencyManager = Schema.Literals(["bun", "pnpm", "yarn", "npm"]);
+export type WorktreeDependencyManager = typeof WorktreeDependencyManager.Type;
+
+export const WorktreeDependencyInstallResult = Schema.Struct({
+  status: Schema.Literals(["installed", "reused", "no-dependencies", "failed"]),
+  worktreePath: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+  manager: Schema.NullOr(WorktreeDependencyManager),
+  managerSource: Schema.String,
+  cacheRoute: Schema.Literals(["pkg-route", "direct"]),
+  frozenLock: Schema.Boolean,
+  durationMs: Schema.Number,
+  exitCode: Schema.NullOr(Schema.Number),
+  detail: Schema.optionalKey(Schema.String),
+  outputTail: Schema.optionalKey(Schema.String),
+});
+export type WorktreeDependencyInstallResult = typeof WorktreeDependencyInstallResult.Type;
+
+export const WorktreeArtifactEntry = Schema.Struct({
+  kind: Schema.Literals(["dependencies", "build"]),
+  path: TrimmedNonEmptyString,
+});
+export type WorktreeArtifactEntry = typeof WorktreeArtifactEntry.Type;
+
+export const WorktreeWorkPreservation = Schema.Struct({
+  checked: Schema.Boolean,
+  preserved: Schema.Boolean,
+  reasons: Schema.Array(Schema.String),
+});
+export type WorktreeWorkPreservation = typeof WorktreeWorkPreservation.Type;
+
+export const WorktreeArtifactReviewResult = Schema.Struct({
+  attached: Schema.Boolean,
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  artifacts: Schema.Array(WorktreeArtifactEntry),
+  workPreservation: WorktreeWorkPreservation,
+  reviewOffered: Schema.Boolean,
+  note: Schema.String,
+});
+export type WorktreeArtifactReviewResult = typeof WorktreeArtifactReviewResult.Type;
+
 export class WorktreeMcpFailure extends Schema.TaggedError<WorktreeMcpFailure>()(
   "WorktreeMcpFailure",
   {

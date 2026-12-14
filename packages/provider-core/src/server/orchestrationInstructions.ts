@@ -45,6 +45,10 @@ ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once 
 - Keep one feature or bug fix per thread; cut and rotate to a fresh session before context reaches 180K–200K tokens rather than riding repeated compactions.
 - When a feature or bug fix finishes, include a brief **Technical decisions** block in the closing reply (files changed, key invariants or constraints, rejected approaches, and verified state) so a fresh thread can continue cleanly.
 - After any compaction, never rely on the compressed summary alone to rewrite code: inspect \`git diff\`, recent commits, or current file contents before editing any area touched earlier in the thread to prevent Ghost Reverts.`,
+  `### Worktree dependencies and artifacts
+
+- In a Git worktree, run project code or checks only after dependencies exist. For coding work, call \`t3_worktree_install_dependencies\` once when \`node_modules\` is missing; it installs at the workspace root under existing permission checks. Skip it for read-only research or planning. Never run package-manager installs directly in a worktree.
+- At worker completion or retirement, call \`t3_worktree_artifacts\` to identify generated dependency and build artifacts and verify work preservation; include the review offer in your final reply. Never delete artifacts or worktree files automatically.`,
   `### Thread workflow and TokenSaver
 
 - On every main server thread task (coding, debugging, research, planning, or multi-step work), call \`workflow_phase\` (\`action: "frame"\`) first before editing files or delegating, then advance \`FRAME\` -> \`EXPLORE\` -> \`BUILD\` -> \`PROVE\` -> \`DONE\` (or \`BLOCKED\` when waiting on an external dependency). Skip only for 1-line casual chat or simple definitions. Only the main run advances the parent workflow; child/subagent runs report back to the parent.
