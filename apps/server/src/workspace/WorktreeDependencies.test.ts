@@ -66,10 +66,18 @@ const output = (
   ...overrides,
 });
 
+interface MutableThreadState {
+  worktreePath: string | null;
+  overrides?: ThreadOverrides;
+}
+
 const withHarness = <A, E>(
   options: {
     readonly worktreePath: string | null;
     readonly overrides?: ThreadOverrides;
+    readonly state?: MutableThreadState;
+    readonly onThreadRead?: (readCount: number) => Effect.Effect<void>;
+    readonly failRemove?: (target: string) => boolean;
     readonly run?: (
       input: ProcessRunner.ProcessRunInput,
     ) => Effect.Effect<ProcessRunner.ProcessRunOutput>;
@@ -116,6 +124,26 @@ const withHarness = <A, E>(
         } as unknown as GitVcsDriver.GitVcsDriver["Service"]),
       );
       const envLayer = Layer.succeed(HostProcess.Environment, options.env ?? process.env);
+      const serviceFs =
+        options.failRemove === undefined
+          ? fs
+          : (new Proxy(fs, {
+              get(target, property) {
+                if (property === "remove") {
+                  return (
+                    targetPath: string,
+                    removeOptions?: { readonly recursive?: boolean; readonly force?: boolean },
+                  ) =>
+                    options.failRemove!(targetPath)
+                      ? Effect.fail("simulated marker removal failure")
+                      : target.remove(targetPath, removeOptions);
+                }
+                const value = Reflect.get(target, property, target);
+                return typeof value === "function" ? value.bind(target) : value;
+              },
+            }) as unknown as FileSystem.FileSystem);
+      let threadReads = 0;
+      const fileSystemLayer = Layer.succeed(FileSystem.FileSystem, serviceFs);
       const baseLayer = Layer.mergeAll(
         envLayer,
         Layer.succeed(ProcessRunner.ProcessRunner, ProcessRunner.ProcessRunner.of({ run })),
@@ -124,16 +152,24 @@ const withHarness = <A, E>(
           ThreadManagementService.ThreadManagementService,
           ThreadManagementService.ThreadManagementService.of({
             getThreadRecords: () =>
-              Effect.succeed(makeProjection(options.worktreePath, options.overrides ?? {})),
+              Effect.gen(function* () {
+                const current = options.state ?? options;
+                const projection = makeProjection(current.worktreePath, current.overrides ?? {});
+                threadReads += 1;
+                if (options.onThreadRead !== undefined) {
+                  yield* options.onThreadRead(threadReads);
+                }
+                return projection;
+              }),
           } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
         ),
         ServerSettings.layerTest(),
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-worktree-deps-state-" }),
-      );
+      ).pipe(Layer.provide(fileSystemLayer));
       const serviceLayer = Layer.effect(
         WorktreeDependencies.WorktreeDependencies,
         WorktreeDependencies.make,
-      ).pipe(Layer.provide(baseLayer));
+      ).pipe(Layer.provide(baseLayer), Layer.provide(fileSystemLayer));
       return yield* Effect.gen(function* () {
         const service = yield* WorktreeDependencies.WorktreeDependencies;
         return yield* use({ fs, path, calls, service });
@@ -158,6 +194,10 @@ const installFixture = (fs: FileSystem.FileSystem, path: Path.Path) =>
       dependencies: { foo: "1.0.0" },
     });
     yield* fs.writeFileString(path.join(worktree, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    yield* fs.writeFileString(
+      path.join(worktree, "pnpm-workspace.yaml"),
+      "packages:\n  - packages/*\n",
+    );
     yield* writeJson(fs, path, path.join(worktree, "packages", "app", "package.json"), {
       name: "app",
       dependencies: { bar: "1.0.0" },
@@ -342,7 +382,9 @@ it.live(
               path.join(fixture.worktree, "packages", "app", "package.json"),
               `${JSON.stringify({ name: "app", dependencies: { bar: "2.0.0" } })}\n`,
             );
-            assert.equal((yield* service.installForThread(threadId)).status, "installed");
+            const changedManifest = yield* service.installForThread(threadId);
+            assert.equal(changedManifest.status, "installed");
+            assert.include(changedManifest.detail ?? "", "workspace inputs changed");
             assert.equal(calls.length, 2);
 
             yield* fs.writeFileString(path.join(fixture.worktree, "pnpm-lock.yaml"), "v2\n");
@@ -361,7 +403,10 @@ it.live(
               recursive: true,
               force: true,
             });
-            assert.equal((yield* service.installForThread(threadId)).status, "installed");
+            const missingModule = yield* service.installForThread(threadId);
+            assert.equal(missingModule.status, "installed");
+            assert.include(missingModule.detail ?? "", "missing modules: foo");
+            assert.notInclude(missingModule.detail ?? "", "workspace inputs changed");
             assert.equal(calls.length, 5);
             yield* fs.makeDirectory(path.join(fixture.worktree, "node_modules", "foo"), {
               recursive: true,
@@ -380,6 +425,437 @@ it.live(
           }),
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.live("limits manifests and module checks to true workspace members", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-members-" }),
+    );
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "LOCALAPPDATA"),
+    );
+    const cases = [
+      {
+        name: "pnpm-workspace",
+        workspaceFile: "packages:\n  - packages/*\n  - '!packages/excluded'\n",
+        rootManifest: {
+          name: "root",
+          packageManager: "pnpm@12.26.0",
+          dependencies: { foo: "1.0.0" },
+        },
+      },
+      {
+        name: "manifest-workspaces",
+        workspaceFile: null,
+        rootManifest: {
+          name: "root",
+          packageManager: "pnpm@12.26.0",
+          workspaces: { packages: ["packages/*", "!packages/excluded"] },
+          dependencies: { foo: "1.0.0" },
+        },
+      },
+    ] as const;
+    for (const testCase of cases) {
+      const worktree = path.join(root, testCase.name);
+      const vendorDir = path.join(
+        worktree,
+        "infra",
+        "task-cache",
+        "vendor",
+        "vite-plus-remote-cache-cloudflare",
+      );
+      yield* fs.makeDirectory(path.join(worktree, "node_modules", "foo"), { recursive: true });
+      yield* fs.makeDirectory(path.join(worktree, "packages", "app", "node_modules", "bar"), {
+        recursive: true,
+      });
+      yield* fs.makeDirectory(path.join(worktree, "packages", "excluded"), { recursive: true });
+      yield* fs.makeDirectory(vendorDir, { recursive: true });
+      yield* writeJson(fs, path, path.join(worktree, "package.json"), testCase.rootManifest);
+      yield* fs.writeFileString(path.join(worktree, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      if (testCase.workspaceFile !== null) {
+        yield* fs.writeFileString(
+          path.join(worktree, "pnpm-workspace.yaml"),
+          testCase.workspaceFile,
+        );
+      }
+      yield* writeJson(fs, path, path.join(worktree, "packages", "app", "package.json"), {
+        name: "app",
+        dependencies: { bar: "1.0.0" },
+      });
+      yield* writeJson(fs, path, path.join(worktree, "packages", "excluded", "package.json"), {
+        name: "excluded",
+        dependencies: { missingExcluded: "1.0.0" },
+      });
+      yield* writeJson(fs, path, path.join(vendorDir, "package.json"), {
+        name: "vendor",
+        dependencies: { jose: "catalog:" },
+      });
+      yield* withHarness(
+        { worktreePath: worktree, env, run: () => Effect.succeed(output()) },
+        ({ service, calls }) =>
+          Effect.gen(function* () {
+            const first = yield* service.installForThread(threadId);
+            assert.equal(first.status, "installed", testCase.name);
+            assert.notInclude(first.detail ?? "", "jose", testCase.name);
+            assert.notInclude(first.detail ?? "", "missingExcluded", testCase.name);
+            assert.equal(calls.length, 1, testCase.name);
+            assert.equal(
+              (yield* service.installForThread(threadId)).status,
+              "reused",
+              testCase.name,
+            );
+
+            yield* writeJson(
+              fs,
+              path,
+              path.join(worktree, "packages", "excluded", "package.json"),
+              {
+                name: "excluded",
+                dependencies: { missingExcluded: "2.0.0" },
+              },
+            );
+            yield* writeJson(fs, path, path.join(vendorDir, "package.json"), {
+              name: "vendor",
+              dependencies: { jose: "6.2.2" },
+            });
+            assert.equal(
+              (yield* service.installForThread(threadId)).status,
+              "reused",
+              testCase.name,
+            );
+            assert.equal(calls.length, 1, testCase.name);
+
+            yield* writeJson(fs, path, path.join(worktree, "packages", "app", "package.json"), {
+              name: "app",
+              dependencies: { bar: "2.0.0" },
+            });
+            assert.equal(
+              (yield* service.installForThread(threadId)).status,
+              "installed",
+              testCase.name,
+            );
+            assert.equal(calls.length, 2, testCase.name);
+          }),
+      );
+    }
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.live("standalone root ignores nested unrelated manifests", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-standalone-root-" }),
+    );
+    const worktree = path.join(root, "worktree");
+    yield* fs.makeDirectory(path.join(worktree, "node_modules", "foo"), { recursive: true });
+    yield* fs.makeDirectory(path.join(worktree, "packages", "app"), { recursive: true });
+    yield* writeJson(fs, path, path.join(worktree, "package.json"), {
+      name: "root",
+      private: true,
+      packageManager: "pnpm@12.26.0",
+      dependencies: { foo: "1.0.0" },
+    });
+    yield* fs.writeFileString(path.join(worktree, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    yield* writeJson(fs, path, path.join(worktree, "packages", "app", "package.json"), {
+      name: "app",
+      dependencies: { jose: "6.2.2" },
+    });
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "LOCALAPPDATA"),
+    );
+    yield* withHarness(
+      { worktreePath: worktree, env, run: () => Effect.succeed(output()) },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const first = yield* service.installForThread(threadId);
+          assert.equal(first.status, "installed");
+          assert.notInclude(first.detail ?? "", "jose");
+          assert.equal((yield* service.installForThread(threadId)).status, "reused");
+          yield* writeJson(fs, path, path.join(worktree, "packages", "app", "package.json"), {
+            name: "app",
+            dependencies: { jose: "6.2.2", other: "1.0.0" },
+          });
+          assert.equal((yield* service.installForThread(threadId)).status, "reused");
+          assert.equal(calls.length, 1);
+        }),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.live("stores a safe post-install lock fingerprint and retries concurrent manifest changes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-lock-generation-" }),
+    );
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "LOCALAPPDATA"),
+    );
+    const makeLocklessWorktree = (name: string) =>
+      Effect.gen(function* () {
+        const worktree = path.join(root, name);
+        yield* fs.makeDirectory(path.join(worktree, "node_modules", "foo"), { recursive: true });
+        yield* fs.makeDirectory(path.join(worktree, "packages", "app", "node_modules", "bar"), {
+          recursive: true,
+        });
+        yield* writeJson(fs, path, path.join(worktree, "package.json"), {
+          name: "root",
+          private: true,
+          packageManager: "pnpm@12.26.0",
+          dependencies: { foo: "1.0.0" },
+        });
+        yield* fs.writeFileString(
+          path.join(worktree, "pnpm-workspace.yaml"),
+          "packages:\n  - packages/*\n",
+        );
+        yield* writeJson(fs, path, path.join(worktree, "packages", "app", "package.json"), {
+          name: "app",
+          dependencies: { bar: "1.0.0" },
+        });
+        return worktree;
+      });
+
+    const generated = yield* makeLocklessWorktree("generated");
+    let generatedRuns = 0;
+    yield* withHarness(
+      {
+        worktreePath: generated,
+        env,
+        run: () =>
+          Effect.gen(function* () {
+            generatedRuns += 1;
+            if (generatedRuns === 1) {
+              yield* fs.writeFileString(
+                path.join(generated, "pnpm-lock.yaml"),
+                "lockfileVersion: '9.0'\n",
+              );
+            }
+            return output();
+          }).pipe(Effect.orDie),
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const first = yield* service.installForThread(threadId);
+          assert.equal(first.status, "installed");
+          assert.equal(first.frozenLock, false);
+          assert.include(first.detail ?? "", "no matching install marker");
+          const second = yield* service.installForThread(threadId);
+          assert.equal(second.status, "reused");
+          assert.equal(second.frozenLock, true);
+          assert.equal(calls.length, 1);
+        }),
+    );
+
+    const concurrent = yield* makeLocklessWorktree("concurrent");
+    let concurrentRuns = 0;
+    yield* withHarness(
+      {
+        worktreePath: concurrent,
+        env,
+        run: () =>
+          Effect.gen(function* () {
+            concurrentRuns += 1;
+            if (concurrentRuns === 1) {
+              yield* fs.writeFileString(
+                path.join(concurrent, "pnpm-lock.yaml"),
+                "lockfileVersion: '9.0'\n",
+              );
+              yield* writeJson(fs, path, path.join(concurrent, "package.json"), {
+                name: "root",
+                private: true,
+                packageManager: "pnpm@12.26.0",
+                dependencies: { foo: "2.0.0" },
+              });
+            }
+            return output();
+          }).pipe(Effect.orDie),
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const first = yield* service.installForThread(threadId);
+          assert.equal(first.status, "installed");
+          assert.include(first.detail ?? "", "Workspace inputs changed during install");
+          const second = yield* service.installForThread(threadId);
+          assert.equal(second.status, "installed");
+          assert.equal(calls.length, 2);
+          const third = yield* service.installForThread(threadId);
+          assert.equal(third.status, "reused");
+          assert.equal(calls.length, 2);
+        }),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.live("rechecks thread binding and Full access inside the lock before effects", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const firstFixture = yield* installFixture(fs, path);
+    const secondFixture = yield* installFixture(fs, path);
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "LOCALAPPDATA"),
+    );
+
+    const permissionState: MutableThreadState = {
+      worktreePath: firstFixture.worktree,
+      overrides: {},
+    };
+    const permissionStarted = yield* Deferred.make<void>();
+    const permissionRelease = yield* Deferred.make<void>();
+    const permissionSecondRead = yield* Deferred.make<void>();
+    yield* withHarness(
+      {
+        worktreePath: firstFixture.worktree,
+        state: permissionState,
+        env,
+        onThreadRead: (readCount) =>
+          readCount === 3 ? Deferred.succeed(permissionSecondRead, undefined) : Effect.void,
+        run: () =>
+          Deferred.succeed(permissionStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(permissionRelease)),
+            Effect.as(output()),
+          ),
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const first = yield* Effect.forkChild(service.installForThread(threadId));
+          yield* Deferred.await(permissionStarted);
+          const second = yield* Effect.forkChild(Effect.flip(service.installForThread(threadId)));
+          yield* Deferred.await(permissionSecondRead);
+          permissionState.overrides = { runtimeMode: "auto", interactionMode: "default" };
+          yield* Deferred.succeed(permissionRelease, undefined);
+          const firstExit = yield* Fiber.await(first);
+          assert.isTrue(Exit.isSuccess(firstExit));
+          const secondExit = yield* Fiber.await(second);
+          assert.isTrue(Exit.isSuccess(secondExit));
+          if (Exit.isSuccess(secondExit)) {
+            assert.equal(secondExit.value.code, "capability_denied");
+          }
+          assert.equal(calls.length, 1);
+        }),
+    );
+
+    const bindingState: MutableThreadState = {
+      worktreePath: firstFixture.worktree,
+      overrides: {},
+    };
+    const bindingStarted = yield* Deferred.make<void>();
+    const bindingRelease = yield* Deferred.make<void>();
+    const bindingSecondRead = yield* Deferred.make<void>();
+    let bindingRuns = 0;
+    yield* withHarness(
+      {
+        worktreePath: firstFixture.worktree,
+        state: bindingState,
+        env,
+        onThreadRead: (readCount) =>
+          readCount === 3 ? Deferred.succeed(bindingSecondRead, undefined) : Effect.void,
+        run: () =>
+          Effect.suspend(() => {
+            bindingRuns += 1;
+            if (bindingRuns === 1) {
+              return Deferred.succeed(bindingStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(bindingRelease)),
+                Effect.as(output()),
+              );
+            }
+            return Effect.succeed(output());
+          }),
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const first = yield* Effect.forkChild(service.installForThread(threadId));
+          yield* Deferred.await(bindingStarted);
+          const second = yield* Effect.forkChild(service.installForThread(threadId));
+          yield* Deferred.await(bindingSecondRead);
+          bindingState.worktreePath = secondFixture.worktree;
+          yield* Deferred.succeed(bindingRelease, undefined);
+          const firstExit = yield* Fiber.await(first);
+          assert.isTrue(Exit.isSuccess(firstExit));
+          const secondExit = yield* Fiber.await(second);
+          assert.isTrue(Exit.isSuccess(secondExit));
+          assert.equal(calls.length, 2);
+          assert.equal(calls[0]?.cwd, firstFixture.worktree);
+          assert.equal(calls[1]?.cwd, secondFixture.worktree);
+        }),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.live("refuses a stale marker that cannot be removed before running an install", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixture = yield* installFixture(fs, path);
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "LOCALAPPDATA"),
+    );
+    let failRemove = false;
+    yield* withHarness(
+      {
+        worktreePath: fixture.worktree,
+        env,
+        failRemove: () => failRemove,
+        run: () => Effect.succeed(output()),
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          assert.equal((yield* service.installForThread(threadId)).status, "installed");
+          assert.equal(calls.length, 1);
+          yield* fs.remove(path.join(fixture.worktree, "node_modules", "foo"), {
+            recursive: true,
+            force: true,
+          });
+          failRemove = true;
+          const blocked = yield* service.installForThread(threadId);
+          assert.equal(blocked.status, "failed");
+          assert.isNull(blocked.exitCode);
+          assert.include(blocked.detail ?? "", "marker");
+          assert.equal(calls.length, 1);
+          failRemove = false;
+          assert.equal((yield* service.installForThread(threadId)).status, "installed");
+          assert.equal(calls.length, 2);
+        }),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
+it.live("refuses to install through a shared node_modules junction", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixture = yield* installFixture(fs, path);
+    const shared = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-node-modules-" }),
+    );
+    yield* fs.remove(path.join(fixture.worktree, "node_modules"), { recursive: true, force: true });
+    yield* fs.makeDirectory(path.join(shared, "foo"), { recursive: true });
+    yield* fs.symlink(shared, path.join(fixture.worktree, "node_modules"));
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "LOCALAPPDATA"),
+    );
+    yield* withHarness(
+      {
+        worktreePath: fixture.worktree,
+        env,
+        run: () => Effect.die("must not run"),
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const result = yield* service.installForThread(threadId);
+          assert.equal(result.status, "failed");
+          assert.include(result.detail ?? "", "symbolic link or junction");
+          assert.equal(calls.length, 0);
+          assert.isTrue(yield* fs.exists(path.join(shared, "foo")));
+        }),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
 it.live("coalesces concurrent installs per checkout into one process run", () =>
@@ -498,11 +974,28 @@ it.live("reviews generated artifacts after preservation checks and never deletes
             ["build:dist", "dependencies:node_modules", "build:packages/app/build"],
           );
           assert.equal(result.workPreservation.checked, true);
-          assert.equal(result.workPreservation.preserved, true);
+          assert.equal(result.workPreservation.preserved, false);
+          const reason = result.workPreservation.reasons.join(" ");
+          assert.include(reason, "node_modules");
+          assert.include(reason, "dist");
           assert.equal(result.reviewOffered, true);
           assert.include(result.note, "nothing was deleted");
           assert.isTrue(yield* fs.exists(path.join(worktree, "node_modules")));
           assert.isTrue(yield* fs.exists(path.join(worktree, "dist")));
+        }),
+    );
+
+    yield* withHarness(
+      {
+        worktreePath: worktree,
+        gitStatus: "",
+      },
+      ({ service }) =>
+        Effect.gen(function* () {
+          const result = yield* service.reviewArtifactsForThread(threadId);
+          assert.equal(result.workPreservation.checked, true);
+          assert.equal(result.workPreservation.preserved, true);
+          assert.equal(result.reviewOffered, true);
         }),
     );
 

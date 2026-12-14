@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -131,6 +132,8 @@ interface WorkspaceInfo {
   readonly manifests: ReadonlyArray<ScannedManifest>;
   readonly dependencyCount: number;
   readonly fingerprint: string;
+  readonly sourceFingerprint: string;
+  readonly lockDigest: string | null;
 }
 
 const parseJsonRecord = (text: string): Record<string, unknown> | null => {
@@ -356,19 +359,120 @@ export const make = Effect.gen(function* () {
     return files.sort();
   });
 
-  const scanManifests = Effect.fn("WorktreeDependencies.scanManifests")(function* (root: string) {
-    const files = yield* walkFiles(root, null, SKIP_SCAN_DIRS);
-    const manifestFiles = files.filter((file) => path.basename(file) === "package.json");
-    const manifests: Array<ScannedManifest> = [];
-    for (const file of manifestFiles) {
-      const raw = yield* readText(file);
-      manifests.push({
-        relativePath: relativeTo(path, root, file),
+  const normalizeWorkspacePattern = (raw: string) => {
+    let value = raw.trim().replaceAll("\\", "/");
+    const excluded = value.startsWith("!");
+    if (excluded) value = value.slice(1);
+    value = value.replace(/^\.\/+/, "").replace(/\/+$/, "");
+    if (
+      value === "" ||
+      value === "." ||
+      value.startsWith("/") ||
+      /^[A-Za-z]:\//.test(value) ||
+      value.split("/").includes("..")
+    ) {
+      return null;
+    }
+    return { value, excluded };
+  };
+
+  const readWorkspacePatterns = Effect.fnUntraced(function* (
+    worktreeRoot: string,
+    rootManifest: Record<string, unknown>,
+    rootManifestPath: string,
+  ) {
+    const pnpmWorkspacePath = path.join(worktreeRoot, "pnpm-workspace.yaml");
+    if (yield* isFile(pnpmWorkspacePath)) {
+      const text = yield* readText(pnpmWorkspacePath);
+      const document = yield* Effect.try({
+        try: () => parseYaml(text),
+        catch: (cause) =>
+          failure(
+            "operation_failed",
+            `Invalid pnpm-workspace.yaml at '${pnpmWorkspacePath}': ${errorMessage(cause)}`,
+          ),
+      });
+      const packages =
+        typeof document === "object" && document !== null && !Array.isArray(document)
+          ? (document as Record<string, unknown>).packages
+          : undefined;
+      if (packages === undefined) return [] as Array<string>;
+      if (!Array.isArray(packages) || packages.some((entry) => typeof entry !== "string")) {
+        return yield* failure(
+          "operation_failed",
+          `packages in '${pnpmWorkspacePath}' must be an array of strings.`,
+        );
+      }
+      return packages as Array<string>;
+    }
+
+    const rawWorkspaces = rootManifest.workspaces;
+    if (rawWorkspaces === undefined) return [] as Array<string>;
+    const workspaces = Array.isArray(rawWorkspaces)
+      ? rawWorkspaces
+      : typeof rawWorkspaces === "object" &&
+          rawWorkspaces !== null &&
+          Array.isArray((rawWorkspaces as Record<string, unknown>).packages)
+        ? ((rawWorkspaces as Record<string, unknown>).packages as Array<unknown>)
+        : null;
+    if (workspaces === null || workspaces.some((entry) => typeof entry !== "string")) {
+      return yield* failure(
+        "operation_failed",
+        `workspaces in '${rootManifestPath}' must be an array of strings or an object with packages.`,
+      );
+    }
+    return workspaces as Array<string>;
+  });
+
+  const scanManifests = Effect.fn("WorktreeDependencies.scanManifests")(function* (
+    root: string,
+    patterns: ReadonlyArray<string>,
+    rootRaw: string,
+  ) {
+    const rawByPath = new Map<string, string>([["package.json", rootRaw]]);
+    const normalized = patterns.flatMap((pattern) => {
+      const result = normalizeWorkspacePattern(pattern);
+      return result === null ? [] : [result];
+    });
+    const included = normalized
+      .filter((pattern) => !pattern.excluded)
+      .map((pattern) => `${pattern.value}/package.json`);
+    const excluded: Array<string> = [];
+    for (const pattern of normalized) {
+      if (!pattern.excluded) continue;
+      excluded.push(`!${pattern.value}/package.json`);
+      if (pattern.value.endsWith("/**")) {
+        excluded.push(`!${pattern.value.slice(0, -3)}/package.json`);
+      }
+    }
+    if (included.length > 0) {
+      const matched = yield* fileSystem
+        .glob([...included, ...excluded], { root })
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              "operation_failed",
+              `Unable to resolve workspace manifests in '${root}': ${errorMessage(cause)}`,
+            ),
+          ),
+        );
+      for (const match of matched) {
+        const relativePath = normalizeRelativePath(match);
+        if (path.basename(relativePath) !== "package.json") continue;
+        const fullPath = path.join(root, relativePath);
+        if (!(yield* isFile(fullPath))) continue;
+        if (!rawByPath.has(relativePath)) {
+          rawByPath.set(relativePath, yield* readText(fullPath));
+        }
+      }
+    }
+    return [...rawByPath.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([relativePath, raw]) => ({
+        relativePath,
         raw,
         parsed: parseJsonRecord(raw),
-      });
-    }
-    return manifests;
+      }));
   });
 
   const readInstallArgs = (
@@ -399,7 +503,8 @@ export const make = Effect.gen(function* () {
   ) {
     const rootManifestPath = path.join(worktreeRoot, "package.json");
     if (!(yield* isFile(rootManifestPath))) return null;
-    const rootManifest = parseJsonRecord(yield* readText(rootManifestPath));
+    const rootRaw = yield* readText(rootManifestPath);
+    const rootManifest = parseJsonRecord(rootRaw);
     if (rootManifest === null) {
       return yield* failure("operation_failed", `Invalid package.json at '${rootManifestPath}'.`);
     }
@@ -447,7 +552,12 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const manifests = yield* scanManifests(worktreeRoot);
+    const workspacePatterns = yield* readWorkspacePatterns(
+      worktreeRoot,
+      rootManifest,
+      rootManifestPath,
+    );
+    const manifests = yield* scanManifests(worktreeRoot, workspacePatterns, rootRaw);
     let dependencyCount = 0;
     for (const manifest of manifests) {
       if (manifest.parsed === null) continue;
@@ -455,28 +565,31 @@ export const make = Effect.gen(function* () {
     }
     const installArgs = readInstallArgs(manager, frozenLock, manifests);
 
-    const chunks: Array<Uint8Array> = [];
-    const append = (label: string, bytes: Uint8Array) => {
-      chunks.push(encoder.encode(`${label}\0${bytes.byteLength}\0`), bytes);
-    };
-    append(
-      "manager",
-      encoder.encode(
-        encodeManagerFingerprint({ manager, managerSource, pin, frozenLock, installArgs }),
-      ),
-    );
+    const tagged = (label: string, bytes: Uint8Array) => [
+      encoder.encode(`${label}\0${bytes.byteLength}\0`),
+      bytes,
+    ];
+    const configChunks: Array<Uint8Array> = [];
     for (const configFile of WORKSPACE_CONFIG_FILES) {
       const file = path.join(worktreeRoot, configFile);
-      if (yield* isFile(file)) append(`config:${configFile}`, yield* readBytes(file));
+      if (yield* isFile(file)) {
+        configChunks.push(...tagged(`config:${configFile}`, yield* readBytes(file)));
+      }
     }
+    const manifestChunks: Array<Uint8Array> = [];
     for (const manifest of manifests) {
-      append(`manifest:${manifest.relativePath}`, encoder.encode(manifest.raw));
+      manifestChunks.push(
+        ...tagged(`manifest:${manifest.relativePath}`, encoder.encode(manifest.raw)),
+      );
     }
+    const lockChunks: Array<Uint8Array> = [];
     for (const lockfile of [...LOCKFILES].sort((left, right) =>
       left.file.localeCompare(right.file),
     )) {
       const file = path.join(worktreeRoot, lockfile.file);
-      if (yield* isFile(file)) append(`lock:${lockfile.file}`, yield* readBytes(file));
+      if (yield* isFile(file)) {
+        lockChunks.push(...tagged(`lock:${lockfile.file}`, yield* readBytes(file)));
+      }
     }
     const patchFiles = new Set<string>();
     for (const patchDirectory of ["patches", ".yarn/patches"]) {
@@ -492,19 +605,45 @@ export const make = Effect.gen(function* () {
         patchFiles.add(name);
       }
     }
+    const patchChunks: Array<Uint8Array> = [];
     for (const relativePath of [...patchFiles].sort()) {
-      append(`patch:${relativePath}`, yield* readBytes(path.join(worktreeRoot, relativePath)));
-    }
-    const fingerprint = yield* digest
-      .digestHex(Digest.sha256, concatBytes(chunks))
-      .pipe(
-        Effect.mapError((cause) =>
-          failure(
-            "operation_failed",
-            `Unable to fingerprint workspace '${worktreeRoot}': ${errorMessage(cause)}`,
-          ),
-        ),
+      patchChunks.push(
+        ...tagged(`patch:${relativePath}`, yield* readBytes(path.join(worktreeRoot, relativePath))),
       );
+    }
+
+    const hash = (chunks: ReadonlyArray<Uint8Array>) =>
+      digest
+        .digestHex(Digest.sha256, concatBytes(chunks))
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              "operation_failed",
+              `Unable to fingerprint workspace '${worktreeRoot}': ${errorMessage(cause)}`,
+            ),
+          ),
+        );
+    const managerFingerprint = encodeManagerFingerprint({
+      manager,
+      managerSource,
+      pin,
+      frozenLock,
+      installArgs,
+    });
+    const fingerprint = yield* hash([
+      ...tagged("manager", encoder.encode(managerFingerprint)),
+      ...configChunks,
+      ...manifestChunks,
+      ...lockChunks,
+      ...patchChunks,
+    ]);
+    const sourceFingerprint = yield* hash([
+      ...tagged("manager-source", encoder.encode(`${manager}\0${pin ?? ""}`)),
+      ...configChunks,
+      ...manifestChunks,
+      ...patchChunks,
+    ]);
+    const lockDigest = lockChunks.length === 0 ? null : yield* hash(lockChunks);
 
     return {
       root: worktreeRoot,
@@ -516,13 +655,15 @@ export const make = Effect.gen(function* () {
       manifests,
       dependencyCount,
       fingerprint,
+      sourceFingerprint,
+      lockDigest,
     } satisfies WorkspaceInfo;
   });
 
-  const modulesPresent = Effect.fn("WorktreeDependencies.modulesPresent")(function* (
+  const missingModules = Effect.fn("WorktreeDependencies.missingModules")(function* (
     workspace: WorkspaceInfo,
   ) {
-    if (workspace.dependencyCount === 0) return true;
+    if (workspace.dependencyCount === 0) return [] as Array<string>;
     const checks: Array<{ readonly directory: string; readonly dependency: string }> = [];
     for (const manifest of workspace.manifests) {
       if (manifest.parsed === null) continue;
@@ -546,8 +687,23 @@ export const make = Effect.gen(function* () {
         );
       },
       { concurrency: 32 },
-    ).pipe(Effect.map((entries) => entries.filter((entry): entry is string => entry !== null)));
-    return missing.length === 0;
+    );
+    return [...new Set(missing.filter((entry): entry is string => entry !== null))].sort();
+  });
+
+  const linkedNodeModulesDirectory = Effect.fnUntraced(function* (workspace: WorkspaceInfo) {
+    const directories = new Set<string>([workspace.root]);
+    for (const manifest of workspace.manifests) {
+      directories.add(path.dirname(path.join(workspace.root, manifest.relativePath)));
+    }
+    for (const directory of [...directories].sort()) {
+      const candidate = path.join(directory, "node_modules");
+      const info = yield* fileSystem.lstat(candidate).pipe(Effect.option);
+      if (Option.isSome(info) && info.value.type === "SymbolicLink") {
+        return relativeTo(path, workspace.root, candidate);
+      }
+    }
+    return null;
   });
 
   const markerPathFor = (workspaceRoot: string) =>
@@ -578,164 +734,259 @@ export const make = Effect.gen(function* () {
   const installForThread: WorktreeDependencies["Service"]["installForThread"] = Effect.fn(
     "WorktreeDependencies.installForThread",
   )(function* (threadId) {
-    const { thread, worktreeRoot } = yield* resolveThreadWorktree(threadId);
-    const fullAccessOff = managedRuntimeModeDenial(settings.managedPolicy, "full-access");
-    const policy = projectCommandsForAgent(
-      thread.linkOrigin,
-      thread,
-      settings.managedPolicy?.limits?.maxRuntimeMode,
-    );
-    if (policy !== "permitted") {
-      return yield* failure(
-        "capability_denied",
-        policy === "agent-below-full-access"
-          ? `Dependency installation runs the project's own package manager scripts and requires a live thread in Full access.${fullAccessOff === undefined ? "" : ` ${fullAccessOff}`}`
-          : "This linked request is not permitted to run the project's package manager scripts.",
-      );
-    }
-
-    return yield* locks.withLock(
-      pathKey(worktreeRoot),
-      Effect.gen(function* () {
-        const workspace = yield* readWorkspaceInfo(worktreeRoot);
-        const route = yield* pkgRoutePath();
-        const cacheRoute = route === null ? ("direct" as const) : ("pkg-route" as const);
-        if (workspace === null || workspace.dependencyCount === 0) {
-          return {
-            status: "no-dependencies" as const,
-            worktreePath: worktreeRoot,
-            workspaceRoot: workspace?.root ?? worktreeRoot,
-            manager: workspace?.manager ?? null,
-            managerSource: workspace?.managerSource ?? "none",
-            cacheRoute,
-            frozenLock: workspace?.frozenLock ?? false,
-            durationMs: 0,
-            exitCode: null,
-            detail:
-              workspace === null
-                ? "No package.json at the worktree root; nothing to install."
-                : "No direct package dependencies declared; skipped install.",
-          } satisfies WorktreeDependencyInstallResult;
-        }
-
-        const markerPath = yield* markerPathFor(workspace.root);
-        const marker = yield* readMarker(markerPath);
-        const hasModules = yield* modulesPresent(workspace);
-        if (
-          hasModules &&
-          Option.isSome(marker) &&
-          marker.value.fingerprint === workspace.fingerprint &&
-          pathKey(marker.value.workspaceRoot) === pathKey(workspace.root) &&
-          marker.value.manager === workspace.manager
-        ) {
-          return {
-            status: "reused" as const,
-            worktreePath: worktreeRoot,
-            workspaceRoot: workspace.root,
-            manager: workspace.manager,
-            managerSource: workspace.managerSource,
-            cacheRoute,
-            frozenLock: workspace.frozenLock,
-            durationMs: 0,
-            exitCode: null,
-            detail: "Installed inputs and modules match; skipped install.",
-          } satisfies WorktreeDependencyInstallResult;
-        }
-
-        // Remove any prior success record first, so an interrupted or failed install retries next time.
-        yield* fileSystem.remove(markerPath, { force: true }).pipe(Effect.ignore);
-        const command = route ?? workspace.manager;
-        const args =
-          route === null
-            ? [...workspace.installArgs]
-            : ["run", workspace.manager, ...workspace.installArgs];
-        const startedAtMs = yield* Clock.currentTimeMillis;
-        const run = yield* runner
-          .run({
-            command,
-            args,
-            cwd: workspace.root,
-            timeout: INSTALL_TIMEOUT,
-            maxOutputBytes: MAX_OUTPUT_BYTES,
-            outputMode: "truncate",
-            truncatedMarker: "\n[output truncated]",
-            timeoutBehavior: "timedOutResult",
-          })
-          .pipe(
-            Effect.map((output) => ({ output, runError: undefined as unknown })),
-            Effect.catch((error) => Effect.succeed({ output: null, runError: error })),
+    let worktreeRoot = (yield* resolveThreadWorktree(threadId)).worktreeRoot;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const lockedRoot = worktreeRoot;
+      const outcome = yield* locks.withLock(
+        pathKey(lockedRoot),
+        Effect.gen(function* () {
+          const { thread, worktreeRoot: currentRoot } = yield* resolveThreadWorktree(threadId);
+          if (pathKey(currentRoot) !== pathKey(lockedRoot)) {
+            return { rebound: currentRoot } as const;
+          }
+          const fullAccessOff = managedRuntimeModeDenial(settings.managedPolicy, "full-access");
+          const policy = projectCommandsForAgent(
+            thread.linkOrigin,
+            thread,
+            settings.managedPolicy?.limits?.maxRuntimeMode,
           );
-        const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
-        if (run.runError !== undefined || run.output === null) {
-          return {
-            status: "failed" as const,
-            worktreePath: worktreeRoot,
-            workspaceRoot: workspace.root,
-            manager: workspace.manager,
-            managerSource: workspace.managerSource,
-            cacheRoute,
-            frozenLock: workspace.frozenLock,
-            durationMs,
-            exitCode: null,
-            detail: `Dependency install could not run: ${errorMessage(run.runError)}`,
-          } satisfies WorktreeDependencyInstallResult;
-        }
+          if (policy !== "permitted") {
+            return yield* failure(
+              "capability_denied",
+              policy === "agent-below-full-access"
+                ? `Dependency installation runs the project's own package manager scripts and requires a live thread in Full access.${fullAccessOff === undefined ? "" : ` ${fullAccessOff}`}`
+                : "This linked request is not permitted to run the project's package manager scripts.",
+            );
+          }
 
-        const tail = outputTail([run.output.stdout, run.output.stderr]);
-        const exitCode = run.output.code;
-        if (run.output.timedOut || exitCode !== 0) {
-          return {
-            status: "failed" as const,
-            worktreePath: worktreeRoot,
-            workspaceRoot: workspace.root,
-            manager: workspace.manager,
-            managerSource: workspace.managerSource,
-            cacheRoute,
-            frozenLock: workspace.frozenLock,
-            durationMs,
-            exitCode: exitCode === null ? null : Number(exitCode),
-            detail: run.output.timedOut
-              ? `Dependency install timed out after ${INSTALL_TIMEOUT}.`
-              : `Dependency install exited with code ${exitCode ?? "unknown"}.`,
-            ...(tail.length === 0 ? {} : { outputTail: tail }),
-          } satisfies WorktreeDependencyInstallResult;
-        }
+          const workspace = yield* readWorkspaceInfo(currentRoot);
+          const route = yield* pkgRoutePath();
+          const cacheRoute = route === null ? ("direct" as const) : ("pkg-route" as const);
+          if (workspace === null || workspace.dependencyCount === 0) {
+            return {
+              result: {
+                status: "no-dependencies" as const,
+                worktreePath: currentRoot,
+                workspaceRoot: workspace?.root ?? currentRoot,
+                manager: workspace?.manager ?? null,
+                managerSource: workspace?.managerSource ?? "none",
+                cacheRoute,
+                frozenLock: workspace?.frozenLock ?? false,
+                durationMs: 0,
+                exitCode: null,
+                detail:
+                  workspace === null
+                    ? "No package.json at the worktree root; nothing to install."
+                    : "No direct package dependencies declared; skipped install.",
+              } satisfies WorktreeDependencyInstallResult,
+            } as const;
+          }
 
-        const installedAt = DateTime.formatIso(yield* DateTime.now);
-        yield* writeFileStringAtomically({
-          filePath: markerPath,
-          contents: `${encodeInstallMarker({
-            version: 1,
-            workspaceRoot: workspace.root,
-            fingerprint: workspace.fingerprint,
-            manager: workspace.manager,
-            managerSource: workspace.managerSource,
-            installedAt,
-          })}\n`,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.catch((cause) =>
-            Effect.logWarning("failed to record worktree dependency install state", {
+          const markerPath = yield* markerPathFor(workspace.root);
+          const marker = yield* readMarker(markerPath);
+          const missing = yield* missingModules(workspace);
+          const markerMatches =
+            Option.isSome(marker) &&
+            marker.value.fingerprint === workspace.fingerprint &&
+            pathKey(marker.value.workspaceRoot) === pathKey(workspace.root) &&
+            marker.value.manager === workspace.manager;
+          if (markerMatches && missing.length === 0) {
+            return {
+              result: {
+                status: "reused" as const,
+                worktreePath: currentRoot,
+                workspaceRoot: workspace.root,
+                manager: workspace.manager,
+                managerSource: workspace.managerSource,
+                cacheRoute,
+                frozenLock: workspace.frozenLock,
+                durationMs: 0,
+                exitCode: null,
+                detail: "Installed inputs and modules match; skipped install.",
+              } satisfies WorktreeDependencyInstallResult,
+            } as const;
+          }
+
+          const missingReason =
+            missing.length === 0
+              ? null
+              : `missing modules: ${missing.slice(0, STATUS_REASON_MAX_FILES).join(", ")}${missing.length > STATUS_REASON_MAX_FILES ? `, … (${missing.length} total)` : ""}`;
+          const inputsReason = Option.isNone(marker)
+            ? "no matching install marker"
+            : markerMatches
+              ? null
+              : "workspace inputs changed";
+          const installReason = [inputsReason, missingReason]
+            .filter((part): part is string => part !== null)
+            .join("; ");
+
+          const linkedModules = yield* linkedNodeModulesDirectory(workspace);
+          if (linkedModules !== null) {
+            return {
+              result: {
+                status: "failed" as const,
+                worktreePath: currentRoot,
+                workspaceRoot: workspace.root,
+                manager: workspace.manager,
+                managerSource: workspace.managerSource,
+                cacheRoute,
+                frozenLock: workspace.frozenLock,
+                durationMs: 0,
+                exitCode: null,
+                detail: `Refusing to install dependencies because '${linkedModules}' is a symbolic link or junction that may point to another checkout.`,
+              } satisfies WorktreeDependencyInstallResult,
+            } as const;
+          }
+
+          // Remove any prior success record first, so an interrupted or failed install retries next time.
+          const removeError = yield* fileSystem.remove(markerPath, { force: true }).pipe(
+            Effect.as(null),
+            Effect.catch((cause) => Effect.succeed(cause)),
+          );
+          if (removeError !== null) {
+            return {
+              result: {
+                status: "failed" as const,
+                worktreePath: currentRoot,
+                workspaceRoot: workspace.root,
+                manager: workspace.manager,
+                managerSource: workspace.managerSource,
+                cacheRoute,
+                frozenLock: workspace.frozenLock,
+                durationMs: 0,
+                exitCode: null,
+                detail: `Unable to clear the previous dependency install marker: ${errorMessage(removeError)}`,
+              } satisfies WorktreeDependencyInstallResult,
+            } as const;
+          }
+
+          const command = route ?? workspace.manager;
+          const args =
+            route === null
+              ? [...workspace.installArgs]
+              : ["run", workspace.manager, ...workspace.installArgs];
+          const startedAtMs = yield* Clock.currentTimeMillis;
+          const run = yield* runner
+            .run({
+              command,
+              args,
+              cwd: workspace.root,
+              timeout: INSTALL_TIMEOUT,
+              maxOutputBytes: MAX_OUTPUT_BYTES,
+              outputMode: "truncate",
+              truncatedMarker: "\n[output truncated]",
+              timeoutBehavior: "timedOutResult",
+            })
+            .pipe(
+              Effect.map((output) => ({ output, runError: undefined as unknown })),
+              Effect.catch((error) => Effect.succeed({ output: null, runError: error })),
+            );
+          const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
+          if (run.runError !== undefined || run.output === null) {
+            return {
+              result: {
+                status: "failed" as const,
+                worktreePath: currentRoot,
+                workspaceRoot: workspace.root,
+                manager: workspace.manager,
+                managerSource: workspace.managerSource,
+                cacheRoute,
+                frozenLock: workspace.frozenLock,
+                durationMs,
+                exitCode: null,
+                detail: `Dependency install could not run: ${errorMessage(run.runError)}`,
+              } satisfies WorktreeDependencyInstallResult,
+            } as const;
+          }
+
+          const tail = outputTail([run.output.stdout, run.output.stderr]);
+          const exitCode = run.output.code;
+          if (run.output.timedOut || exitCode !== 0) {
+            return {
+              result: {
+                status: "failed" as const,
+                worktreePath: currentRoot,
+                workspaceRoot: workspace.root,
+                manager: workspace.manager,
+                managerSource: workspace.managerSource,
+                cacheRoute,
+                frozenLock: workspace.frozenLock,
+                durationMs,
+                exitCode: exitCode === null ? null : Number(exitCode),
+                detail: run.output.timedOut
+                  ? `Dependency install timed out after ${INSTALL_TIMEOUT}.`
+                  : `Dependency install exited with code ${exitCode ?? "unknown"}.`,
+                ...(tail.length === 0 ? {} : { outputTail: tail }),
+              } satisfies WorktreeDependencyInstallResult,
+            } as const;
+          }
+
+          const post = yield* readWorkspaceInfo(workspace.root);
+          const canRecord =
+            post !== null &&
+            post.sourceFingerprint === workspace.sourceFingerprint &&
+            (workspace.lockDigest === null || post.lockDigest === workspace.lockDigest);
+          let markerRecorded = false;
+          if (canRecord) {
+            const installedAt = DateTime.formatIso(yield* DateTime.now);
+            markerRecorded = yield* writeFileStringAtomically({
+              filePath: markerPath,
+              contents: `${encodeInstallMarker({
+                version: 1,
+                workspaceRoot: post.root,
+                fingerprint: post.fingerprint,
+                manager: post.manager,
+                managerSource: post.managerSource,
+                installedAt,
+              })}\n`,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.as(true),
+              Effect.catch((cause) =>
+                Effect.logWarning("failed to record worktree dependency install state", {
+                  workspaceRoot: post.root,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          } else {
+            yield* Effect.logWarning(
+              "worktree dependency inputs changed during install; install state was not recorded for reuse",
+              { workspaceRoot: workspace.root },
+            );
+          }
+          const stateNote = canRecord
+            ? markerRecorded
+              ? ""
+              : " Install state could not be recorded for reuse."
+            : " Workspace inputs changed during install; install state was not recorded for reuse.";
+          return {
+            result: {
+              status: "installed" as const,
+              worktreePath: currentRoot,
               workspaceRoot: workspace.root,
-              cause,
-            }),
-          ),
-        );
-        return {
-          status: "installed" as const,
-          worktreePath: worktreeRoot,
-          workspaceRoot: workspace.root,
-          manager: workspace.manager,
-          managerSource: workspace.managerSource,
-          cacheRoute,
-          frozenLock: workspace.frozenLock,
-          durationMs,
-          exitCode: Number(exitCode),
-          detail: `Installed dependencies with ${workspace.manager} at the workspace root.`,
-          ...(tail.length === 0 ? {} : { outputTail: tail }),
-        } satisfies WorktreeDependencyInstallResult;
-      }),
+              manager: workspace.manager,
+              managerSource: workspace.managerSource,
+              cacheRoute,
+              frozenLock: workspace.frozenLock,
+              durationMs,
+              exitCode: Number(exitCode),
+              detail: `Installed dependencies with ${workspace.manager} at the workspace root (${installReason}).${stateNote}`,
+              ...(tail.length === 0 ? {} : { outputTail: tail }),
+            } satisfies WorktreeDependencyInstallResult,
+          } as const;
+        }),
+      );
+      if ("rebound" in outcome) {
+        worktreeRoot = outcome.rebound;
+        continue;
+      }
+      return outcome.result;
+    }
+    return yield* failure(
+      "operation_failed",
+      `Thread '${threadId}' worktree binding kept changing while waiting to install dependencies.`,
     );
   });
 
@@ -768,7 +1019,6 @@ export const make = Effect.gen(function* () {
 
   const checkWorkPreservation = Effect.fn("WorktreeDependencies.checkWorkPreservation")(function* (
     worktreeRoot: string,
-    artifacts: ReadonlyArray<WorktreeArtifactEntry>,
   ) {
     const result = yield* git
       .execute({
@@ -811,7 +1061,6 @@ export const make = Effect.gen(function* () {
         reasons: ["Git status output was truncated; work preservation could not be verified."],
       };
     }
-    const artifactPaths = artifacts.map((artifact) => normalizeRelativePath(artifact.path));
     const records = result.output.stdout.split("\0");
     const risky: Array<{ readonly code: string; readonly path: string }> = [];
     for (let index = 0; index < records.length; index++) {
@@ -820,13 +1069,6 @@ export const make = Effect.gen(function* () {
       const code = record.slice(0, 2);
       const filePath = normalizeRelativePath(record.slice(3));
       if (code.includes("R") || code.includes("C")) index += 1;
-      if (
-        code === "??" &&
-        artifactPaths.some(
-          (artifactPath) => filePath === artifactPath || filePath.startsWith(`${artifactPath}/`),
-        )
-      )
-        continue;
       risky.push({ code, path: filePath });
     }
     if (risky.length === 0) {
@@ -874,7 +1116,7 @@ export const make = Effect.gen(function* () {
         } satisfies WorktreeArtifactReviewResult;
       }
       const artifacts = yield* findArtifacts(worktreeRoot);
-      const workPreservation = yield* checkWorkPreservation(worktreeRoot, artifacts);
+      const workPreservation = yield* checkWorkPreservation(worktreeRoot);
       const reviewOffered = artifacts.length > 0;
       const note =
         artifacts.length === 0
