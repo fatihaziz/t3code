@@ -15,6 +15,7 @@ import {
   type UsageQuotaSnapshotPoint,
   type UsageQuotaSourceKind,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1255,7 +1256,7 @@ const make = Effect.gen(function* () {
       snapshots,
       ...(zone === undefined ? {} : comparisonChanges(nowMs, zone, cycles, epochMap, snapshotRows)),
     } satisfies UsageQuotaHistory;
-  });
+  }, NodeSqliteClient.readOnly);
 
   return UsageQuotaHistoryService.of({
     recordProviderSnapshot,

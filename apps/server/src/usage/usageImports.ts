@@ -2,6 +2,8 @@ import { UsageReadError, UsageProviderKind, type UsageReportingKind } from "@t3t
 import * as Schema from "effect/Schema";
 import { hashCacheDiscriminator } from "./usageTranscriptReader.ts";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -179,32 +181,86 @@ export function makeReconciler() {
   };
 }
 
+interface CachedImportRead {
+  readonly readAtMs: number;
+  readonly since: number;
+  readonly until: number;
+  readonly cutoff: number;
+  readonly deniedKey: string;
+  readonly rows: readonly ImportedUsage[];
+}
+
+const importReadCache = new WeakMap<SqlClient.SqlClient, CachedImportRead>();
+
 export const readUsageImports = Effect.fn("usage.readImports")(function* (
   sql: SqlClient.SqlClient | undefined,
   since: number,
   until: number,
   cutoff: number,
   denied: ReadonlySet<UsageProviderKind>,
+  maxStaleMs?: number,
 ) {
   if (!sql) return [];
+  const effectiveSince = Math.max(since, cutoff);
+  const deniedKey = [...denied].sort().join(",");
+  const nowMs = yield* Clock.currentTimeMillis;
+  if (maxStaleMs !== undefined && maxStaleMs > 0) {
+    const cached = importReadCache.get(sql);
+    if (
+      cached !== undefined &&
+      nowMs - cached.readAtMs <= maxStaleMs &&
+      cached.cutoff === cutoff &&
+      cached.deniedKey === deniedKey &&
+      cached.since <= effectiveSince &&
+      cached.until >= until
+    ) {
+      if (cached.since === effectiveSince && cached.until === until) return cached.rows;
+      return cached.rows.filter(
+        (row) => row.record.timestampMs >= effectiveSince && row.record.timestampMs < until,
+      );
+    }
+  }
   return yield* Effect.gen(function* () {
-    const first = yield* sql<{
-      timestamp_ms: number;
-    }>`SELECT timestamp_ms FROM usage_imports ORDER BY timestamp_ms LIMIT 1`;
-    if (!first.length || first[0]!.timestamp_ms >= until) return [];
+    const first = yield* NodeSqliteClient.readOnly(
+      sql<{
+        timestamp_ms: number;
+      }>`SELECT timestamp_ms FROM usage_imports ORDER BY timestamp_ms LIMIT 1`,
+    );
+    if (!first.length || first[0]!.timestamp_ms >= until) {
+      importReadCache.set(sql, {
+        readAtMs: nowMs,
+        since: effectiveSince,
+        until,
+        cutoff,
+        deniedKey,
+        rows: [],
+      });
+      return [];
+    }
     if (first[0]!.timestamp_ms < cutoff) {
       yield* sql`DELETE FROM usage_imports WHERE timestamp_ms < ${cutoff}`;
     }
-    const rows = yield* sql<{ source: ImportSource; upstream: string; record: string }>`
-      SELECT source,upstream,record FROM usage_imports
-      WHERE timestamp_ms >= ${Math.max(since, cutoff)} AND timestamp_ms < ${until}
-      ORDER BY source DESC, source_id`;
-    return rows
+    const rows = yield* NodeSqliteClient.readOnly(
+      sql<{ source: ImportSource; upstream: string; record: string }>`
+        SELECT source,upstream,record FROM usage_imports
+        WHERE timestamp_ms >= ${effectiveSince} AND timestamp_ms < ${until}
+        ORDER BY source DESC, source_id`,
+    );
+    const parsed = rows
       .filter((row) => !isNativeProvider(row.upstream) || !denied.has(row.upstream))
       .map((row) => ({
         ...row,
         record: JSON.parse(row.record) as UsageRecord<UsageReportingKind>,
       }));
+    importReadCache.set(sql, {
+      readAtMs: nowMs,
+      since: effectiveSince,
+      until,
+      cutoff,
+      deniedKey,
+      rows: parsed,
+    });
+    return parsed;
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.fail(
@@ -222,6 +278,7 @@ export const purgeUsageImports = Effect.fn("usage.purgeImports")(function* (
   sql: SqlClient.SqlClient,
   providers: ReadonlySet<UsageProviderKind>,
 ) {
+  importReadCache.delete(sql);
   for (const provider of providers) {
     yield* sql`DELETE FROM usage_imports WHERE upstream=${provider} OR source=${provider}`;
   }

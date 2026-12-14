@@ -1852,6 +1852,7 @@ export const make = Effect.gen(function* () {
       windowEndMs,
       retentionCutoffMs,
       detectRevokedUsageChanges(undefined, settings).affectedProviders,
+      input.maxStaleMs,
     );
     const matcher = imports.length ? makeReconciler() : undefined;
     // Imported histories can change independently of the scan/rates cache files.
@@ -2878,6 +2879,7 @@ export const make = Effect.gen(function* () {
       input.maxWindowEndMs,
       retentionCutoffMs,
       detectRevokedUsageChanges(undefined, settings).affectedProviders,
+      input.maxStaleMs,
     );
     const matcher = imports.length ? makeReconciler() : undefined;
     const sources: UsageAttributedSource[] = [];
