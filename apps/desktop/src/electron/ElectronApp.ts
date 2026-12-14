@@ -10,10 +10,22 @@ import * as Electron from "electron";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-function activatedReleaseExecutable(current: string, localAppData: string): string {
-  const root = NodePath.join(localAppData, "t3-fork-releases");
-  const releasePath = /^([a-f0-9]{40})[\\/]app[\\/]T3 Code \(Beta\)\.exe$/i;
-  if (!releasePath.test(NodePath.relative(root, current))) return current;
+const DEFAULT_WINDOWS_RELEASE_ROOT = "E:\\T3\\releases";
+const RELEASE_EXECUTABLE_PATTERN = /^(current|[a-f0-9]{40})[\\/]app[\\/]T3 Code \(Beta\)\.exe$/i;
+const COMMIT_SHA_PATTERN = /^[a-f0-9]{40}$/i;
+
+function activatedReleaseExecutable(current: string, env: NodeJS.ProcessEnv): string {
+  const root = env.T3_RELEASE_ROOT?.trim() || DEFAULT_WINDOWS_RELEASE_ROOT;
+  if (!NodePath.isAbsolute(root)) return current;
+  const legacyLocalAppData = env.LOCALAPPDATA?.trim();
+  const legacyRoot = legacyLocalAppData
+    ? NodePath.join(legacyLocalAppData, "t3-fork-releases")
+    : undefined;
+  const isManagedCurrent =
+    RELEASE_EXECUTABLE_PATTERN.test(NodePath.relative(root, current)) ||
+    (legacyRoot !== undefined &&
+      RELEASE_EXECUTABLE_PATTERN.test(NodePath.relative(legacyRoot, current)));
+  if (!isManagedCurrent) return current;
   try {
     const link = NodePath.join(
       Electron.app.getPath("appData"),
@@ -21,17 +33,23 @@ function activatedReleaseExecutable(current: string, localAppData: string): stri
     );
     const { target } = Electron.shell.readShortcutLink(link);
     if (target === current || !NodePath.isAbsolute(target)) return current;
-    const match = releasePath.exec(NodePath.relative(root, target));
+    const match = RELEASE_EXECUTABLE_PATTERN.exec(NodePath.relative(root, target));
     if (!match) return current;
+    const slot = match[1]!;
     const realRoot = NodeFS.realpathSync.native(root);
     const realTarget = NodeFS.realpathSync.native(target);
-    const expected = NodePath.join(realRoot, match[1]!, "app", "T3 Code (Beta).exe");
+    const expected = NodePath.join(realRoot, slot, "app", "T3 Code (Beta).exe");
     if (NodePath.relative(expected, realTarget) !== "") return current;
-    const pinPath = NodePath.join(realRoot, match[1]!, "release.lock.json");
+    const pinPath = NodePath.join(realRoot, slot, "release.lock.json");
     const pin: unknown = JSON.parse(NodeFS.readFileSync(pinPath, "utf8"));
-    return pin && typeof pin === "object" && "commit" in pin && pin.commit === match[1]
-      ? realTarget
-      : current;
+    const commit =
+      pin && typeof pin === "object" && "commit" in pin && typeof pin.commit === "string"
+        ? pin.commit
+        : undefined;
+    if (!commit) return current;
+    const validPin =
+      slot.toLowerCase() === "current" ? COMMIT_SHA_PATTERN.test(commit) : commit === slot;
+    return validPin ? realTarget : current;
   } catch {
     // A missing shortcut or incomplete release must still allow a normal restart.
     return current;
@@ -212,17 +230,12 @@ export const make = ElectronApp.of({
   }),
   relaunch: Effect.fn("ElectronApp.relaunch")(function* (options) {
     const platform = yield* HostProcess.Platform;
-    const { LOCALAPPDATA } = yield* HostProcess.Environment;
+    const env = yield* HostProcess.Environment;
     const current = yield* HostProcess.ExecutablePath;
-    if (
-      platform === "win32" &&
-      Electron.app.isPackaged &&
-      LOCALAPPDATA &&
-      options.execPath === current
-    ) {
+    if (platform === "win32" && Electron.app.isPackaged && options.execPath === current) {
       Electron.app.relaunch({
         ...options,
-        execPath: activatedReleaseExecutable(current, LOCALAPPDATA),
+        execPath: activatedReleaseExecutable(current, env),
       });
     } else {
       Electron.app.relaunch(options);

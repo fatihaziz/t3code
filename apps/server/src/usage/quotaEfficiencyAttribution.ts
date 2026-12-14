@@ -1140,6 +1140,7 @@ export const readUsageQuotaHistoryWithEfficiency = Effect.fn(
           ? minWindowStartMs
           : Math.max(0, nowMs - 1),
         maxWindowEndMs: Number.isFinite(maxWindowEndMs) ? maxWindowEndMs : nowMs,
+        maxStaleMs: 30_000,
         ...(attributionProvidersArg === undefined ? {} : { providers: attributionProvidersArg }),
       })
     : {

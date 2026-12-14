@@ -1071,6 +1071,13 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
       }),
     )
     .pipe(
+      Effect.retry({
+        times: 2,
+        schedule: Schedule.spaced("400 millis"),
+        while: (error) =>
+          error._tag === "CodexAppServerRequestError" &&
+          /workspace routing discovery/i.test(error.errorMessage),
+      }),
       Effect.timeoutOption(Duration.millis(probeTimeoutMs)),
       Effect.map(
         Option.getOrElse(() =>
