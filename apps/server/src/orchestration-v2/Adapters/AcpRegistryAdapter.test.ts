@@ -430,6 +430,36 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
 });
 
 describe("AcpRegistryAdapter", () => {
+  it.effect("invokes only advertised OMP skills in the current request after swarm expansion", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentInfo: { name: "omp", version: "19.4.10" },
+          }),
+        },
+      });
+      const ctrl = reg.controller();
+      yield* ctrl.emitAvailableCommands([{ name: "skill:delulu", description: "Overhaul" }]);
+      const handoff = "Context handoff (summary):\nOld $delulu request\n\nUser message:\n";
+      const send = Effect.fn("omp.send")(function* (text: string, expected: string) {
+        assert.equal((yield* reg.thread.turn(text)).terminal.status, "completed");
+        const block = ctrl.prompts().at(-1)?.prompt[0];
+        assert.include(block?.type === "text" ? block.text : "", expected);
+      });
+      yield* send(
+        `${handoff}Delegate this task.\n\n$delulu fix $HOME`,
+        `${handoff}Delegate this task.\n\n/skill:delulu fix $HOME`,
+      );
+      yield* send("$delulu inspect", "/skill:delulu inspect");
+      yield* send("/review $delulu", "/review $delulu");
+      yield* ctrl.emitAvailableCommands([]);
+      yield* send("$delulu inspect", "$delulu inspect");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },

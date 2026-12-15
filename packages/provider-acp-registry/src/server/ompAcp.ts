@@ -1,6 +1,25 @@
 import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
 import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Schema from "effect/Schema";
+import type { AcpRegistrySettings } from "../settings.ts";
+
+export const isLocalOmp = (settings: AcpRegistrySettings) =>
+  settings.source === "local" && /(?:^|[\\/])omp(?:\.exe|\.cmd)?$/i.test(settings.commandPath);
+
+export function rewriteOmpSkillMention(text: string, commands: ReadonlySet<string>): string {
+  const marker = "\n\nUser message:\n";
+  const boundary = text.startsWith("Context handoff (") ? text.lastIndexOf(marker) : -1;
+  const start = boundary < 0 ? 0 : boundary + marker.length;
+  const request = text.slice(start);
+  if (/^\s*(?:[!/]|\$\$?\s)/.test(request)) return text;
+  for (const match of request.matchAll(/(?:^|\s)\$([\w:-]+(?:\/[\w:-]+)?)(?=\s|$)/g)) {
+    const name = match[1]!;
+    if (!commands.has(`skill:${name.toLowerCase()}`)) continue;
+    const end = start + match.index + match[0].length;
+    return `${text.slice(0, end - name.length - 1)}/skill:${name}${text.slice(end)}`;
+  }
+  return text;
+}
 
 const isForm = Schema.is(
   Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }),

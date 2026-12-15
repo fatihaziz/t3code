@@ -505,6 +505,7 @@ export interface AcpAdapterFlavor {
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+    sessionCommands: () => Effect.Effect<Option.Option<ReadonlySet<string>>>,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -3270,6 +3271,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const advertisedCommandNames = yield* SubscriptionRef.make(
           new Map<string, ReadonlySet<string>>(),
         );
+        const sessionCommands = (sessionId: string) =>
+          SubscriptionRef.changes(advertisedCommandNames).pipe(
+            Stream.map((names) => names.get(sessionId)),
+            Stream.filter((names) => names !== undefined),
+            Stream.runHead,
+            Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
+            Effect.map(Option.flatten),
+          );
         const compactsContext =
           flavor.supportsCompaction === true ||
           flavor.compactSession !== undefined ||
@@ -12173,7 +12182,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
+                  .rewriteUserText(turnInput.message.text, turnInput, () =>
+                    sessionCommands(sessionId),
+                  )
                   .pipe(
                     Effect.provideService(
                       ChildProcessSpawner.ChildProcessSpawner,
@@ -12711,13 +12722,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
               flavor.compactViaAdvertisedCommand === true && isCompactionMessage(turnInput.message)
-                ? yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
-                    Stream.map((names) => names.get(requestedSessionId)),
-                    Stream.filter((names) => names !== undefined),
-                    Stream.runHead,
-                    Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
-                    Effect.map(Option.flatten),
-                  )
+                ? yield* sessionCommands(requestedSessionId)
                 : Option.none<ReadonlySet<string>>();
             if (
               isCompactionMessage(turnInput.message) &&

@@ -980,6 +980,63 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   });
 });
 
+it("selects an ACP skill after /swarm and dispatches it with the active team", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const instanceId = ProviderInstanceId.make("local-omp");
+  const thread = threadWithHistory("swarm-skill", 0, { instanceId, model: "gpt-5.4" });
+  const provider = {
+    ...CODEX_PROVIDER,
+    instanceId,
+    driver: "acpRegistry",
+    displayName: "OMP",
+    skills: [{ name: "delulu", path: "acp://skill/delulu", scope: "agent", enabled: true }],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [provider],
+    settings: {
+      providerInstances: {
+        [instanceId]: {
+          driver: "acpRegistry",
+          enabled: true,
+          config: { source: "local", commandPath: "omp", commandArgs: ["acp"] },
+        },
+      },
+    },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.getByRole("button", { name: "Use automatic swarm" }).click();
+  await page.getByTestId("composer-editor").click();
+  await insertText("/swarm $delulu");
+  const skill = page.getByText("Provider Skill", { exact: true });
+  await expect.element(skill).toBeVisible();
+  await expect.element(page.getByText("delulu", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/swarm-skill.png" });
+  await skill.click();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "$delulu",
+        context: expect.objectContaining({ team: expect.objectContaining({ mode: "swarm" }) }),
+      }),
+    ),
+  );
+});
+
 it("allows toggling Swarm Auto off and keeps it on across Enter when enabled", async () => {
   const thread = threadWithHistory("sticky-swarm", 0);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

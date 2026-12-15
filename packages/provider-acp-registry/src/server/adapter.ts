@@ -8,7 +8,7 @@ import {
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
-import { extractOmpElicitationForm } from "./ompAcp.ts";
+import { extractOmpElicitationForm, isLocalOmp, rewriteOmpSkillMention } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
@@ -200,9 +200,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i.test(
       options.settings.commandPath.split(/[\\/]/).pop() ?? "",
     );
-  const isOmp =
-    options.settings.source === "local" &&
-    /^omp(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
+  const isOmp = isLocalOmp(options.settings);
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
@@ -281,7 +279,19 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     ...(isDroid
       ? { extractElicitationForm: extractDroidElicitationForm }
       : isOmp
-        ? { extractElicitationForm: extractOmpElicitationForm }
+        ? {
+            extractElicitationForm: extractOmpElicitationForm,
+            rewriteUserText: (text, _turn, sessionCommands) =>
+              text.includes("$")
+                ? Effect.map(
+                    sessionCommands(),
+                    Option.match({
+                      onNone: () => text,
+                      onSome: (names) => rewriteOmpSkillMention(text, names),
+                    }),
+                  )
+                : Effect.succeed(text),
+          }
         : isOpenCode
           ? { extractElicitationForm: extractOpenCodeElicitationForm }
           : {}),
@@ -353,7 +363,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           onAvailableCommandsUpdate: (commands) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands),
+              normalizeAcpRegistryCommands(commands, options.settings),
             ),
           ...(isDevin
             ? {

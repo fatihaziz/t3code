@@ -245,23 +245,26 @@ describe("ACP Registry probe", () => {
 
   it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
     expect(
-      normalizeAcpRegistryCommands([
-        { name: "$workspace-skill", description: "Run the workspace skill" },
-        { name: "$WORKSPACE-SKILL", description: "duplicate" },
-        { name: "$", description: "empty" },
-        { name: "review", description: "Review changes" },
-        {
-          name: "full-send",
-          description: "Ship it",
-          _meta: { "cognition.ai/icon": "zap", "cognition.ai/category": "Skills" },
-        },
-        {
-          name: "plan",
-          description: "Plan first",
-          input: { type: "text", hint: "[prompt]" },
-          _meta: { "cognition.ai/icon": "file-text", "cognition.ai/category": "Session" },
-        },
-      ]),
+      normalizeAcpRegistryCommands(
+        [
+          { name: "$workspace-skill", description: "Run the workspace skill" },
+          { name: "$WORKSPACE-SKILL", description: "duplicate" },
+          { name: "$", description: "empty" },
+          { name: "review", description: "Review changes" },
+          {
+            name: "full-send",
+            description: "Ship it",
+            _meta: { "cognition.ai/icon": "zap", "cognition.ai/category": "Skills" },
+          },
+          {
+            name: "plan",
+            description: "Plan first",
+            input: { type: "text", hint: "[prompt]" },
+            _meta: { "cognition.ai/icon": "file-text", "cognition.ai/category": "Session" },
+          },
+        ],
+        localMockSettings,
+      ),
     ).toEqual({
       slashCommands: [
         { name: "review", description: "Review changes" },
@@ -284,6 +287,32 @@ describe("ACP Registry probe", () => {
         },
       ],
     });
+  });
+
+  it("offers OMP skill commands once without reclassifying other agents' slash commands", () => {
+    const commands = [
+      { name: "skill:delulu", description: "Overhaul" },
+      { name: "skill:", description: "Missing name" },
+      { name: "compact", description: "Compact" },
+    ];
+    const omp = decodeSettings({ source: "local", commandPath: "C:\\bin\\omp.exe" });
+    expect(
+      normalizeAcpRegistryCommands([...commands, { name: "$DELULU", description: "" }], omp),
+    ).toEqual({
+      slashCommands: [commands[2]],
+      skills: [
+        {
+          name: "delulu",
+          description: "Overhaul",
+          path: "acp://skill/delulu",
+          scope: "agent",
+          enabled: true,
+        },
+      ],
+    });
+    expect(normalizeAcpRegistryCommands(commands, localMockSettings).slashCommands).toEqual(
+      commands,
+    );
   });
 
   it.effect("preserves edge whitespace in native session directory paths", () =>
