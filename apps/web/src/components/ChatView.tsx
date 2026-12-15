@@ -189,7 +189,6 @@ import {
   useSideChatCitationReveal,
 } from "../lib/assistantCitationNavigation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
-import { useStore } from "zustand";
 import { shallow } from "zustand/vanilla/shallow";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -234,11 +233,7 @@ import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewSt
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
 import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
-import {
-  createChatCanvasStore,
-  resolveChatCanvasModel,
-  selectCanvasMeasurements,
-} from "./chat/canvasStore";
+import { createChatCanvasStore } from "./chat/canvasStore";
 import { usePreviewSession } from "./preview/usePreviewSession";
 
 import {
@@ -2059,18 +2054,14 @@ export default function ChatView(props: ChatViewProps) {
     workspaceRevision.revision === null || gitStatusCwd === null
       ? undefined
       : `${environmentId}\u0000${gitStatusCwd}\u0000${workspaceRevision.revision}`;
+  const currentGitStatus = gitStatusAtom
+    ? workspaceRevision.pending
+      ? revisionedQuery(gitStatusAtom, undefined, { startedUnder: gitStatusRevision })
+      : revisionedQuery(gitStatusAtom, workspaceMutationId === null ? undefined : gitStatusRevision)
+    : null;
   const gitStatusQuery = {
     data: useAtomValue(
-      gitStatusAtom
-        ? chatGitStatusAtom(
-            workspaceRevision.pending
-              ? revisionedQuery(gitStatusAtom, undefined, { startedUnder: gitStatusRevision })
-              : revisionedQuery(
-                  gitStatusAtom,
-                  workspaceMutationId === null ? undefined : gitStatusRevision,
-                ),
-          )
-        : NO_CHAT_GIT_STATUS_ATOM,
+      currentGitStatus ? chatGitStatusAtom(currentGitStatus) : NO_CHAT_GIT_STATUS_ATOM,
     ),
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
@@ -2383,23 +2374,7 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
-  const detailsCardThread = embedded ? null : activeThreadRef;
-  const threadPanelInlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
-  );
-  // Selects only the mode, so canvas resizes rerender the chat view only when the
-  // card switches presentation.
-  const threadPanelPresentation = useStore(
-    chatCanvasStore,
-    (state) =>
-      resolveChatCanvasModel({
-        measurements: selectCanvasMeasurements(state, rightPanelOpen),
-        detailsCardMeasurement: state.detailsCardMeasurement,
-        threadRef: detailsCardThread,
-        preview: canvasPreview,
-        detailsCardInlineOpen: threadPanelInlineOpen,
-      }).detailsCardMode,
-  );
+  const threadPanelPresentation = "popover" as const;
   const threadPanelOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(
       state.threadPanelVisibilityByThreadKey,
@@ -4336,7 +4311,7 @@ export default function ChatView(props: ChatViewProps) {
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
-            threadRef={detailsCardThread}
+            threadRef={null}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
@@ -4893,105 +4868,111 @@ export default function ChatView(props: ChatViewProps) {
                 miniPlayer={shownPreviewMiniPlayer}
               />
             ) : null}
-
-            {embedded ? null : (
-              <>
-                <BranchRestoreConfirmHost
-                  threadKey={activeThreadKey}
-                  threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
-                  canWriteSourceControl={canWriteSourceControl}
-                  onConfirm={handleSwitchCheckoutToThreadStable}
-                />
-
-                <ThreadDetailsPanel
-                  anchor={threadPanelPopoverAnchorRef}
-                  handle={threadPanelPopoverHandle}
-                  forceNewWorktree={multipleModelSelections !== null}
-                  environmentId={detailsEnvironmentId}
-                  threadId={detailsThreadId}
-                  projectId={detailsProjectId}
-                  worktreePath={detailsWorktreePath}
-                  isServerThread={isServerThread}
-                  {...(draftId ? { draftId } : {})}
-                  composerDraftTarget={composerDraftTarget}
-                  activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
-                  preferredScriptId={
-                    activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
-                  }
-                  keybindings={keybindings}
-                  availableEditors={availableEditors}
-                  showOpenInPicker={showOpenInPicker}
-                  openInShortcutEnabled={
-                    !(
-                      rightPanelOpen &&
-                      renderedRightPanelSurface?.kind === "file" &&
-                      renderedRightPanelSurface.attachment === undefined
-                    )
-                  }
-                  gitCwd={gitCwd}
-                  workspaceMutationId={workspaceRevision.revision}
-                  isGitRepo={isGitRepo}
-                  offersWorkspaceModes={workspaceModesOffered}
-                  envLocked={envLocked}
-                  availableEnvironments={logicalProjectEnvironments}
-                  autoEnvironmentLabel={autoEnvironmentLabel}
-                  onAutoEnvironment={
-                    draftId &&
-                    !envLocked &&
-                    canAutoBalanceEnvironments &&
-                    loadBalancingSettings.loadBalancingEnabled
-                      ? onAutoEnvironmentStable
-                      : undefined
-                  }
-                  {...(canChangeEnvironment
-                    ? { onEnvironmentChange: onEnvironmentChangeStable }
-                    : {})}
-                  onEnvModeChange={onEnvModeChangeStable}
-                  envMode={envMode}
-                  {...(canOverrideServerThreadEnvMode
-                    ? {
-                        activeThreadBranchOverride: activeThreadBranch,
-                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,
-                      }
-                    : {})}
-                  startFromOrigin={startFromOrigin}
-                  onStartFromOriginChange={onStartFromOriginChange}
-                  {...(canCheckoutPullRequestIntoThread
-                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
-                    : {})}
-                  onComposerFocusRequest={scheduleComposerFocusStable}
-                  {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}
-                  onRunProjectScript={runProjectScriptStable}
-                  onAddProjectScript={saveProjectScriptStable}
-                  onUpdateProjectScript={updateProjectScriptStable}
-                  onDeleteProjectScript={deleteProjectScriptStable}
-                  usage={{
-                    providerInstanceId: activeProviderInstanceId,
-                    model: activeUsageModel,
-                    providers: providerStatuses,
-                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
-                    contextWindow: activeContextWindow,
-                  }}
-                  taskList={detailsTaskList}
-                  workflowState={serverProjection?.thread.workflowState ?? null}
-                  workflowSummary={serverThread?.workflow ?? null}
-                  tokenSaver={threadTokenSaver.accounting}
-                  tokenSaverPending={threadTokenSaver.isPending}
-                  tokenSaverError={threadTokenSaver.error}
-                />
-
-                <PullRequestThreadDialogHost
-                  threadKey={activeThreadKey}
-                  environmentId={detailsEnvironmentId}
-                  threadId={detailsThreadId}
-                  cwd={activeProject?.workspaceRoot ?? null}
-                  onPrepared={handlePreparedPullRequestThreadStable}
-                />
-              </>
-            )}
           </ThreadFindCanvas>
         </div>
+
+        {embedded ? null : (
+          <>
+            <BranchRestoreConfirmHost
+              threadKey={activeThreadKey}
+              threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
+              canWriteSourceControl={canWriteSourceControl}
+              onConfirm={handleSwitchCheckoutToThreadStable}
+            />
+
+            <ThreadDetailsPanel
+              anchor={threadPanelPopoverAnchorRef}
+              handle={threadPanelPopoverHandle}
+              gitStatusAtom={currentGitStatus}
+              pullRequestNumber={visiblePullRequests[0]?.number ?? gitStatusQuery.data?.pr?.number}
+              {...(pullRequestsSurfaceAvailable
+                ? { onOpenPullRequests: addPullRequestsSurfaceStable }
+                : {})}
+              runningSubagentCount={activeThreadShell?.runningSubagentCount ?? 0}
+              subagentsAvailable={subagentsSurfaceAvailable}
+              onOpenSubagents={addSubagentsSurfaceStable}
+              forceNewWorktree={multipleModelSelections !== null}
+              environmentId={detailsEnvironmentId}
+              threadId={detailsThreadId}
+              projectId={detailsProjectId}
+              worktreePath={detailsWorktreePath}
+              isServerThread={isServerThread}
+              {...(draftId ? { draftId } : {})}
+              composerDraftTarget={composerDraftTarget}
+              activeProjectName={activeProject?.title}
+              activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+              preferredScriptId={
+                activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
+              }
+              keybindings={keybindings}
+              availableEditors={availableEditors}
+              showOpenInPicker={showOpenInPicker}
+              openInShortcutEnabled={
+                !(
+                  rightPanelOpen &&
+                  renderedRightPanelSurface?.kind === "file" &&
+                  renderedRightPanelSurface.attachment === undefined
+                )
+              }
+              gitCwd={gitCwd}
+              workspaceMutationId={workspaceRevision.revision}
+              isGitRepo={isGitRepo}
+              offersWorkspaceModes={workspaceModesOffered}
+              envLocked={envLocked}
+              availableEnvironments={logicalProjectEnvironments}
+              autoEnvironmentLabel={autoEnvironmentLabel}
+              onAutoEnvironment={
+                draftId &&
+                !envLocked &&
+                canAutoBalanceEnvironments &&
+                loadBalancingSettings.loadBalancingEnabled
+                  ? onAutoEnvironmentStable
+                  : undefined
+              }
+              {...(canChangeEnvironment ? { onEnvironmentChange: onEnvironmentChangeStable } : {})}
+              onEnvModeChange={onEnvModeChangeStable}
+              envMode={envMode}
+              {...(canOverrideServerThreadEnvMode
+                ? {
+                    activeThreadBranchOverride: activeThreadBranch,
+                    onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,
+                  }
+                : {})}
+              startFromOrigin={startFromOrigin}
+              onStartFromOriginChange={onStartFromOriginChange}
+              {...(canCheckoutPullRequestIntoThread
+                ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
+                : {})}
+              onComposerFocusRequest={scheduleComposerFocusStable}
+              {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}
+              onRunProjectScript={runProjectScriptStable}
+              onAddProjectScript={saveProjectScriptStable}
+              onUpdateProjectScript={updateProjectScriptStable}
+              onDeleteProjectScript={deleteProjectScriptStable}
+              usage={{
+                providerInstanceId: activeProviderInstanceId,
+                model: activeUsageModel,
+                providers: providerStatuses,
+                sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+                contextWindow: activeContextWindow,
+              }}
+              taskList={detailsTaskList}
+              workflowState={serverProjection?.thread.workflowState ?? null}
+              workflowSummary={serverThread?.workflow ?? null}
+              tokenSaver={threadTokenSaver.accounting}
+              tokenSaverPending={threadTokenSaver.isPending}
+              tokenSaverError={threadTokenSaver.error}
+            />
+
+            <PullRequestThreadDialogHost
+              threadKey={activeThreadKey}
+              environmentId={detailsEnvironmentId}
+              threadId={detailsThreadId}
+              cwd={activeProject?.workspaceRoot ?? null}
+              onPrepared={handlePreparedPullRequestThreadStable}
+            />
+          </>
+        )}
 
         {embedded ? null : (
           <ChatTerminalDrawers

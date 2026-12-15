@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   useLayoutEffect,
+  useRef,
   useState,
   type MouseEventHandler,
   type ReactNode,
@@ -26,12 +27,14 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   contentKey,
+  statusBar,
   onContextMenu,
   children,
 }: {
   threadRef: ScopedThreadRef;
   anchor: RefObject<Element | null>;
   handle: ReturnType<typeof PopoverCreateHandle>;
+  statusBar?: ReactNode;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
@@ -40,9 +43,11 @@ export function ThreadDetailsCard({
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
+  const barAnchor = useRef<HTMLDivElement>(null);
+  const hasBar = statusBar !== undefined;
   const canvas = useChatCanvas();
-  const preferredPlacement = canvas?.preferredDetailsCard ?? null;
-  const placement = canvas?.detailsCardPlacement ?? null;
+  const preferredPlacement = hasBar ? null : (canvas?.preferredDetailsCard ?? null);
+  const placement = hasBar ? null : (canvas?.detailsCardPlacement ?? null);
   const mode = placement ? "inline" : "popover";
   const topInset = canvas?.detailsCardTopInset ?? 0;
   const inlineOpen = useRightPanelStore((state) =>
@@ -59,7 +64,7 @@ export function ThreadDetailsCard({
   const contentHeights =
     measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
   const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
-  const density = resolveThreadDetailsCardDensity(height, contentHeights);
+  const density = hasBar ? "full" : resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
   const cardWidth = preferredPlacement?.width;
   // The mode derives from canvas measurements, the preview frame and the
@@ -81,7 +86,7 @@ export function ThreadDetailsCard({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
-    if (!element || density === "essential") return;
+    if (hasBar || !element || density === "essential") return;
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
@@ -112,6 +117,7 @@ export function ThreadDetailsCard({
     return observeResize(element, measure);
   }, [
     contentElement,
+    hasBar,
     density,
     measurementKey,
     cardWidth,
@@ -131,7 +137,7 @@ export function ThreadDetailsCard({
       data-thread-details-card
     >
       <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
+        <div ref={hasBar ? undefined : setContentElement}>{children(density)}</div>
       </ScrollArea>
     </div>
   );
@@ -159,13 +165,34 @@ export function ThreadDetailsCard({
             : details.reason === "outside-press"
               ? details.event.target
               : null;
-        if (!open && target instanceof Element && target.closest("[data-thread-find-bar]")) {
+        if (
+          !open &&
+          target instanceof Element &&
+          (target.closest("[data-thread-find-bar]") || barAnchor.current?.contains(target))
+        ) {
           details.cancel();
           return;
         }
         useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}
     >
+      {hasBar ? (
+        <div
+          ref={barAnchor}
+          {...detailsArea}
+          data-workspace-focus-key={`status:${threadRef.environmentId}:${threadRef.threadId}`}
+          data-thread-status-bar
+          className="@container/status-bar flex h-7 min-w-0 shrink-0 items-center justify-between gap-2 border-t border-border/65 bg-background px-1 text-xs whitespace-nowrap text-foreground tabular-nums sm:px-2 pointer-coarse:h-11"
+          onContextMenu={(event) => {
+            onContextMenu?.(event);
+            if (event.defaultPrevented && !popoverOpen) {
+              useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true);
+            }
+          }}
+        >
+          {statusBar}
+        </div>
+      ) : null}
       {placement && inlineOpen ? (
         <aside
           {...detailsArea}
@@ -194,17 +221,21 @@ export function ThreadDetailsCard({
         {...(mode === "popover" ? detailsArea : {})}
         role="dialog"
         data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
-        initialFocus={() => {
-          requestWorkspaceFocus({ area: "details" }, ownerDocument);
-          return false;
-        }}
-        anchor={anchor}
+        initialFocus={
+          hasBar
+            ? true
+            : () => {
+                requestWorkspaceFocus({ area: "details" }, ownerDocument);
+                return false;
+              }
+        }
+        anchor={hasBar ? barAnchor : anchor}
         align="end"
         // Account for the find panel's 8px card padding.
         alignOffset={THREAD_DETAILS_CARD_GAP - 8}
         collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
-        side="bottom"
-        sideOffset={topInset}
+        side={hasBar ? "top" : "bottom"}
+        sideOffset={hasBar ? 0 : topInset}
         variant="panel"
         padding="none"
       >

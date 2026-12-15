@@ -8,6 +8,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
+import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
 
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
@@ -147,8 +148,10 @@ function DiskTooltip({
 /** CPU, memory and disk on the machine the thread runs on, colored by whether work there stalls. */
 export function ThreadDetailsMachineLoad({
   environmentId,
+  onShowDetails,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly onShowDetails?: () => void;
 }) {
   const gt = useGT();
   const hiddenThread = use(HiddenThreadContext);
@@ -179,6 +182,43 @@ export function ThreadDetailsMachineLoad({
   const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const storage = summarizeHostStorage(snapshot);
+  if (onShowDetails) {
+    const cpu = snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization);
+    const memory =
+      snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null;
+    if (cpu === null && memory === null && !storage) return null;
+    return (
+      <button
+        type="button"
+        data-thread-status-item="machine-load"
+        className="hidden @4xl/status-bar:inline-flex"
+        onClick={onShowDetails}
+        aria-haspopup="dialog"
+      >
+        {cpu !== null ? (
+          <>
+            <CpuIcon aria-hidden />
+            <span className="sr-only">{gt`CPU`}</span>
+            {cpu}%
+          </>
+        ) : null}
+        {memory !== null ? (
+          <>
+            <MemoryStickIcon aria-hidden />
+            <span className="sr-only">{gt`Memory`}</span>
+            {memory}%
+          </>
+        ) : null}
+        {storage ? (
+          <>
+            <HardDriveIcon aria-hidden />
+            <span className="sr-only">{gt`Disk`}</span>
+            {storage.primary.usedPercent}%
+          </>
+        ) : null}
+      </button>
+    );
+  }
   // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
   const cpuTone =
     pressure === undefined

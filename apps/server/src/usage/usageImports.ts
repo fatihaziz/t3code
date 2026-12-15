@@ -192,6 +192,38 @@ interface CachedImportRead {
 
 const importReadCache = new WeakMap<SqlClient.SqlClient, CachedImportRead>();
 
+export const trimExpiredUsageImports = Effect.fn("usage.trimExpiredImports")(function* (
+  sql: SqlClient.SqlClient,
+  cutoff: number,
+  until: number,
+): Effect.fn.Return<boolean, UsageReadError> {
+  return yield* Effect.gen(function* () {
+    const first = yield* NodeSqliteClient.readOnly(
+      sql<{
+        timestamp_ms: number;
+      }>`SELECT timestamp_ms FROM usage_imports ORDER BY timestamp_ms LIMIT 1`,
+    );
+    if (!first.length || first[0]!.timestamp_ms >= until) {
+      return false;
+    }
+    if (first[0]!.timestamp_ms < cutoff) {
+      yield* sql`DELETE FROM usage_imports WHERE timestamp_ms < ${cutoff}`;
+      importReadCache.delete(sql);
+    }
+    return true;
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.fail(
+        new UsageReadError({
+          reason: "scanFailed",
+          detail: "Imported usage could not be read.",
+          cause,
+        }),
+      ),
+    ),
+  );
+});
+
 export const readUsageImports = Effect.fn("usage.readImports")(function* (
   sql: SqlClient.SqlClient | undefined,
   since: number,
@@ -220,26 +252,19 @@ export const readUsageImports = Effect.fn("usage.readImports")(function* (
       );
     }
   }
+  const shouldRead = yield* trimExpiredUsageImports(sql, cutoff, until);
+  if (!shouldRead) {
+    importReadCache.set(sql, {
+      readAtMs: nowMs,
+      since: effectiveSince,
+      until,
+      cutoff,
+      deniedKey,
+      rows: [],
+    });
+    return [];
+  }
   return yield* Effect.gen(function* () {
-    const first = yield* NodeSqliteClient.readOnly(
-      sql<{
-        timestamp_ms: number;
-      }>`SELECT timestamp_ms FROM usage_imports ORDER BY timestamp_ms LIMIT 1`,
-    );
-    if (!first.length || first[0]!.timestamp_ms >= until) {
-      importReadCache.set(sql, {
-        readAtMs: nowMs,
-        since: effectiveSince,
-        until,
-        cutoff,
-        deniedKey,
-        rows: [],
-      });
-      return [];
-    }
-    if (first[0]!.timestamp_ms < cutoff) {
-      yield* sql`DELETE FROM usage_imports WHERE timestamp_ms < ${cutoff}`;
-    }
     const rows = yield* NodeSqliteClient.readOnly(
       sql<{ source: ImportSource; upstream: string; record: string }>`
         SELECT source,upstream,record FROM usage_imports

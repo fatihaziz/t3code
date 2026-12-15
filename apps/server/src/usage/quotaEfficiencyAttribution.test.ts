@@ -15,11 +15,14 @@ import {
   type ServerProvider,
   type ServerSettings as ServerSettingsContract,
   type UsageLimitSourceSnapshot,
+  UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -51,6 +54,7 @@ function writeCodexLine(input: {
   readonly model: string;
   readonly turnId: string;
   readonly totalTokens: number;
+  readonly sessionId?: string;
 }): string {
   const inputTokens = Math.floor(input.totalTokens * 0.7);
   const outputTokens = input.totalTokens - inputTokens;
@@ -58,7 +62,7 @@ function writeCodexLine(input: {
     JSON.stringify({
       type: "session_meta",
       timestamp: input.timestamp,
-      payload: { id: "codex-session" },
+      payload: { id: input.sessionId ?? "codex-session" },
     }) +
     "\n" +
     JSON.stringify({
@@ -2497,6 +2501,773 @@ describe("quotaEfficiencyAttribution pricing", () => {
         const unpriced = result.records.find((record) => record.model === "custom-unpriced-codex");
         assert.isTrue(unpriced?.costUnknown === true);
         assert.isUndefined(unpriced?.costUsd);
+      }),
+  );
+});
+
+describe("readThreadSpend instanceOwnedOnly regression gate", () => {
+  const makeImportRecordJson = (input: {
+    readonly provider: "codex" | "claude";
+    readonly timestampMs: number;
+    readonly model: string;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  }) =>
+    JSON.stringify({
+      provider: input.provider,
+      timestampMs: input.timestampMs,
+      model: input.model,
+      sessionId: "",
+      totals: {
+        uncachedInputTokens: input.inputTokens,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: input.outputTokens,
+        reasoningTokens: 0,
+      },
+      reportedCostUsd: null,
+      speed: "standard",
+      dedupeKey: null,
+    });
+
+  const wrapCountingSql = (rawSql: SqlClient.SqlClient, executedSql: string[]) =>
+    new Proxy(rawSql, {
+      apply(target, thisArg, argArray) {
+        const first = argArray[0];
+        if (Array.isArray(first)) {
+          executedSql.push(first.join("?"));
+        }
+        return Reflect.apply(target, thisArg, argArray);
+      },
+    });
+
+  const countPayloadSelects = (queries: readonly string[]) =>
+    queries.filter((q) =>
+      /SELECT\s+source\s*,\s*upstream\s*,\s*record\s+FROM\s+usage_imports/i.test(q),
+    ).length;
+
+  const percentile = (values: readonly number[], p: number) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * p));
+    return sorted[idx] ?? 0;
+  };
+
+  it.effect(
+    "matches full-attribution oracle across all four periods, delegates, shared meters, overlap, timezones, moving bounds, denied access and malformed imports",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-spend-oracle-")),
+        );
+        yield* removeHomeOnExit(home);
+        const fixedNow = Date.parse("2026-12-10T10:00:00.000Z");
+        yield* TestClock.setTime(fixedNow);
+
+        const codexSessions = NodePath.join(home, "codex-oracle", "sessions", "2026", "12", "10");
+        yield* Effect.promise(() => NodeFSP.mkdir(codexSessions, { recursive: true }));
+
+        // Codex takes the first session_meta in each rollout, even if later lines carry other IDs.
+        const nativeContents =
+          writeCodexLine({
+            timestamp: "2026-12-09T18:00:00.000Z",
+            model: "gpt-5.3-codex",
+            turnId: "thread-tz-boundary",
+            totalTokens: 2_000_000,
+            sessionId: "main-session",
+          }) +
+          writeCodexLine({
+            timestamp: "2026-12-10T08:00:00.000Z",
+            model: "gpt-5.3-codex",
+            turnId: "thread-main-1",
+            totalTokens: 6_000_000,
+            sessionId: "main-session",
+          });
+        const otherContents = writeCodexLine({
+          timestamp: "2026-12-10T08:20:00.000Z",
+          model: "gpt-5.3-codex",
+          turnId: "other-session-denom",
+          totalTokens: 4_000_000,
+          sessionId: "other-native-session",
+        });
+        const delegateContents =
+          writeCodexLine({
+            timestamp: "2026-12-10T08:30:00.000Z",
+            model: "gpt-5.3-codex",
+            turnId: "delegate-inside",
+            totalTokens: 2_000_000,
+            sessionId: "delegate-session",
+          }) +
+          writeCodexLine({
+            timestamp: "2026-12-10T09:10:00.000Z",
+            model: "gpt-5.3-codex",
+            turnId: "delegate-after-complete",
+            totalTokens: 5_000_000,
+            sessionId: "delegate-session",
+          });
+        const transcriptPath = NodePath.join(codexSessions, "rollout-oracle.jsonl");
+        yield* Effect.promise(() =>
+          Promise.all([
+            NodeFSP.writeFile(transcriptPath, nativeContents),
+            NodeFSP.writeFile(NodePath.join(codexSessions, "rollout-peer.jsonl"), otherContents),
+            NodeFSP.writeFile(
+              NodePath.join(codexSessions, "rollout-delegate.jsonl"),
+              delegateContents,
+            ),
+          ]),
+        );
+
+        const codexId = ProviderInstanceId.make("codex-oracle");
+        const settings: Partial<ServerSettingsContract> = {
+          usageHistoryRetentionDays: 30,
+          providerInstances: {
+            [codexId]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              usageAccess: "allowed",
+              environment: [
+                {
+                  name: "CODEX_HOME",
+                  value: NodePath.join(home, "codex-oracle"),
+                  sensitive: false,
+                },
+              ],
+            },
+          },
+        };
+
+        const layer = buildAttributionLayer({ home, prefix: "state", settings });
+        const context = yield* Layer.build(layer);
+        const rawSql = Context.get(context, SqlClient.SqlClient);
+        const executedSql: string[] = [];
+        const spySql = wrapCountingSql(rawSql, executedSql);
+        const usage = yield* UsageService.make.pipe(
+          Effect.provideService(SqlClient.SqlClient, spySql),
+          Effect.provideContext(context),
+        );
+        const oracleUsage: typeof usage = {
+          ...usage,
+          queryTokenAttribution: (input) =>
+            usage.queryTokenAttribution({ ...input, instanceOwnedOnly: false }),
+        };
+        const usageQuotaHistory = Context.get(
+          context,
+          UsageQuotaHistoryService.UsageQuotaHistoryService,
+        );
+        const serverSettings = Context.get(context, ServerSettings.ServerSettingsService);
+
+        // Seed both monthly and weekly windows on the same subscription (monthly must win).
+        const snapStart = makeProvider({
+          instanceId: "codex-oracle",
+          driver: "codex",
+          checkedAt: "2026-12-09T17:00:00.000Z",
+          email: "oracle@example.com",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 10,
+              resetsAt: "2026-12-15T12:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+            {
+              id: "monthly",
+              kind: "monthly",
+              label: "Monthly",
+              usedPercent: 20,
+              resetsAt: "2027-01-01T00:00:00.000Z",
+              windowDurationMins: 43_200,
+            },
+          ],
+        });
+        const snapMid = makeProvider({
+          ...snapStart,
+          checkedAt: "2026-12-10T07:00:00.000Z",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 14,
+              resetsAt: "2026-12-15T12:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+            {
+              id: "monthly",
+              kind: "monthly",
+              label: "Monthly",
+              usedPercent: 24,
+              resetsAt: "2027-01-01T00:00:00.000Z",
+              windowDurationMins: 43_200,
+            },
+          ],
+        });
+        const snapEnd = makeProvider({
+          ...snapStart,
+          checkedAt: "2026-12-10T09:50:00.000Z",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 30,
+              resetsAt: "2026-12-15T12:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+            {
+              id: "monthly",
+              kind: "monthly",
+              label: "Monthly",
+              usedPercent: 40,
+              resetsAt: "2027-01-01T00:00:00.000Z",
+              windowDurationMins: 43_200,
+            },
+          ],
+        });
+        for (const snap of [snapStart, snapMid, snapEnd]) {
+          yield* usageQuotaHistory.recordProviderSnapshot(snap, {
+            nowMs: Date.parse(snap.checkedAt),
+          });
+        }
+
+        const threadId = ThreadId.make("spend-oracle-main");
+        const childThreadId = ThreadId.make("spend-oracle-child");
+        const started = "2026-12-09T17:30:00.000Z";
+        yield* rawSql`INSERT INTO orchestration_v2_projection_threads
+            (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+            VALUES (${threadId},'project','main','codex','auto','default',${started},${started},'{}')`;
+        yield* rawSql`INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id,thread_id,provider_instance_id,provider,status,updated_at,payload_json)
+            VALUES ('pt-main',${threadId},${codexId},'codex','ready',${started},'{"nativeThreadRef":{"nativeId":"main-session"}}')`;
+        yield* rawSql`INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id,thread_id,provider_instance_id,provider,status,updated_at,payload_json)
+            VALUES ('pt-child',${childThreadId},${codexId},'codex','ready',${started},'{"nativeThreadRef":{"nativeId":"delegate-session"}}')`;
+        yield* rawSql`INSERT INTO orchestration_v2_projection_subagents
+            (subagent_id,thread_id,parent_node_id,provider,provider_instance_id,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+            VALUES ('sub-1',${threadId},'node-1','codex',${codexId},${childThreadId},'subagent','completed','2026-12-10T08:15:00.000Z','2026-12-10T08:45:00.000Z','2026-12-10T08:45:00.000Z','{}')`;
+
+        const liveProvider = { ...snapEnd, auth: { ...snapEnd.auth, label: "Pro" } };
+        const readPair = (timeZone: string) =>
+          Effect.gen(function* () {
+            executedSql.length = 0;
+            const specialized = yield* readThreadSpend(
+              { threadId, timeZone },
+              {
+                sql: rawSql,
+                usageQuotaHistory,
+                usage,
+                serverSettings,
+                providerRegistry: { getProviders: Effect.succeed([liveProvider]) },
+                usageLimitSources: { current: Effect.succeed([]) },
+              },
+            );
+            const specializedPayloadSelects = countPayloadSelects(executedSql);
+            const oracle = yield* readThreadSpend(
+              { threadId, timeZone },
+              {
+                sql: rawSql,
+                usageQuotaHistory,
+                usage: oracleUsage,
+                serverSettings,
+                providerRegistry: { getProviders: Effect.succeed([liveProvider]) },
+                usageLimitSources: { current: Effect.succeed([]) },
+              },
+            );
+            return { specialized, oracle, specializedPayloadSelects };
+          });
+
+        // 1. Empty imports, monthly/weekly overlap, shared native denominator, delegate, UTC vs Asia/Jakarta.
+        const utcEmpty = yield* readPair("UTC");
+        assert.strictEqual(utcEmpty.specializedPayloadSelects, 0);
+        assert.deepStrictEqual(utcEmpty.specialized, utcEmpty.oracle);
+        assert.strictEqual(utcEmpty.specialized.total.shares.length, 1);
+        assert.strictEqual(utcEmpty.specialized.total.shares[0]?.window, "monthly");
+        // First 4 points are all ours; only 6M main + 2M delegated of 17M count in the next 16.
+        assert.closeTo(utcEmpty.specialized.total.shares[0]!.percent, 4 + (16 * 8) / 17, 1e-8);
+        assert.isFalse(utcEmpty.specialized.total.partial);
+
+        const jktEmpty = yield* readPair("Asia/Jakarta");
+        assert.strictEqual(jktEmpty.specializedPayloadSelects, 0);
+        assert.deepStrictEqual(jktEmpty.specialized, jktEmpty.oracle);
+        // 2026-12-09T18:00Z is 2026-12-10 01:00+07 (today in Asia/Jakarta, yesterday in UTC).
+        assert.isAbove(
+          jktEmpty.specialized.today.shares[0]!.percent,
+          utcEmpty.specialized.today.shares[0]!.percent,
+        );
+
+        // 2. Seed matching and unmatched OMP + 9Router duplicates; output must stay identical.
+        const dupTs = Date.parse("2026-12-10T08:00:00.000Z");
+        const matchedJson = makeImportRecordJson({
+          provider: "codex",
+          timestampMs: dupTs,
+          model: "gpt-5.3-codex",
+          inputTokens: 4_200_000,
+          outputTokens: 1_800_000,
+        });
+        const unmatchedJson = makeImportRecordJson({
+          provider: "codex",
+          timestampMs: Date.parse("2026-12-10T08:55:00.000Z"),
+          model: "gpt-5.3-codex",
+          inputTokens: 900_000,
+          outputTokens: 300_000,
+        });
+        yield* rawSql`INSERT INTO usage_imports VALUES('omp','dup-1','fp','codex',${dupTs},6000000,${matchedJson})`;
+        yield* rawSql`INSERT INTO usage_imports VALUES('9router','dup-2','fp','codex',${dupTs},6000000,${matchedJson})`;
+        yield* rawSql`INSERT INTO usage_imports VALUES('omp','unmatched-1','fp','codex',${Date.parse("2026-12-10T08:55:00.000Z")},1200000,${unmatchedJson})`;
+        yield* rawSql`INSERT INTO usage_imports VALUES('9router','unmatched-2','fp','codex',${Date.parse("2026-12-10T08:55:00.000Z")},1200000,${unmatchedJson})`;
+
+        yield* TestClock.setTime(fixedNow + 1_000);
+        const withImports = yield* readPair("UTC");
+        assert.strictEqual(withImports.specializedPayloadSelects, 0);
+        assert.deepStrictEqual(withImports.specialized, withImports.oracle);
+        assert.deepStrictEqual(withImports.specialized, utcEmpty.specialized);
+
+        // 3. Two successive moving end times (nowMs advances by 10s, defeating cached.until >= until).
+        yield* TestClock.setTime(fixedNow + 10_000);
+        const moved1 = yield* readPair("UTC");
+        assert.strictEqual(moved1.specializedPayloadSelects, 0);
+        assert.deepStrictEqual(moved1.specialized, moved1.oracle);
+        yield* TestClock.setTime(fixedNow + 20_000);
+        const moved2 = yield* readPair("UTC");
+        assert.strictEqual(moved2.specializedPayloadSelects, 0);
+        assert.deepStrictEqual(moved2.specialized, moved2.oracle);
+
+        const timestamp = "2026-12-10T09:45:00.000Z";
+        const malformed = [
+          { type: "turn_context", timestamp, payload: { model: "gpt-5.3-codex" } },
+          { type: "event_msg", timestamp, payload: { type: "token_count", info: {} } },
+        ];
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            transcriptPath,
+            malformed.map((event) => JSON.stringify(event) + "\n").join(""),
+          ),
+        );
+        yield* TestClock.setTime(fixedNow + 60_000);
+        const partialPair = yield* readPair("UTC");
+        assert.strictEqual(partialPair.specializedPayloadSelects, 0);
+        assert.deepStrictEqual(partialPair.specialized, partialPair.oracle);
+        assert.isTrue(partialPair.specialized.total.partial);
+
+        // 5. Malformed imported payload must not break native readThreadSpend, while full oracle fails.
+        yield* rawSql`INSERT INTO usage_imports VALUES('omp','corrupt-1','fp','codex',${Date.parse("2026-12-10T09:00:00.000Z")},100,'{corrupt-json')`;
+        yield* TestClock.setTime(fixedNow + 61_000);
+        executedSql.length = 0;
+        const spendWithCorruptImport = yield* readThreadSpend(
+          { threadId, timeZone: "UTC" },
+          {
+            sql: rawSql,
+            usageQuotaHistory,
+            usage,
+            serverSettings,
+            providerRegistry: { getProviders: Effect.succeed([liveProvider]) },
+            usageLimitSources: { current: Effect.succeed([]) },
+          },
+        );
+        assert.strictEqual(countPayloadSelects(executedSql), 0);
+        assert.deepStrictEqual(spendWithCorruptImport, partialPair.specialized);
+        const oracleWithCorruptImport = yield* readThreadSpend(
+          { threadId, timeZone: "UTC" },
+          {
+            sql: rawSql,
+            usageQuotaHistory,
+            usage: oracleUsage,
+            serverSettings,
+            providerRegistry: { getProviders: Effect.succeed([liveProvider]) },
+            usageLimitSources: { current: Effect.succeed([]) },
+          },
+        ).pipe(Effect.flip);
+        assert.instanceOf(oracleWithCorruptImport, UsageReadError);
+
+        // 6. Denied access returns empty shares on both.
+        yield* rawSql`DELETE FROM usage_imports WHERE source_id = 'corrupt-1'`;
+        yield* serverSettings.updateSettings({
+          providerInstances: {
+            [codexId]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              usageAccess: "denied",
+              environment: [
+                {
+                  name: "CODEX_HOME",
+                  value: NodePath.join(home, "codex-oracle"),
+                  sensitive: false,
+                },
+              ],
+            },
+          },
+        });
+        const deniedPair = yield* readPair("UTC");
+        assert.deepStrictEqual(deniedPair.specialized, deniedPair.oracle);
+        assert.isEmpty(deniedPair.specialized.total.shares);
+      }),
+  );
+
+  it.effect(
+    "yields real heartbeat ticks during a large cached native attribution scan without global clock mutation",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-spend-heartbeat-")),
+        );
+        yield* removeHomeOnExit(home);
+        const baseNow = Date.parse("2026-12-10T10:00:00.000Z");
+        yield* TestClock.setTime(baseNow);
+
+        const codexSessions = NodePath.join(home, "codex-hb", "sessions", "2026", "12", "10");
+        yield* Effect.promise(() => NodeFSP.mkdir(codexSessions, { recursive: true }));
+
+        // 8,000 native turns so a cached scan crosses multiple real 4 ms yield slices.
+        const nativeLines: string[] = [];
+        for (let i = 0; i < 8_000; i++) {
+          const ts = DateTime.formatIso(
+            DateTime.makeUnsafe(Date.parse("2026-12-10T07:00:00.000Z") + i * 1_000),
+          );
+          nativeLines.push(
+            writeCodexLine({
+              timestamp: ts,
+              model: "gpt-5.3-codex",
+              turnId: `hb-turn-${i}`,
+              totalTokens: 1_000,
+              sessionId: i % 2 === 0 ? "hb-thread" : "hb-other",
+            }),
+          );
+        }
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(codexSessions, "rollout-hb.jsonl"),
+            nativeLines.join(""),
+            "utf8",
+          ),
+        );
+
+        const codexId = ProviderInstanceId.make("codex-hb");
+        const settings: Partial<ServerSettingsContract> = {
+          usageHistoryRetentionDays: "unlimited",
+          providerInstances: {
+            [codexId]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              usageAccess: "allowed",
+              environment: [
+                {
+                  name: "CODEX_HOME",
+                  value: NodePath.join(home, "codex-hb"),
+                  sensitive: false,
+                },
+              ],
+            },
+          },
+        };
+
+        const layer = buildAttributionLayer({ home, prefix: "state", settings });
+        const context = yield* Layer.build(layer);
+        const baseSettings = Context.get(context, ServerSettings.ServerSettingsService);
+        let inScan = false;
+        let getSettingsCalls = 0;
+        const trackedSettings: typeof baseSettings = {
+          ...baseSettings,
+          getSettings: baseSettings.getSettings.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                getSettingsCalls += 1;
+                inScan = getSettingsCalls === 1;
+              }),
+            ),
+          ),
+        };
+        const usage = yield* UsageService.make.pipe(
+          Effect.provideService(ServerSettings.ServerSettingsService, trackedSettings),
+          Effect.provideContext(context),
+        );
+
+        // Warm scan cache first so the measured attribution scan performs zero disk I/O.
+        const warm = yield* usage.queryTokenAttribution({
+          minWindowStartMs: Date.parse("2026-12-10T06:55:00.000Z"),
+          maxWindowEndMs: baseNow + 1,
+          providers: ["codex"],
+          instanceOwnedOnly: true,
+        });
+        assert.strictEqual(warm.records.length, 8_000);
+
+        getSettingsCalls = 0;
+        inScan = false;
+        let heartbeatTicks = 0;
+        let running = true;
+        const heartbeatFiber = yield* Effect.forkChild(
+          Effect.whileLoop({
+            while: () => running,
+            body: () =>
+              Effect.sync(() => {
+                if (inScan) heartbeatTicks += 1;
+              }).pipe(Effect.andThen(Effect.yieldNow)),
+            step: () => undefined,
+          }),
+        );
+        const scanned = yield* Effect.ensuring(
+          usage.queryTokenAttribution({
+            minWindowStartMs: Date.parse("2026-12-10T06:55:00.000Z"),
+            maxWindowEndMs: baseNow + 1,
+            providers: ["codex"],
+            maxStaleMs: 60_000,
+            instanceOwnedOnly: true,
+          }),
+          Effect.sync(() => {
+            inScan = false;
+            running = false;
+          }),
+        );
+        yield* Fiber.join(heartbeatFiber);
+        assert.strictEqual(scanned.records.length, 8_000);
+        assert.isAbove(heartbeatTicks, 0);
+      }),
+  );
+
+  it.effect(
+    "preserves parity, non-empty spend and zero payload reads across paired alternating 0 vs 5,000 imports",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-spend-bench-")),
+        );
+        yield* removeHomeOnExit(home);
+        const baseNow = Date.parse("2026-12-10T10:00:00.000Z");
+        yield* TestClock.setTime(baseNow);
+
+        const codexSessions = NodePath.join(home, "codex-bench", "sessions", "2026", "12", "10");
+        yield* Effect.promise(() => NodeFSP.mkdir(codexSessions, { recursive: true }));
+
+        const nativeLines: string[] = [];
+        for (let i = 0; i < 200; i++) {
+          const ts = DateTime.formatIso(
+            DateTime.makeUnsafe(Date.parse("2026-12-10T07:00:00.000Z") + i * 30_000),
+          );
+          nativeLines.push(
+            writeCodexLine({
+              timestamp: ts,
+              model: "gpt-5.3-codex",
+              turnId: `bench-turn-${i}`,
+              totalTokens: 10_000,
+              sessionId: i % 2 === 0 ? "bench-thread" : "bench-other",
+            }),
+          );
+        }
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(codexSessions, "rollout-bench.jsonl"),
+            nativeLines.join(""),
+            "utf8",
+          ),
+        );
+
+        const codexId = ProviderInstanceId.make("codex-bench");
+        const settings: Partial<ServerSettingsContract> = {
+          usageHistoryRetentionDays: 30,
+          providerInstances: {
+            [codexId]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              usageAccess: "allowed",
+              environment: [
+                {
+                  name: "CODEX_HOME",
+                  value: NodePath.join(home, "codex-bench"),
+                  sensitive: false,
+                },
+              ],
+            },
+          },
+        };
+
+        const layer = buildAttributionLayer({ home, prefix: "state", settings });
+        const context = yield* Layer.build(layer);
+        const rawSql = Context.get(context, SqlClient.SqlClient);
+        const usageQuotaHistory = Context.get(
+          context,
+          UsageQuotaHistoryService.UsageQuotaHistoryService,
+        );
+        const serverSettings = Context.get(context, ServerSettings.ServerSettingsService);
+
+        const snapStart = makeProvider({
+          instanceId: "codex-bench",
+          driver: "codex",
+          checkedAt: "2026-12-10T06:55:00.000Z",
+          email: "bench@example.com",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 10,
+              resetsAt: "2026-12-15T12:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+          ],
+        });
+        const snapEnd = makeProvider({
+          ...snapStart,
+          checkedAt: "2026-12-10T09:50:00.000Z",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 30,
+              resetsAt: "2026-12-15T12:00:00.000Z",
+              windowDurationMins: 10_080,
+            },
+          ],
+        });
+        for (const snap of [snapStart, snapEnd]) {
+          yield* usageQuotaHistory.recordProviderSnapshot(snap, {
+            nowMs: Date.parse(snap.checkedAt),
+          });
+        }
+
+        const threadId = ThreadId.make("spend-bench-thread");
+        const started = "2026-12-10T06:55:00.000Z";
+        yield* rawSql`INSERT INTO orchestration_v2_projection_threads
+            (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+            VALUES (${threadId},'project','bench','codex','auto','default',${started},${started},'{}')`;
+        yield* rawSql`INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id,thread_id,provider_instance_id,provider,status,updated_at,payload_json)
+            VALUES ('pt-bench',${threadId},${codexId},'codex','ready',${started},'{"nativeThreadRef":{"nativeId":"bench-thread"}}')`;
+
+        const liveProvider = { ...snapEnd, auth: { ...snapEnd.auth, label: "Pro" } };
+        const recordTiming = HostProcess.Environment.defaultValue()["T3_SPEND_BENCH"] === "1";
+        const timer = yield* TestClock.withLive(Clock.clockWith(Effect.succeed));
+        const batchSizes = recordTiming ? ([17, 17, 16] as const) : ([2, 2, 2] as const);
+
+        const runPairedBatches = (importCount: number) =>
+          Effect.gen(function* () {
+            // Fresh spySql + UsageService isolates importReadCache across 0 vs 5,000 runs at identical timestamps.
+            const executedSql: string[] = [];
+            const spySql = wrapCountingSql(rawSql, executedSql);
+            const usage = yield* UsageService.make.pipe(
+              Effect.provideService(SqlClient.SqlClient, spySql),
+              Effect.provideContext(context),
+            );
+            const oracleUsage: typeof usage = {
+              ...usage,
+              queryTokenAttribution: (input) =>
+                usage.queryTokenAttribution({ ...input, instanceOwnedOnly: false }),
+            };
+            const readWith = (svc: typeof usage) =>
+              readThreadSpend(
+                { threadId, timeZone: "UTC" },
+                {
+                  sql: rawSql,
+                  usageQuotaHistory,
+                  usage: svc,
+                  serverSettings,
+                  providerRegistry: { getProviders: Effect.succeed([liveProvider]) },
+                  usageLimitSources: { current: Effect.succeed([]) },
+                },
+              );
+
+            // Warm scan cache once before paired samples.
+            yield* TestClock.setTime(baseNow);
+            const baseline = yield* readWith(usage);
+            assert.isAbove(baseline.total.shares.length, 0);
+
+            const batches: Array<{
+              readonly batch: number;
+              readonly pairs: number;
+              readonly specializedP50Ms: number;
+              readonly specializedP95Ms: number;
+              readonly oracleP50Ms: number;
+              readonly oracleP95Ms: number;
+              readonly specializedPayloadSelects: number;
+              readonly oraclePayloadSelects: number;
+            }> = [];
+
+            let pairIndex = 0;
+            for (let b = 0; b < batchSizes.length; b++) {
+              const specDurations: number[] = [];
+              const oracleDurations: number[] = [];
+              let specPayloadSelects = 0;
+              let oraclePayloadSelects = 0;
+              for (let s = 0; s < batchSizes[b]!; s++) {
+                const instant = baseNow + (pairIndex + 1) * 1_000;
+                yield* TestClock.setTime(instant);
+                const measure = (service: typeof usage) =>
+                  Effect.gen(function* () {
+                    executedSql.length = 0;
+                    const start = recordTiming ? timer.currentTimeNanosUnsafe() : 0n;
+                    const res = yield* readWith(service);
+                    const dt = recordTiming
+                      ? Number(timer.currentTimeNanosUnsafe() - start) / 1e6
+                      : 0;
+                    return { res, dt, selects: countPayloadSelects(executedSql) };
+                  });
+                const first = yield* measure(pairIndex % 2 === 0 ? usage : oracleUsage);
+                const second = yield* measure(pairIndex % 2 === 0 ? oracleUsage : usage);
+                const [specOut, oracleOut] =
+                  pairIndex % 2 === 0 ? [first, second] : [second, first];
+                assert.deepStrictEqual(specOut.res, oracleOut.res);
+                assert.deepStrictEqual(specOut.res, baseline);
+                assert.isAbove(specOut.res.total.shares.length, 0);
+                assert.strictEqual(specOut.selects, 0);
+                if (importCount > 0) {
+                  assert.isAtLeast(oracleOut.selects, 1);
+                }
+                specDurations.push(specOut.dt);
+                oracleDurations.push(oracleOut.dt);
+                specPayloadSelects += specOut.selects;
+                oraclePayloadSelects += oracleOut.selects;
+                pairIndex += 1;
+              }
+              batches.push({
+                batch: b + 1,
+                pairs: batchSizes[b]!,
+                specializedP50Ms: percentile(specDurations, 0.5),
+                specializedP95Ms: percentile(specDurations, 0.95),
+                oracleP50Ms: percentile(oracleDurations, 0.5),
+                oracleP95Ms: percentile(oracleDurations, 0.95),
+                specializedPayloadSelects: specPayloadSelects,
+                oraclePayloadSelects: oraclePayloadSelects,
+              });
+            }
+            return { baseline, batches };
+          });
+
+        const zeroRun = yield* runPairedBatches(0);
+
+        // Insert 5,000 deterministic imported records in range, then replay identical timestamps.
+        yield* rawSql.withTransaction(
+          Effect.gen(function* () {
+            for (let i = 0; i < 5_000; i++) {
+              const source = i % 2 === 0 ? "omp" : "9router";
+              const ts = Date.parse("2026-12-10T07:05:00.000Z") + i * 1_500;
+              const record = makeImportRecordJson({
+                provider: "codex",
+                timestampMs: ts,
+                model: "gpt-5.3-codex",
+                inputTokens: 700 + (i % 17),
+                outputTokens: 300 + (i % 13),
+              });
+              yield* rawSql`INSERT INTO usage_imports VALUES(${source},${`imp-${i}`},'fp','codex',${ts},1000,${record})`;
+            }
+          }),
+        );
+
+        const fiveKRun = yield* runPairedBatches(5_000);
+        assert.deepStrictEqual(fiveKRun.baseline, zeroRun.baseline);
+
+        if (recordTiming) {
+          const output = NodePath.join(process.cwd(), "tmp", "thread-spend-benchmark.json");
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(NodePath.dirname(output), { recursive: true });
+            await NodeFSP.writeFile(
+              output,
+              JSON.stringify({
+                totalPairs: batchSizes.reduce((a, b) => a + b, 0),
+                imports0: zeroRun.batches,
+                imports5000: fiveKRun.batches,
+              }),
+            );
+          });
+        }
       }),
   );
 });

@@ -139,4 +139,9 @@ describe("workspace card beside chat", () => {
       insetEnd: 276,
     });
   });
+  it("lets a narrow canvas use both margins when there is no side card", () => {
+    const result = resolve(420, null);
+    expect(result.chat).toEqual({ left: 48, width: 324, insetStart: 0, insetEnd: 0 });
+    expect(result.htmlPreview).toEqual({ left: 48, width: 324 });
+  });
 });

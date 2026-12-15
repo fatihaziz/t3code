@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -81,6 +81,7 @@ function Card({
               <button type="button" aria-roledescription="sortable" aria-pressed="false">
                 Grip
               </button>
+              <input aria-label="Inline limit" data-inline-context-limit-input />
               {density === "full" && automationRows > 0 ? (
                 <section data-thread-automations-panel style={{ height: automationRows * 100 }} />
               ) : null}
@@ -112,4 +113,21 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
+
+it("dismisses the details popover on Escape but keeps it open while cancelling an inline edit", async () => {
+  using fixture = setup();
+  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+
+  const inlineInput = page.getByRole("textbox", { name: "Inline limit" });
+  await inlineInput.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+
+  const grip = page.getByRole("button", { name: "Grip" });
+  await grip.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
 });

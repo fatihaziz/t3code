@@ -22,7 +22,9 @@ import {
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
+  UsageReadError,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -3655,6 +3657,388 @@ describe("UsageService", () => {
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-service-revoke-test", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "skips import payloads on instanceOwnedOnly while keeping retention expiry, cache invalidation, malformed import isolation and full summary visibility",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-02T10:00:00Z"));
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+
+        const makeImportJson = (timestampMs: number) =>
+          encodeUnknownJsonString({
+            provider: "claude",
+            timestampMs,
+            model: "claude-fable-5",
+            sessionId: "",
+            totals: {
+              uncachedInputTokens: 10,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 7,
+              reasoningTokens: 0,
+            },
+            reportedCostUsd: null,
+            speed: "standard",
+            dedupeKey: null,
+          });
+
+        const countPayloadSelects = (queries: readonly string[]) =>
+          queries.filter((q) =>
+            /SELECT\s+source\s*,\s*upstream\s*,\s*record\s+FROM\s+usage_imports/i.test(q),
+          ).length;
+
+        // 1. Unlimited retention: instanceOwnedOnly issues zero usage_imports SQL queries.
+        yield* Effect.gen(function* () {
+          const rawSql = yield* SqlClient.SqlClient;
+          const executedSql: string[] = [];
+          const spySql = new Proxy(rawSql, {
+            apply(target, thisArg, argArray) {
+              const first = argArray[0];
+              if (Array.isArray(first)) executedSql.push(first.join("?"));
+              return Reflect.apply(target, thisArg, argArray);
+            },
+          });
+          const service = yield* UsageService.make.pipe(
+            Effect.provideService(SqlClient.SqlClient, spySql),
+          );
+          const ts = Date.parse("2026-08-01T10:00:00Z");
+          yield* rawSql`INSERT INTO usage_imports VALUES('omp','u1','fp','claude',${ts},17,${makeImportJson(ts)})`;
+          executedSql.length = 0;
+
+          const owned = yield* service.queryTokenAttribution({
+            minWindowStartMs: ts - 1_000,
+            maxWindowEndMs: ts + 60_000,
+            providers: ["claude"],
+            instanceOwnedOnly: true,
+          });
+          assert.strictEqual(executedSql.filter((q) => /usage_imports/i.test(q)).length, 0);
+          assert.strictEqual(owned.records.length, 1);
+          assert.strictEqual(owned.records[0]?.tokens, 15);
+
+          // Full consumers still see eligible imports.
+          const summary = yield* service.readSummary(WINDOW);
+          assert.strictEqual(summary.importedBuckets?.length, 1);
+          assert.strictEqual(summary.importedBuckets?.[0]?.totals.outputTokens, 7);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-instance-owned-unlimited",
+              home,
+              settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+            }),
+          ),
+        );
+
+        // 2. Finite retention: skipped read never caches empty, expiry deletes expired rows
+        // and invalidates importReadCache, malformed payload stays isolated from instanceOwnedOnly.
+        yield* Effect.gen(function* () {
+          const rawSql = yield* SqlClient.SqlClient;
+          const executedSql: string[] = [];
+          const spySql = new Proxy(rawSql, {
+            apply(target, thisArg, argArray) {
+              const first = argArray[0];
+              if (Array.isArray(first)) executedSql.push(first.join("?"));
+              return Reflect.apply(target, thisArg, argArray);
+            },
+          });
+          const service = yield* UsageService.make.pipe(
+            Effect.provideService(SqlClient.SqlClient, spySql),
+          );
+          const nowMs = Date.parse("2026-08-02T10:00:00Z");
+          const freshTs = Date.parse("2026-08-01T10:00:00Z");
+          const oldTs = Date.parse("2026-07-01T00:00:00Z");
+
+          // Skipped read on empty table must not cache an empty read that hides later rows.
+          yield* service.queryTokenAttribution({
+            minWindowStartMs: oldTs - 1_000,
+            maxWindowEndMs: nowMs + 1,
+            providers: ["claude"],
+            maxStaleMs: 60_000,
+            instanceOwnedOnly: true,
+          });
+          assert.strictEqual(countPayloadSelects(executedSql), 0);
+
+          // Warm importReadCache with one fresh row, then insert an expired row + second fresh row
+          // at the same cutoff to prove trimExpiredUsageImports invalidates importReadCache on delete.
+          yield* rawSql`INSERT INTO usage_imports VALUES('omp','fresh','fp','claude',${freshTs},17,${makeImportJson(freshTs)})`;
+          const warmFull = yield* service.queryTokenAttribution({
+            minWindowStartMs: oldTs,
+            maxWindowEndMs: nowMs + 10_000_000,
+            providers: ["claude"],
+            maxStaleMs: 60_000,
+          });
+          assert.strictEqual(warmFull.records.filter((r) => r.instanceIds.length === 0).length, 1);
+
+          yield* rawSql`INSERT INTO usage_imports VALUES('omp','expired-old','fp','claude',${oldTs},17,${makeImportJson(oldTs)})`;
+          yield* rawSql`INSERT INTO usage_imports VALUES('omp','fresh-2','fp','claude',${freshTs + 1_000},17,${makeImportJson(freshTs + 1_000)})`;
+
+          executedSql.length = 0;
+          const ownedAfterExpiry = yield* service.queryTokenAttribution({
+            minWindowStartMs: oldTs,
+            maxWindowEndMs: nowMs + 1,
+            providers: ["claude"],
+            maxStaleMs: 60_000,
+            instanceOwnedOnly: true,
+          });
+          assert.strictEqual(countPayloadSelects(executedSql), 0);
+          assert.strictEqual(ownedAfterExpiry.records.length, 1);
+
+          const remaining = yield* rawSql<{ readonly source_id: string }>`
+            SELECT source_id FROM usage_imports ORDER BY source_id
+          `;
+          assert.deepStrictEqual(
+            remaining.map((r) => r.source_id),
+            ["fresh", "fresh-2"],
+          );
+
+          // Same cutoff/window must re-read SQL (seeing both fresh rows) instead of hitting stale cache.
+          const fullAfterExpiry = yield* service.queryTokenAttribution({
+            minWindowStartMs: oldTs,
+            maxWindowEndMs: nowMs + 10_000_000,
+            providers: ["claude"],
+            maxStaleMs: 60_000,
+          });
+          assert.strictEqual(
+            fullAfterExpiry.records.filter((r) => r.instanceIds.length === 0).length,
+            2,
+          );
+          const summary = yield* service.readSummary(WINDOW);
+          assert.strictEqual(summary.importedBuckets?.length, 1);
+          const laterMs = nowMs;
+          // Malformed imported payload does not fail instanceOwnedOnly, but fails full consumers.
+          yield* rawSql`INSERT INTO usage_imports VALUES('omp','bad','fp','claude',${freshTs + 1},1,'{bad-json')`;
+          executedSql.length = 0;
+          const ownedWithBad = yield* service.queryTokenAttribution({
+            minWindowStartMs: freshTs - 1_000,
+            maxWindowEndMs: laterMs + 1,
+            providers: ["claude"],
+            instanceOwnedOnly: true,
+          });
+          assert.strictEqual(countPayloadSelects(executedSql), 0);
+          assert.strictEqual(ownedWithBad.records.length, 1);
+
+          const fullWithBad = yield* service
+            .queryTokenAttribution({
+              minWindowStartMs: freshTs - 1_000,
+              maxWindowEndMs: laterMs + 1,
+              providers: ["claude"],
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(fullWithBad, UsageReadError);
+          assert.instanceOf(yield* Effect.flip(service.readSummary(WINDOW)), UsageReadError);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-instance-owned-finite",
+              home,
+              settings: { ...settings, usageHistoryRetentionDays: 30 },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("does not persist a suspended transcript scan after its access was purged", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-02T10:00:00Z"));
+      const peer = NodePath.join(home, "peer", "projects", "proj", "peer.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.dirname(peer), { recursive: true });
+        await NodeFSP.writeFile(peer, claudeLine(2, 7, "peer-model", "peer"));
+        await NodeFSP.writeFile(transcript, claudeLine(1, 9, "revoked-model"));
+      });
+      const peerId = ProviderInstanceId.make("peer");
+      const revokedId = ProviderInstanceId.make("claudeAgent");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const service = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (target) =>
+              NodePath.normalize(target) === NodePath.join(home, "claude", "projects")
+                ? fs.exists(target).pipe(
+                    Effect.tap(() => Deferred.succeed(started, undefined)),
+                    Effect.tap(() => Deferred.await(resume)),
+                  )
+                : fs.exists(target),
+          }),
+        );
+        const input = {
+          minWindowStartMs: Date.parse("2026-08-01T00:00:00Z"),
+          maxWindowEndMs: Date.parse("2026-08-02T11:00:00Z"),
+          instanceOwnedOnly: true,
+        };
+        const pending = yield* Effect.forkChild(service.queryTokenAttribution(input));
+        yield* Deferred.await(started);
+        const config = yield* ServerSettings.ServerSettingsService;
+        yield* config.updateProviderInstance({
+          operation: "upsert",
+          instanceId: revokedId,
+          instance: {
+            driver,
+            enabled: true,
+            usageAccess: "denied",
+            config: { homePath: NodePath.join(home, "claude") },
+          },
+        });
+        yield* service.queryTokenAttribution(input);
+        yield* Deferred.succeed(resume, undefined);
+        assert.deepStrictEqual((yield* Fiber.join(pending)).records, []);
+        yield* Effect.promise(() => NodeFSP.appendFile(peer, claudeLine(3, 8, "peer-new", "peer")));
+        const after = yield* service.queryTokenAttribution(input);
+        assert.isTrue(after.records.some((record) => record.instanceIds.includes(peerId)));
+        yield* service.awaitPersisted;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const persisted = yield* fs.readFileString(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME));
+        assert.include(persisted, "peer-new");
+        assert.notInclude(persisted, "revoked-model");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-purge-io",
+            home,
+            settings: {
+              usageHistoryRetentionDays: "unlimited",
+              providerInstances: {
+                ...settings.providerInstances,
+                [peerId]: { driver, config: { homePath: NodePath.join(home, "peer") } },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "slices attribution loops on real clock with pricing snapshot, cancels cleanly on interrupt, and fails closed on mid-scan revocation",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings, transcript } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-02T10:00:00Z"));
+        // 12,000 keyed Claude messages so cached attribution loops cross multiple real 4 ms yield slices.
+        const recordCount = 12_000;
+        const lines = Array.from({ length: recordCount }, (_, i) => claudeLine(i + 1, 5)).join("");
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, lines));
+        const minWindowStartMs = Date.parse("2026-08-01T00:00:00Z");
+        const maxWindowEndMs = Date.parse("2026-08-02T11:00:00Z");
+
+        yield* Effect.gen(function* () {
+          const baseSettings = yield* ServerSettings.ServerSettingsService;
+          let snapshotRead = yield* Deferred.make<void>();
+          const trackedSettings: typeof baseSettings = {
+            ...baseSettings,
+            getSettings: baseSettings.getSettings.pipe(
+              Effect.tap(() => Deferred.succeed(snapshotRead, undefined)),
+            ),
+          };
+          const service = yield* UsageService.make.pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, trackedSettings),
+          );
+
+          // Warm scan cache so subsequent runs execute the synchronous attribution loops without disk I/O.
+          const warm = yield* service.queryTokenAttribution({
+            minWindowStartMs,
+            maxWindowEndMs,
+            providers: ["claude"],
+            instanceOwnedOnly: true,
+          });
+          assert.strictEqual(warm.records.length, recordCount);
+          yield* service.awaitPersisted;
+
+          snapshotRead = yield* Deferred.make<void>();
+          const attrFiber1 = yield* Effect.forkChild(
+            service.queryTokenAttribution({
+              minWindowStartMs,
+              maxWindowEndMs,
+              providers: ["claude"],
+              maxStaleMs: 60_000,
+              instanceOwnedOnly: true,
+            }),
+          );
+          yield* Deferred.await(snapshotRead);
+          yield* baseSettings.updateSettings({
+            usagePriceOverrides: {
+              "claude-fable-5": {
+                inputCostPerMillionTokens: 1_000,
+                outputCostPerMillionTokens: 2_000,
+              },
+            },
+          });
+          const snapshotResult = yield* Fiber.join(attrFiber1);
+          assert.strictEqual(snapshotResult.records.length, recordCount);
+          assert.isTrue(snapshotResult.records.every((r) => r.costUnknown === true));
+
+          snapshotRead = yield* Deferred.make<void>();
+          const attrFiber2 = yield* Effect.forkChild(
+            service.queryTokenAttribution({
+              minWindowStartMs,
+              maxWindowEndMs,
+              providers: ["claude"],
+              maxStaleMs: 60_000,
+              instanceOwnedOnly: true,
+            }),
+          );
+          yield* Deferred.await(snapshotRead);
+          yield* Fiber.interrupt(attrFiber2);
+          const interruptExit = yield* Fiber.await(attrFiber2);
+          assert.isTrue(
+            Exit.isFailure(interruptExit) && Cause.hasInterruptsOnly(interruptExit.cause),
+          );
+
+          snapshotRead = yield* Deferred.make<void>();
+          const attrFiber3 = yield* Effect.forkChild(
+            service.queryTokenAttribution({
+              minWindowStartMs,
+              maxWindowEndMs,
+              providers: ["claude"],
+              maxStaleMs: 60_000,
+              instanceOwnedOnly: true,
+            }),
+          );
+          yield* Deferred.await(snapshotRead);
+          yield* baseSettings.updateProviderInstance({
+            operation: "upsert",
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            instance: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              usageAccess: "denied",
+              config: { homePath: NodePath.join(home, "claude") },
+            },
+          });
+          const revokedResult = yield* Fiber.join(attrFiber3);
+          assert.deepStrictEqual(revokedResult.records, []);
+          assert.deepStrictEqual(revokedResult.sources, []);
+          assert.strictEqual(revokedResult.dirsByInstanceId.size, 0);
+          yield* service.awaitPersisted;
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const scanCacheRaw = yield* fs.readFileString(
+            NodePath.join(stateDir, SCAN_CACHE_FILE_NAME),
+          );
+          assert.notInclude(scanCacheRaw, "claude-fable-5");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-slice-revoke",
+              home,
+              settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+            }),
+          ),
         );
       }),
   );

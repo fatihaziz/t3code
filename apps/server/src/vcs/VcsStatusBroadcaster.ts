@@ -670,7 +670,7 @@ export const make = Effect.gen(function* () {
         const latest = yield* getCachedStatus(cwd);
         const refreshUpstream = !Duration.isZero(yield* automaticFetchInterval);
         const remote = latest?.remote ?? (yield* readRemoteStatus(cwd, { refreshUpstream })).remote;
-        yield* updateCachedRemoteStatus(cwd, remote);
+        yield* updateCachedRemoteStatus(cwd, remote, { publish: true });
         const parts = yield* getStatusParts(cwd);
         return mergeGitStatusParts(parts.local, parts.remote);
       }),

@@ -184,6 +184,7 @@ interface ThreadGitActionsControlProps extends GitActionsViewProps {
   name: string;
   activeThreadRef: ScopedThreadRef | null;
   draftId?: DraftId;
+  syncDraftOnly?: boolean;
 }
 
 interface PendingDefaultBranchAction {
@@ -2136,6 +2137,7 @@ export default function ThreadGitActionsControl({
   name,
   activeThreadRef,
   draftId,
+  syncDraftOnly = false,
   ...view
 }: ThreadGitActionsControlProps) {
   const updateThreadMetadata = useAtomCommand(
@@ -2252,6 +2254,8 @@ export default function ThreadGitActionsControl({
     isProjectCloning,
     isSelectingWorktreeBase,
   ]);
+
+  if (syncDraftOnly) return null;
 
   return (
     <GitActionsControl

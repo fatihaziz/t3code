@@ -687,6 +687,14 @@ export type ChangesLineTotals = {
   readonly breakdown: PullRequestChangeBreakdown;
 };
 
+export function selectChangesCounts(status: VcsStatusResult) {
+  const branch = status.branchChanges;
+  const tree = status.workingTree;
+  if (branch && (branch.insertions > 0 || branch.deletions > 0)) return branch;
+  if (tree.insertions > 0 || tree.deletions > 0) return tree;
+  return branch ?? tree;
+}
+
 // `branchChanges ?? workingTree` treats `{0,0}` as present, so a zero branch total hid a dirty
 // working tree and the Changes row read +0 while Diff still showed the work.
 // The Diff panel's branch comparison wins when it has file stats, so a remembered base or
@@ -710,18 +718,12 @@ export function resolveChangesTotals(
     };
   }
   if (!status) return null;
-  const branch = status.branchChanges;
-  const tree = { ...status.workingTree, baseRef: null };
-  const selected =
-    branch && (branch.insertions > 0 || branch.deletions > 0)
-      ? branch
-      : tree.insertions > 0 || tree.deletions > 0
-        ? tree
-        : (branch ?? tree);
+  const tree = status.workingTree;
+  const selected = selectChangesCounts(status);
   return {
     insertions: selected.insertions,
     deletions: selected.deletions,
-    baseRef: selected.baseRef,
+    baseRef: "baseRef" in selected ? selected.baseRef : null,
     breakdown:
       selected === tree && tree.filesOmitted !== true
         ? summarizeChangedFiles(

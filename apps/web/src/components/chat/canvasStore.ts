@@ -1,9 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createStore } from "zustand";
-import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
-import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
   readonly left: number;
@@ -72,10 +70,7 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
   a.timelineGutter === b.timelineGutter &&
   sameEdges(a.findBar, b.findBar);
 
-/**
- * One store per chat view: the canvas measures into it, and the chat view's
- * header controls derive the details card presentation from the same inputs.
- */
+/** One store per chat view, retained across thread switches. */
 export const createChatCanvasStore = () =>
   createStore<ChatCanvasStoreState>()((set) => ({
     measurements: INITIAL_MEASUREMENTS,
@@ -111,14 +106,10 @@ export const selectCanvasMeasurements = (state: ChatCanvasStoreState, rightPanel
 
 export function resolveChatCanvasModel({
   measurements,
-  detailsCardMeasurement,
-  threadRef,
   preview,
-  detailsCardInlineOpen,
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
-  /** The thread whose details card sits on the canvas; other threads' measurements are stale. */
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
@@ -127,81 +118,24 @@ export function resolveChatCanvasModel({
   const { findBar } = measurements;
   const detailsCardTopInset = findBar?.bottom ?? 0;
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
-  // The preview avoids where an open inline card would sit, whether or not a
-  // preview overlap has pushed the card itself into popover mode.
-  const preferredDetailsCard = resolveThreadDetailsCardLayout({
+  const layout = resolveChatCanvasLayout({
     container,
-    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: null,
-    topInset: detailsCardTopInset,
+    preview,
+    padding: measurements.padding,
+    maxChatWidth: measurements.maxChatWidth,
+    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
+    minChatWidth: measurements.minChatWidth,
+    composerHeight: measurements.composerHeight,
+    detailsCard: null,
+    findBar,
   });
-  const measuredHeight =
-    threadRef !== null &&
-    detailsCardMeasurement !== null &&
-    detailsCardMeasurement.threadRef.environmentId === threadRef.environmentId &&
-    detailsCardMeasurement.threadRef.threadId === threadRef.threadId &&
-    detailsCardMeasurement.width === preferredDetailsCard?.width
-      ? detailsCardMeasurement.fullContentHeight
-      : null;
-  // Only the mini player uses detailsCard.bottom; reserve the card's lane immediately on thread
-  // switch when no preview is active so chat width stays steady until the card measures.
-  const detailsCard =
-    threadRef !== null &&
-    preferredDetailsCard &&
-    (measuredHeight === null ? preview === null : measuredHeight > 0)
-      ? {
-          left: preferredDetailsCard.x,
-          right: preferredDetailsCard.x + preferredDetailsCard.width,
-          bottom:
-            preferredDetailsCard.y + Math.min(measuredHeight ?? 0, preferredDetailsCard.height),
-        }
-      : null;
-  const resolveLayout = (card: typeof detailsCard) =>
-    resolveChatCanvasLayout({
-      container,
-      preview,
-      padding: measurements.padding,
-      maxChatWidth: measurements.maxChatWidth,
-      maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
-      minChatWidth: measurements.minChatWidth,
-      composerHeight: measurements.composerHeight,
-      detailsCard: card,
-      findBar,
-    });
-  const layout = resolveLayout(detailsCardInlineOpen ? detailsCard : null);
-  // A closed card reports the presentation it would open in; otherwise opening it under a
-  // dragged preview lands inline, flips to a closed popover, and the click does nothing.
-  // Before it has measured, it is assumed to fill its column.
-  const openCard =
-    detailsCard ??
-    (threadRef !== null && preferredDetailsCard && measuredHeight === null
-      ? {
-          left: preferredDetailsCard.x,
-          right: preferredDetailsCard.x + preferredDetailsCard.width,
-          bottom: preferredDetailsCard.y + preferredDetailsCard.height,
-        }
-      : null);
-  const openLayout =
-    detailsCardInlineOpen || !openCard || !preview ? layout : resolveLayout(openCard);
-  const detailsCardPlacement = resolveThreadDetailsCardLayout({
-    container,
-    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: openLayout.frame,
-    overlapsDetailsCard: openLayout.overlapsDetailsCard,
-    topInset: detailsCardTopInset,
-  });
-  const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,
     lane,
     layout,
     detailsCardTopInset,
-    preferredDetailsCard,
-    detailsCardPlacement,
-    detailsCardMode,
+    preferredDetailsCard: null,
+    detailsCardPlacement: null,
+    detailsCardMode: "popover" as const,
   };
 }

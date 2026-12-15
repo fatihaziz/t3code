@@ -51,6 +51,8 @@ vi.mock("~/state/projects", () => {
 });
 
 import { useDirectoryEntries } from "./useDirectoryEntries";
+import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
+import { projectEnvironment } from "~/state/projects";
 
 function setup() {
   mocks.reconnect = false;
@@ -65,8 +67,15 @@ function setup() {
   }> = [];
   let activeQueries = 0;
   let peakQueries = 0;
-  function HookProbe() {
-    const result = useDirectoryEntries(EnvironmentId.make("files-test"), "/workspace");
+  function HookProbe({ mutationId = null }: { readonly mutationId?: string | null }) {
+    const environmentId = EnvironmentId.make("files-test");
+    const result = useDirectoryEntries(environmentId, "/workspace");
+    useWorkspaceMutationRefresh({
+      mutationId,
+      refresh: result.refresh,
+      resourceKey: `files:${environmentId}:/workspace`,
+      skipInitial: result.initialRootFresh,
+    });
     useEffect(() => {
       view = result;
     });
@@ -96,9 +105,9 @@ function setup() {
     });
   });
   return {
-    Probe: () => (
+    Probe: ({ mutationId = null }: { readonly mutationId?: string | null }) => (
       <RegistryContext.Provider value={appAtomRegistry}>
-        <HookProbe />
+        <HookProbe mutationId={mutationId} />
       </RegistryContext.Provider>
     ),
     settle,
@@ -213,4 +222,44 @@ it("reads a folder that failed while unreachable again once a new session is up"
     appAtomRegistry.set(mocks.connectedSession, 2);
   });
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
+});
+
+it("skips a redundant mount refresh for an initial mutation token and refreshes on change", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe mutationId="mut-1" />, { router: false });
+  expect(state.calls).toHaveLength(1);
+  await state.settle(0, [{ path: "initial.txt", kind: "file" }]);
+  expect(state.calls).toHaveLength(1);
+  expect(state.view.entries).toEqual([{ path: "initial.txt", kind: "file" }]);
+  expect(state.view.isPending).toBe(false);
+
+  await screen.rerender(<state.Probe mutationId="mut-2" />);
+  expect(state.calls).toHaveLength(2);
+  await state.settle(1, [{ path: "updated.txt", kind: "file" }]);
+  expect(state.calls).toHaveLength(2);
+  expect(state.view.entries).toEqual([{ path: "updated.txt", kind: "file" }]);
+  expect(state.view.isPending).toBe(false);
+});
+
+it("keeps the mount follow-up refresh when the initial root read joins a pending pre-mount atom", async () => {
+  const state = setup();
+  const rootAtom = projectEnvironment.listEntries({
+    environmentId: EnvironmentId.make("files-test"),
+    input: { cwd: "/workspace", directoryPath: "" },
+  });
+  const unmountPreMount = appAtomRegistry.mount(rootAtom);
+  try {
+    expect(state.calls).toHaveLength(1);
+    // The hook probe does not navigate.
+    await using _screen = await render(<state.Probe mutationId="mut-1" />, { router: false });
+    expect(state.calls).toHaveLength(1);
+    await state.settle(0, [{ path: "stale.txt", kind: "file" }]);
+    expect(state.calls).toHaveLength(2);
+    await state.settle(1, [{ path: "fresh.txt", kind: "file" }]);
+    expect(state.view.entries).toEqual([{ path: "fresh.txt", kind: "file" }]);
+    expect(state.view.isPending).toBe(false);
+  } finally {
+    unmountPreMount();
+  }
 });

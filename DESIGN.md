@@ -48,6 +48,16 @@ Reuse `components/ui` buttons, dialogs and tooltips. Keep native range keyboard
 behavior for replay. Worker nodes open the same timeline as Lineage entries.
 Use the existing translation layer for visible labels in every shipped locale.
 
+### Thread status
+
+Keep the conversation centered. A 28px row below the composer shows the
+machine, branch and signed changes on the left, with activity and capacity
+on the right. Use 12px labels, tabular counts and the workspace icons.
+Show a context meter only when the window size is known. Respect item
+visibility and leave unavailable readings out. As the chat narrows, shorten
+names and move secondary readings into the upward details popup. Keep its
+disclosure reachable by keyboard, even when every item is hidden.
+
 ## Composer and team controls
 
 Keep the common action one click away. Swarm turns on automatic routing for

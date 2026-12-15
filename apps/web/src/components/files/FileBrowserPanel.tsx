@@ -202,6 +202,7 @@ export default function FileBrowserPanel({
     error,
     isPending,
     loadingDirectories,
+    initialRootFresh,
   } = useDirectoryEntries(environmentId, cwd);
   const [query, setQuery] = useState("");
   const rebuildingTreeRef = useRef(false);
@@ -538,6 +539,7 @@ export default function FileBrowserPanel({
       if (query.trim()) pathSearch.refresh();
     },
     resourceKey: `files:${environmentId}:${cwd}`,
+    skipInitial: initialRootFresh,
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update

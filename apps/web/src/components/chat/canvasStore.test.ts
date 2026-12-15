@@ -24,21 +24,40 @@ const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
 });
 
 describe("chat canvas model", () => {
-  it("shows the details card inline only where the canvas fits it beside the chat", () => {
-    const resolve = (width: number, narrowestWidth = width) =>
+  it("never reserves side width for the thread status bar across desktop and narrow widths", () => {
+    const resolve = (width: number, detailsCardInlineOpen: boolean, narrowestWidth = width) =>
       resolveChatCanvasModel({
         measurements: { ...measurements(width), narrowestWidth },
         detailsCardMeasurement: null,
         threadRef,
         preview: null,
-        detailsCardInlineOpen: true,
-      }).detailsCardMode;
-    expect(resolve(1400)).toBe("inline");
-    expect(resolve(900)).toBe("popover");
-    expect(resolve(1400, 900)).toBe("popover");
+        detailsCardInlineOpen,
+      });
+    for (const [width, narrowestWidth] of [
+      [1400, 1400],
+      [1108, 1108],
+      [1028, 1028],
+      [900, 900],
+      [420, 420],
+      [1400, 900],
+    ] as const) {
+      const open = resolve(width, true, narrowestWidth);
+      const closed = resolve(width, false, narrowestWidth);
+      expect(open.detailsCardMode).toBe("popover");
+      expect(closed.detailsCardMode).toBe("popover");
+      expect(open.detailsCardPlacement).toBeNull();
+      expect(open.layout).toEqual(closed.layout);
+      const chatWidth = Math.min(768, width - 96);
+      expect(open.layout.chat).toEqual({
+        left: (width - chatWidth) / 2,
+        width: chatWidth,
+        insetStart: 0,
+        insetEnd: 0,
+      });
+    }
   });
 
-  it("gives a closed card the presentation it opens in beside a dragged preview", () => {
+  it("keeps a dragged preview and the chat lane stable when details open", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight: number | null = 400) =>
       resolveChatCanvasModel({
         measurements: measurements(1100, 300),
@@ -53,13 +72,15 @@ describe("chat canvas model", () => {
         },
         detailsCardInlineOpen,
       });
+    const open = resolve(true);
     const closed = resolve(false);
-    expect(resolve(true).detailsCardMode).toBe("popover");
+    expect(open.detailsCardMode).toBe("popover");
     expect(closed.detailsCardMode).toBe("popover");
-    // A card that has never measured is assumed to fill its column until it does.
     expect(resolve(false, null).detailsCardMode).toBe("popover");
-    // A closed card still leaves the chat lane and the preview where they were.
+    expect(open.layout).toEqual(closed.layout);
     expect(closed.layout).toEqual(resolve(false, 0).layout);
+    expect(open.layout.overlapsDetailsCard).toBe(false);
+    expect(closed.layout.overlapsDetailsCard).toBe(false);
   });
 
   it("keeps state identity when a measurement repeats", () => {

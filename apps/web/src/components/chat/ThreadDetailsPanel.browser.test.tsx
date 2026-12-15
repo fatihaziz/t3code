@@ -6,9 +6,12 @@ import {
   AuthDiagnosticsReadScope,
   type ThreadSpend,
   EnvironmentId,
+  NodeId,
+  PlanId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   UsageLimitSourceId,
   type AuthSessionState,
@@ -23,12 +26,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
-import stylesheet from "~/index.css?inline";
+import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import type { ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
+import type { TaskListPlan } from "../../session-logic";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
@@ -45,6 +49,7 @@ const state = vi.hoisted(() => ({
   refreshLimits: vi.fn(),
   spend: null as ThreadSpend | null,
   spendRequest: vi.fn(),
+  runningSubagentCount: 0,
 }));
 
 vi.mock(import("~/state/server"), async (original) => {
@@ -85,15 +90,22 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
   const { useSyncExternalStore } = await import("react");
   return {
     ...actual,
-    useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
+    useProjectFileQuery: ((
+      _environmentId: unknown,
+      _cwd: string,
+      relativePath: string | null,
+      enabled = true,
+    ) => {
       const contents = useSyncExternalStore(
         (listener) => {
+          if (!enabled) return () => {};
           t3File.listeners.add(listener);
           return () => t3File.listeners.delete(listener);
         },
-        () => t3File.cached,
+        () => (enabled ? t3File.cached : ""),
       );
       const refresh = () => {
+        if (!enabled) return;
         t3File.cached = t3File.disk;
         for (const listener of t3File.listeners) listener();
       };
@@ -127,6 +139,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           runtime: null,
           pullRequests: state.pullRequests,
           issues: state.issues,
+          runningSubagentCount: state.runningSubagentCount,
         };
   return {
     ...(await importOriginal()),
@@ -239,17 +252,14 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { vcsEnvironment } from "../../state/vcs";
 import { PopoverCreateHandle } from "../ui/popover";
-import { ChatCanvasContext } from "./ChatCanvasContext";
-import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
 };
-const container = { width: 1200, height: 800 };
-const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 
 function setup(input: {
   workspaceRoot: string;
@@ -258,6 +268,7 @@ function setup(input: {
   issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
+  runningSubagentCount?: number;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
@@ -272,28 +283,28 @@ function setup(input: {
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
-  state.statusAtom = input.repo
-    ? Atom.make(
-        AsyncResult.success({
-          isRepo: true,
-          hasPrimaryRemote: true,
-          isDefaultRef: false,
-          refName: input.repo.currentBranch,
-          hasWorkingTreeChanges: input.workingTree !== undefined,
-          workingTree: {
-            rootPath: input.workspaceRoot,
-            files: [],
-            insertions: input.workingTree?.insertions ?? 0,
-            deletions: input.workingTree?.deletions ?? 0,
-          },
-          hasUpstream: false,
-          aheadCount: 0,
-          behindCount: 0,
-          aheadOfDefaultCount: 0,
-          pr: null,
-        }),
-      )
+  state.runningSubagentCount = input.runningSubagentCount ?? 0;
+  const gitStatus = input.repo
+    ? {
+        isRepo: true,
+        hasPrimaryRemote: true,
+        isDefaultRef: false,
+        refName: input.repo.currentBranch,
+        hasWorkingTreeChanges: input.workingTree !== undefined,
+        workingTree: {
+          rootPath: input.workspaceRoot,
+          files: [],
+          insertions: input.workingTree?.insertions ?? 0,
+          deletions: input.workingTree?.deletions ?? 0,
+        },
+        hasUpstream: false,
+        aheadCount: 0,
+        behindCount: 0,
+        aheadOfDefaultCount: 0,
+        pr: null,
+      }
     : null;
+  state.statusAtom = gitStatus && Atom.make(AsyncResult.success(gitStatus));
   state.refsAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -309,9 +320,16 @@ function setup(input: {
   const anchor = document.createElement("div");
   document.body.append(anchor);
   return {
+    gitStatusAtom: vcsEnvironment.status({
+      environmentId: threadRef.environmentId,
+      input: { cwd: input.folder },
+    }),
+    pullRequestNumber: input.pullRequests?.[0]?.number,
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -336,7 +354,8 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
-  popover = false,
+  onOpenChanges,
+  taskList = null,
   usage = {
     providerInstanceId: null,
     providers: [],
@@ -355,24 +374,14 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
-  popover?: boolean;
+  onOpenChanges?: () => void;
+  taskList?: TaskListPlan | null;
   usage?: ThreadDetailsUsageInput;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
   return (
-    <ChatCanvasContext
-      value={{
-        container,
-        lane: { padding: 48, minChatWidth: 640 },
-        layout: resolveChatCanvasLayout({ container, preview: null }),
-        previewKey: null,
-        measureDetailsCard: noop,
-        detailsCardTopInset: 0,
-        preferredDetailsCard: placement,
-        detailsCardPlacement: popover ? null : placement,
-      }}
-    >
+    <div className="flex min-h-screen w-full flex-col justify-end bg-background text-foreground">
       <ThreadDetailsPanel
         anchor={fixture.anchor}
         handle={fixture.handle}
@@ -399,6 +408,9 @@ function Panel({
         gitCwd={state.folder}
         workspaceMutationId={null}
         isGitRepo={isGitRepo}
+        gitStatusAtom={fixture.gitStatusAtom}
+        {...(fixture.pullRequestNumber ? { pullRequestNumber: fixture.pullRequestNumber } : {})}
+        runningSubagentCount={state.runningSubagentCount}
         offersWorkspaceModes={offersWorkspaceModes}
         forceNewWorktree={forceNewWorktree}
         envLocked={draftEnvMode === undefined}
@@ -409,15 +421,35 @@ function Panel({
         startFromOrigin={false}
         onStartFromOriginChange={noop}
         onComposerFocusRequest={noop}
+        {...(onOpenChanges ? { onOpenChanges } : {})}
         onRunProjectScript={noop}
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
         usage={usage}
-        taskList={null}
+        taskList={taskList}
       />
-    </ChatCanvasContext>
+    </div>
   );
+}
+
+function getStatusBar() {
+  const bar = document.querySelector<HTMLElement>("[data-thread-status-bar]");
+  if (!bar) throw new Error("Expected [data-thread-status-bar] to be rendered");
+  return bar;
+}
+
+function getDetailsTrigger(bar: HTMLElement) {
+  const trigger = bar.querySelector<HTMLButtonElement>("button[data-thread-status-details]");
+  if (!trigger) throw new Error("Missing thread details button");
+  return trigger;
+}
+
+async function openStatusDetails() {
+  await userEvent.click(getDetailsTrigger(getStatusBar()));
+  const dialog = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(dialog).toBeVisible();
+  return dialog;
 }
 
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
@@ -460,7 +492,8 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     />,
   );
 
-  const branchTrigger = page.getByRole("combobox", { name: /^Branch:/ });
+  const dialog = await openStatusDetails();
+  const branchTrigger = dialog.getByRole("combobox", { name: /^Branch:/ });
   await expect.element(branchTrigger).toHaveAccessibleName("Branch: From t3/previous");
   await branchTrigger.click();
   await page.getByRole("option", { name: "feature", exact: true }).click();
@@ -497,12 +530,12 @@ it("shows local subscription cost and quota for each thread period without charg
       ],
     },
   };
-  await using screen = await render(
-    <>
-      <style>{stylesheet}</style>
-      <Panel fixture={fixture} />
-    </>,
-  );
+  await using screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.elementLocator(getStatusBar())).toBeVisible();
+  expect(state.spendRequest).not.toHaveBeenCalled();
+  await expect.element(page.getByRole("region", { name: "Thread spend" })).not.toBeInTheDocument();
+
+  const dialog = await openStatusDetails();
   const section = page.getByRole("region", { name: "Thread spend" });
   await expect.element(section.getByText(/82\.688/)).toBeVisible();
   await expect.element(section.getByText("8.75% weekly")).toBeVisible();
@@ -529,6 +562,7 @@ it("shows local subscription cost and quota for each thread period without charg
   await section.getByText("Total").click();
   await expect.element(section.getByText(/82\.688/)).toBeVisible();
   await screen.rerender(<Panel fixture={fixture} draftId={DraftId.make("draft")} />);
+  await expect.element(dialog).toBeVisible();
   await expect.element(section).not.toBeInTheDocument();
 });
 
@@ -541,15 +575,13 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     folder: "/work/repo",
     repo: { currentBranch: "main", refs: [] },
   });
-  // The real panel is anchored to the chat header; its width sets the popover's upper bound.
-  fixture.anchor.current.style.cssText =
-    "position:absolute;top:32px;left:32px;right:32px;height:40px";
   await using viewport = new AsyncDisposableStack();
   const { innerWidth, innerHeight } = window;
   viewport.defer(() => page.viewport(innerWidth, innerHeight));
   await page.viewport(1100, 720);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    usageLimitsShowUsed: false,
     threadDetailsItems: { usage: true, context: true },
   });
   const work: ServerProvider = {
@@ -604,6 +636,7 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   const antigravity: ServerProvider = {
     ...native,
     instanceId: ProviderInstanceId.make("agy"),
+    displayName: "Antigravity",
     driver: ProviderDriverKind.make("antigravity"),
     usageLimits: {
       checkedAt,
@@ -615,32 +648,36 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     maxTokens: 10000,
     updatedAt: checkedAt,
   });
-  const panel = (
-    provider: ServerProvider,
-    sources: readonly UsageLimitSourceSnapshot[],
-    popover = true,
-  ) => (
-    <>
-      <style>{stylesheet}</style>
-      <Panel
-        popover={popover}
-        fixture={fixture}
-        withScripts
-        isGitRepo
-        usage={{
-          providerInstanceId: provider.instanceId,
-          model: null,
-          providers: [work, personal, native, antigravity],
-          sources,
-          contextWindow,
-        }}
-      />
-    </>
+  const panel = (provider: ServerProvider, sources: readonly UsageLimitSourceSnapshot[]) => (
+    <Panel
+      fixture={fixture}
+      withScripts
+      isGitRepo
+      usage={{
+        providerInstanceId: provider.instanceId,
+        model: null,
+        providers: [work, personal, native, antigravity],
+        sources,
+        contextWindow,
+      }}
+    />
   );
+  for (const provider of [native, antigravity]) {
+    const key = `t3code:thread-details:collapsed-limits:${JSON.stringify([threadRef.environmentId, provider.instanceId])}`;
+    const saved = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    viewport.defer(() => {
+      if (saved === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, saved);
+    });
+  }
   await using screen = await render(panel(work, []));
+  await expect.element(page.elementLocator(getStatusBar())).toBeVisible();
   expect(state.refreshLimits).not.toHaveBeenCalled();
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true));
-  const card = page.getByRole("dialog", { name: "Thread details" });
+  expect(state.spendRequest).not.toHaveBeenCalled();
+  expect(t3File.listeners.size).toBe(0);
+  const card = await openStatusDetails();
+  expect(t3File.listeners.size).toBeGreaterThan(0);
   await expect.element(card.getByRole("combobox", { name: /^Branch:/ })).toBeVisible();
   await expect.element(card.getByText("Context", { exact: true })).toBeVisible();
   expect(state.spendRequest).not.toHaveBeenCalled();
@@ -670,25 +707,30 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   await screen.rerender(panel(personal, [cli]));
   await expect.element(card.getByRole("button", { name: "Manage usage" })).toBeVisible();
   await expect.element(card.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
-  await screen.rerender(panel(native, [cli], false));
-  const session = page.getByRole("link", { name: "Session: 92% left" });
+  await screen.rerender(panel(native, [cli]));
+  await card.getByRole("button", { name: /Codex.*Weekly.*70%/ }).click();
+  const session = card.getByRole("link", { name: "Session: 92% left" });
   await expect.element(session).toBeVisible();
   await expect.element(session).toHaveAccessibleDescription(/native@example.test/);
-  await expect.element(page.getByRole("link", { name: "Weekly: 70% left" })).toBeVisible();
-  expect(page.getByRole("link", { name: /% left/ }).all()).toHaveLength(2);
-  await expect.element(page.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
-  await screen.rerender(panel(antigravity, [cli], false));
-  await expect.element(page.getByRole("link", { name: "Gemini weekly: 78% left" })).toBeVisible();
-  expect(page.getByRole("link", { name: /% left/ }).all()).toHaveLength(1);
+  await expect.element(card.getByRole("link", { name: "Weekly: 70% left" })).toBeVisible();
+  expect(card.getByRole("link", { name: /% left/ }).all()).toHaveLength(2);
+  await expect.element(card.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
+  await screen.rerender(panel(antigravity, [cli]));
+  await card.getByRole("button", { name: /Antigravity.*Gemini weekly.*78%/ }).click();
+  await expect.element(card.getByRole("link", { name: "Gemini weekly: 78% left" })).toBeVisible();
+  expect(card.getByRole("link", { name: /% left/ }).all()).toHaveLength(1);
   await screen.rerender(
-    panel(work, [{ ...cli, quotaAccounts: [], error: "No subscription limits reported." }], false),
+    panel(work, [{ ...cli, quotaAccounts: [], error: "No subscription limits reported." }]),
   );
-  await expect.element(page.getByRole("link", { name: /% left/ })).not.toBeInTheDocument();
+  await expect.element(card.getByRole("link", { name: /% left/ })).not.toBeInTheDocument();
   expect(state.refreshLimits).toHaveBeenCalledOnce();
   clock.mockReturnValue(Date.parse("2030-12-07T08:06:00Z"));
   minute.mockReturnValue("2030-12-07T08:06");
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false));
+  await expect.element(card).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(t3File.listeners.size).toBe(0));
   await screen.rerender(panel(work, [cli]));
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true));
+  await openStatusDetails();
   await expect.element(cliMeter).toBeVisible();
   await vi.waitFor(() => expect(state.refreshLimits).toHaveBeenCalledTimes(2));
 });
@@ -705,8 +747,9 @@ it("names the Changes row's line counts in words for screen readers", async () =
   });
 
   await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
+  const dialog = await openStatusDetails();
 
-  const changes = page.getByRole("button", { name: /^Changes/ });
+  const changes = dialog.getByRole("button", { name: /^Changes/ });
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });
 
@@ -731,8 +774,231 @@ it("lists a linked issue when the project root is not a repository", async () =>
   });
 
   await using _screen = await render(<Panel fixture={fixture} />);
+  const dialog = await openStatusDetails();
 
   await expect
-    .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
+    .element(dialog.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("keeps the 28px bar within the viewport and moves secondary details into the popup", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    runningSubagentCount: 2,
+    repo: {
+      currentBranch: "feature/cart-total",
+      refs: [
+        { name: "feature/cart-total", current: true, isDefault: false, worktreePath: "/work/repo" },
+        { name: "main", current: false, isDefault: true, worktreePath: "/work/repo" },
+      ],
+    },
+    workingTree: { insertions: 128, deletions: 1 },
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "owner/repo",
+        number: 59,
+        url: "https://github.com/owner/repo/pull/59",
+        source: "manual",
+        linkedAt: "2026-12-10T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { context: true, tasks: true },
+  });
+  const contextWindow = deriveLatestContextWindowSnapshot([], {
+    usedTokens: 82_000,
+    maxTokens: 200_000,
+    updatedAt: "2026-12-10T00:00:00.000Z",
+  });
+  const taskList: TaskListPlan = {
+    id: PlanId.make("plan-1"),
+    threadId: threadRef.threadId,
+    runId: RunId.make("run-1"),
+    nodeId: NodeId.make("node-1"),
+    status: "active",
+    kind: "todo_list",
+    steps: [
+      { id: "step-1", text: "Wire bottom status bar", status: "running" },
+      { id: "step-2", text: "Verify narrow layout", status: "pending" },
+    ],
+  };
+  await using viewport = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  viewport.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+
+  await using _screen = await render(
+    <Panel
+      fixture={fixture}
+      isGitRepo
+      offersWorkspaceModes
+      onMachines
+      withScripts
+      taskList={taskList}
+      usage={{
+        providerInstanceId: null,
+        providers: [],
+        sources: [],
+        model: null,
+        contextWindow,
+      }}
+    />,
+  );
+
+  const bar = getStatusBar();
+  await expect.element(page.elementLocator(bar)).toHaveAccessibleName("Thread details");
+  expect(document.querySelector("[data-thread-details-panel]")).toBeNull();
+  expect(bar.getBoundingClientRect().height).toBe(28);
+  expect(bar.querySelector('[data-thread-status-item="machine"]')).toBeVisible();
+  expect(bar.querySelector('[data-thread-status-item="agents"]')).toBeVisible();
+  expect(bar.innerText).toContain("feature/cart-total");
+  expect(bar.innerText).toContain("+128");
+  expect(bar.innerText).toContain("#59");
+  expect(bar.innerText).toContain("41%");
+  const tasks = bar.querySelector<HTMLElement>('[data-thread-status-item="tasks"]');
+  expect(tasks).toBeVisible();
+  await page.screenshot({ path: "../../../../../tmp/thread-status-wide.png", element: bar });
+
+  for (const width of [1280, 760, 420]) {
+    await page.viewport(width, 800);
+    const trigger = getDetailsTrigger(bar).getBoundingClientRect();
+    expect(trigger.width).toBeGreaterThan(0);
+    expect(trigger.right).toBeLessThanOrEqual(width);
+    expect(trigger.left).toBeGreaterThanOrEqual(0);
+    expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth + 1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  }
+  expect(tasks).not.toBeVisible();
+  await page.screenshot({ path: "../../../../../tmp/thread-status-narrow.png", element: bar });
+
+  const dialog = await openStatusDetails();
+  await expect.element(dialog.getByText(/Wire bottom status bar/)).toBeVisible();
+  await expect.element(dialog.getByRole("combobox", { name: /^Branch:/ })).toBeVisible();
+  await expect.element(dialog.getByText("Context", { exact: true })).toBeVisible();
+  expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth + 1);
+  await vi.waitFor(() => {
+    const popup = dialog.element().getBoundingClientRect();
+    expect(popup.left).toBeGreaterThanOrEqual(0);
+    expect(popup.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(popup.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
+  });
+  await page.screenshot({ path: "../../../../../tmp/thread-status-details.png" });
+});
+
+it("opens details by keyboard and keeps the trigger and external toggle in sync", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: { currentBranch: "main", refs: [] },
+  });
+  await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
+  const bar = getStatusBar();
+  const trigger = getDetailsTrigger(bar);
+  expect(trigger).toHaveAccessibleName("Show thread details");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  trigger.focus();
+  await userEvent.keyboard("{Enter}");
+  const dialog = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(dialog).toBeVisible();
+  expect(trigger).toHaveAccessibleName("Hide thread details");
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(page.elementLocator(trigger)).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+  await userEvent.click(trigger);
+  await expect.element(dialog).toBeVisible();
+  await userEvent.click(trigger);
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await act(() => useRightPanelStore.getState().toggleThreadPanel(threadRef, "popover"));
+  await expect.element(dialog).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await act(() => useRightPanelStore.getState().toggleThreadPanel(threadRef, "popover"));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it("opens Changes directly and honors hidden changes and context", async () => {
+  const onOpenChanges = vi.fn();
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "feature/bar-actions",
+      refs: [
+        {
+          name: "feature/bar-actions",
+          current: true,
+          isDefault: false,
+          worktreePath: "/work/repo",
+        },
+      ],
+    },
+    workingTree: { insertions: 12, deletions: 3 },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { changes: true, context: true },
+  });
+  const contextWindow = deriveLatestContextWindowSnapshot([], {
+    usedTokens: 50_000,
+    maxTokens: 200_000,
+    updatedAt: "2026-12-10T00:00:00.000Z",
+  });
+
+  const panel = () => (
+    <Panel
+      fixture={fixture}
+      isGitRepo
+      onMachines
+      withScripts
+      onOpenChanges={onOpenChanges}
+      usage={{
+        providerInstanceId: null,
+        providers: [],
+        sources: [],
+        model: null,
+        contextWindow,
+      }}
+    />
+  );
+  await using screen = await render(panel());
+
+  const bar = getStatusBar();
+  await expect.element(page.elementLocator(bar)).toBeVisible();
+  expect(bar.textContent).toContain("+12");
+  expect(bar.textContent).toContain("25%");
+
+  const changes = screen.getByRole("button", { name: /12 additions, 3 deletions/ });
+  await changes.click();
+  expect(onOpenChanges).toHaveBeenCalledOnce();
+
+  await expect
+    .element(page.getByRole("dialog", { name: "Thread details" }))
+    .not.toBeInTheDocument();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { changes: false, context: false },
+  });
+  await screen.rerender(panel());
+  await expect.element(changes).not.toBeInTheDocument();
+  expect(bar.textContent).not.toContain("+12");
+  expect(bar.textContent).not.toContain("25%");
+
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { changes: true, context: true },
+  });
+  await screen.rerender(panel());
+  await expect.element(changes).toBeVisible();
+  expect(bar.textContent).toContain("+12");
+  expect(bar.textContent).toContain("25%");
 });

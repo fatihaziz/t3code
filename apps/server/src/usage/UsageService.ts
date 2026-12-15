@@ -36,17 +36,24 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { makeReconciler, purgeUsageImports, readUsageImports } from "./usageImports.ts";
+import {
+  makeReconciler,
+  purgeUsageImports,
+  readUsageImports,
+  trimExpiredUsageImports,
+  type ImportedUsage,
+} from "./usageImports.ts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
+import { formatMalformedUsageWarning, usageProviderForDriver } from "@t3tools/shared/usageFormat";
 import {
   collectRevokedScopeTargetKeys,
   detectRevokedUsageChanges,
   hasAnyRevokedUsageChanges,
   purgeQuotaHistoryRows,
   purgeSummaryCacheFileOnDisk,
+  type RevokedUsageChanges,
 } from "./usageCachePurge.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -120,6 +127,8 @@ const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
 const FILE_ROLLUP_CONTEXT_LIMIT = 2;
+const ATTRIBUTION_SLICE_MS = 4;
+const ATTRIBUTION_SLICE_CHECK_MASK = 63;
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -157,6 +166,7 @@ export interface UsageTokenAttributionInput {
   readonly providers?: ReadonlyArray<UsageProviderKind> | undefined;
   readonly maxStaleMs?: number | undefined;
   readonly awaitRefresh?: boolean | undefined;
+  readonly instanceOwnedOnly?: boolean | undefined;
 }
 
 export interface UsageAttributedRecord {
@@ -354,6 +364,35 @@ function sharedSessions(
   }
   return shared;
 }
+function hasRevokedAttributionPermissions(
+  initial: ServerSettingsValue,
+  current: ServerSettingsValue,
+  providersFilter: ReadonlySet<UsageProviderKind> | undefined,
+  revokedChanges: RevokedUsageChanges,
+): boolean {
+  if (hasAnyRevokedUsageChanges(revokedChanges)) {
+    if (
+      providersFilter === undefined ||
+      revokedChanges.affectedProviders.size === 0 ||
+      [...revokedChanges.affectedProviders].some((provider) => providersFilter.has(provider))
+    ) {
+      return true;
+    }
+  }
+  for (const [id, prev] of Object.entries(initial.providerInstances)) {
+    if (!resolveProviderInstanceEnabled(prev) || prev.usageAccess !== "allowed") continue;
+    const provider = usageProviderForDriver(prev.driver);
+    if (providersFilter !== undefined && (provider === null || !providersFilter.has(provider))) {
+      continue;
+    }
+    const next = current.providerInstances[ProviderInstanceId.make(id)];
+    if (!next || !resolveProviderInstanceEnabled(next) || next.usageAccess !== "allowed") {
+      return true;
+    }
+  }
+  return false;
+}
+
 const decodeCachedSources = Schema.decodeUnknownOption(
   Schema.Struct({
     sources: Schema.Record(Schema.String, CachedSource),
@@ -817,6 +856,17 @@ export const make = Effect.gen(function* () {
     return requests;
   });
 
+  let lastObservedSettings: ServerSettingsValue | undefined;
+  const scanAccessRevoked = (settings: ServerSettingsValue) =>
+    lastObservedSettings !== undefined &&
+    lastObservedSettings !== settings &&
+    hasRevokedAttributionPermissions(
+      settings,
+      lastObservedSettings,
+      undefined,
+      detectRevokedUsageChanges(settings, lastObservedSettings),
+    );
+
   const resolveTranscriptDirs = Effect.fn("UsageService.resolveTranscriptDirs")(function* (
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
@@ -977,6 +1027,7 @@ export const make = Effect.gen(function* () {
                 ([root, canonical]) => previousRoots[root] !== canonical,
               );
         if (previous?.dir !== dir || previous.volumeId !== volumeId || rootsChanged) {
+          if (scanAccessRevoked(settings)) continue;
           sourceCache.set(sourceKey, {
             dir,
             volumeId,
@@ -1553,6 +1604,7 @@ export const make = Effect.gen(function* () {
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
     source: TranscriptSource,
+    settings: ServerSettingsValue,
     windowStartMs: number,
     fromMemory: boolean,
   ) {
@@ -1582,6 +1634,7 @@ export const make = Effect.gen(function* () {
         return { root, exists };
       }),
     );
+    if (scanAccessRevoked(settings)) return { ...identity, files: null } satisfies ScannedDir;
     const presentRoots = rootPresence.filter((entry) => entry.exists);
     if (presentRoots.length === 0) {
       if (!fromMemory) {
@@ -1608,6 +1661,8 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: TRANSCRIPT_READ_CONCURRENCY },
     );
+    // A purge can finish while transcript I/O is pending. Never refill its cache from that read.
+    if (scanAccessRevoked(settings)) return { ...identity, files: null } satisfies ScannedDir;
     const parsedFiles: ScannedFile[] = read.map(
       ({ path, records, malformedRecords, cached, update }) => {
         if (update === undefined) {
@@ -1765,6 +1820,7 @@ export const make = Effect.gen(function* () {
             }
             return scanTranscriptDir(
               dir,
+              settings,
               windowStartMs,
               transcriptsFromMemory || freshAt !== undefined,
             );
@@ -2562,6 +2618,12 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
+    if (scanAccessRevoked(settings)) {
+      return yield* new UsageReadError({
+        reason: "scanFailed",
+        detail: "Usage access changed during the scan.",
+      });
+    }
     const importedBuckets = importAggregator?.finish().buckets;
     const revision = computeUsageSummaryRevision(
       input,
@@ -2627,7 +2689,6 @@ export const make = Effect.gen(function* () {
   const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
 
   const purgeLock = yield* Semaphore.make(1);
-  let lastObservedSettings: ServerSettingsValue | undefined;
 
   const purgeRevokedUsage = Effect.fn("UsageService.purgeRevokedUsage")(function* (
     previous: ServerSettingsValue | undefined,
@@ -2995,16 +3056,25 @@ export const make = Effect.gen(function* () {
       }
     >();
     const directRecords: UsageAttributedRecord[] = [];
-    const imports = yield* readUsageImports(
-      importSql,
-      input.minWindowStartMs,
-      input.maxWindowEndMs,
-      retentionCutoffMs,
-      detectRevokedUsageChanges(undefined, settings).affectedProviders,
-      input.maxStaleMs,
-    );
+    let imports: readonly ImportedUsage[] = [];
+    if (input.instanceOwnedOnly === true) {
+      if (importSql && retentionCutoffMs > 0) {
+        yield* trimExpiredUsageImports(importSql, retentionCutoffMs, input.maxWindowEndMs);
+      }
+    } else {
+      imports = yield* readUsageImports(
+        importSql,
+        input.minWindowStartMs,
+        input.maxWindowEndMs,
+        retentionCutoffMs,
+        detectRevokedUsageChanges(undefined, settings).affectedProviders,
+        input.maxStaleMs,
+      );
+    }
     const matcher = imports.length ? makeReconciler() : undefined;
     const sources: UsageAttributedSource[] = [];
+    let sliceEnd = performance.now() + ATTRIBUTION_SLICE_MS;
+    let sliceCount = 0;
 
     for (const [index, scannedDir] of collected.scanned.entries()) {
       const dirInstances = scannedDir.instanceIds ?? [];
@@ -3017,6 +3087,13 @@ export const make = Effect.gen(function* () {
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
         for (const rawRecord of file.records) {
+          if (
+            (++sliceCount & ATTRIBUTION_SLICE_CHECK_MASK) === 0 &&
+            performance.now() >= sliceEnd
+          ) {
+            yield* Effect.yieldNow;
+            sliceEnd = performance.now() + ATTRIBUTION_SLICE_MS;
+          }
           const usageRecord = withSharedSessionDedupeKey(
             correctedRecord(rawRecord),
             crossFileSessions,
@@ -3062,11 +3139,28 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    const records: UsageAttributedRecord[] = [...directRecords];
+    const records = directRecords;
     for (const held of seenKeyed.values()) {
+      if ((++sliceCount & ATTRIBUTION_SLICE_CHECK_MASK) === 0 && performance.now() >= sliceEnd) {
+        yield* Effect.yieldNow;
+        sliceEnd = performance.now() + ATTRIBUTION_SLICE_MS;
+      }
       if (held.inWindow) {
         matcher?.native(held.record);
         records.push(toAttributed(held.record, held.sourceDir, held.instanceIds));
+      }
+    }
+
+    const currentSettings = yield* readSettings;
+    if (currentSettings !== settings) {
+      const revokedChanges = detectRevokedUsageChanges(settings, currentSettings);
+      if (hasAnyRevokedUsageChanges(revokedChanges)) {
+        yield* syncSettingsRevocation(currentSettings);
+      }
+      if (
+        hasRevokedAttributionPermissions(settings, currentSettings, providersFilter, revokedChanges)
+      ) {
+        return { records: [], sources: [], dirsByInstanceId: new Map() };
       }
     }
 

@@ -819,6 +819,7 @@ export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadS
     providers: [...new Set(meters.map((m) => m.provider))],
     maxStaleMs: 30_000,
     awaitRefresh: true,
+    instanceOwnedOnly: true,
   });
   const identityByInstanceId = new Map(providers.map((p) => [p.instanceId, providerIdentity(p)]));
   const eligible = meters.flatMap((meter) => {

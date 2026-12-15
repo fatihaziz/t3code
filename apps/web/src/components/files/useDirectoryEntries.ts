@@ -3,6 +3,8 @@ import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -10,6 +12,16 @@ import { environmentCatalog } from "~/connection/catalog";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
+
+// Mirrors `awaitAtomResult`: a mounted atom that is initial or waiting will be joined, not refreshed.
+function isPendingQueryAtom(atom: Atom.Atom<unknown>): boolean {
+  let target = atom;
+  while (target.initialValueTarget) target = target.initialValueTarget;
+  const value = appAtomRegistry.getNodes().get(target)?.valueOption();
+  if (!value || Option.isNone(value)) return false;
+  const result = value.value;
+  return AsyncResult.isAsyncResult(result) && (result._tag === "Initial" || result.waiting);
+}
 
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const m = useMessages();
@@ -31,6 +43,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const active = useRef(true);
   const running = useRef(0);
   const waiting = useRef<Array<() => void>>([]);
+  const initialRootJoinedPending = useRef(true);
 
   const startRequest = (directoryPath: string, refresh: boolean): Promise<void> => {
     loaded.current.add(directoryPath);
@@ -43,6 +56,9 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       if (detached) await detached;
       if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
       else running.current++;
+      if (directoryPath === "" && !refresh) {
+        initialRootJoinedPending.current = isPendingQueryAtom(atom);
+      }
       const result = active.current
         ? await executeAtomQuery(appAtomRegistry, atom, {
             refresh: true,
@@ -227,5 +243,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     loadingDirectories,
     ready: directories.has(""),
     error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1] ?? null,
+    initialRootFresh: () => !initialRootJoinedPending.current,
   };
 }

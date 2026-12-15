@@ -61,11 +61,11 @@ import {
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
+import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { ThreadStatusBar, type ThreadStatusData } from "./ThreadStatusBar";
 
-interface ThreadDetailsPanelProps extends Pick<
-  ComponentProps<typeof ThreadDetailsCard>,
-  "anchor" | "handle"
-> {
+interface ThreadDetailsPanelProps
+  extends Pick<ComponentProps<typeof ThreadDetailsCard>, "anchor" | "handle">, ThreadStatusData {
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -117,11 +117,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const open = useRightPanelStore((state) =>
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, activeThreadRef, "popover"),
+  );
   const t3File = useT3ProjectFileState(
     props.environmentId,
-    props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+    open && props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
-  const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   const instance =
@@ -136,7 +139,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
-    props.isServerThread && props.worktreePath !== null
+    props.isServerThread &&
+      props.worktreePath !== null &&
+      (open || (props.gitStatusAtom && (visible.branch || visible.changes)))
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
           input: { worktreePath: props.worktreePath },
@@ -184,6 +189,29 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
+      statusBar={
+        <>
+          <ThreadStatusBar
+            {...props}
+            open={open}
+            visible={visible}
+            offersGit={offersGit && folderIsRepo}
+          />
+          {!open &&
+          props.draftId &&
+          offersGit &&
+          folderIsRepo &&
+          (visible.gitActions || visible.changes) ? (
+            <GitActionsControl
+              syncDraftOnly
+              activeThreadRef={activeThreadRef}
+              draftId={props.draftId}
+              gitCwd={props.gitCwd}
+              name={props.activeProjectName ?? ""}
+            />
+          ) : null}
+        </>
+      }
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
         .join()}`}
@@ -207,6 +235,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       }}
     >
       {(density) => {
+        if (!open) return null;
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
           environment: density === "full" && visible.environment,
