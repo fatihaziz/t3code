@@ -3,7 +3,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
+import type {
+  EnvironmentId,
+  RunId,
+  ScopedThreadRef,
+  SwarmTeam,
+  ThreadId,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
@@ -41,6 +48,7 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { useTurnItemDetail } from "../../state/queries";
 import { openSideThread } from "../../lib/sideChatPane";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
@@ -61,6 +69,8 @@ import {
   extractSwarmPlan,
   hiveEvents,
   hiveFrame,
+  hiveTarget,
+  hiveTeamRows,
   isNativeSwarmMember,
   isSettledStatus,
   isWorkingStatus,
@@ -135,7 +145,7 @@ export function SwarmHive(props: {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button type="button" size="xs" variant="ghost-muted" />}>
-        <HexagonIcon aria-hidden /> {gt`Swarm`}
+        <HexagonIcon aria-hidden /> {gt`Hive`}
       </DialogTrigger>
       <DialogPopup
         className="max-w-3xl"
@@ -205,11 +215,12 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
   const shells = useThreadRelationshipShells(threadRef);
   const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
 
-  const agents = (projection?.subagents ?? []).filter(
+  const visibleTasks = (projection?.subagents ?? []).filter(
     (agent) =>
-      agent.childThreadId &&
+      !agent.childThreadId ||
       !hidden.has(threadKey(scopeThreadRef(threadRef.environmentId, agent.childThreadId))),
   );
+  const agents = visibleTasks.filter((agent) => agent.childThreadId);
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
   const missing = agents.flatMap((agent) =>
     !isNativeSwarmMember(agent) && agent.childThreadId && !titles.has(agent.childThreadId)
@@ -250,27 +261,43 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
 
   const groupEntries = [...groups.entries()];
   const hasDelegates = delegates.length > 0;
-  const choices: { key: string; label: string; kind: "native" | "delegates"; group?: HiveGroup }[] =
-    [
-      ...groupEntries.map(([id, group], index) => {
-        const extracted = extractSwarmPlan(projection.turnItems, group[0]?.swarm.coordinator);
-        return {
-          key: `swarm:${id}`,
-          label: extracted.title ?? group[0]?.swarm.members[0]?.name ?? `${gt`Swarm`} ${index + 1}`,
-          kind: "native" as const,
-          group,
-        };
-      }),
-      ...(hasDelegates
-        ? [{ key: "delegates", label: gt`Delegates`, kind: "delegates" as const }]
-        : []),
-    ];
+  const latestUser = projection.turnItems.findLast(
+    (item) => item.type === "user_message" && !item.senderThreadId && !item.idleCompaction,
+  );
+  const requests = projection.turnItems.flatMap((item) =>
+    item.type === "user_message" && item.context?.team && item.runId
+      ? [{ team: item.context.team, runId: item.runId, ordinal: item.ordinal }]
+      : [],
+  );
+  const choices = [
+    ...requests.reverse().map((request) => ({
+      key: `team:${request.runId}:${request.ordinal}`,
+      label: `${request.team.mode === "compare" ? gt`Compare` : gt`Team`} · #${request.ordinal}`,
+      kind: "team" as const,
+      request,
+    })),
+    ...groupEntries.map(([id, group], index) => {
+      const extracted = extractSwarmPlan(projection.turnItems, group[0]?.swarm.coordinator);
+      return {
+        key: `swarm:${id}`,
+        label: extracted.title ?? group[0]?.swarm.members[0]?.name ?? `${gt`Swarm`} ${index + 1}`,
+        kind: "native" as const,
+        group,
+      };
+    }),
+    ...(hasDelegates
+      ? [{ key: "delegates", label: gt`Delegates`, kind: "delegates" as const }]
+      : []),
+  ];
 
-  // Default to the latest native swarm if available, otherwise delegates
+  // A team is a run-scoped view. The original timelines remain separate for replay.
+  const current = choices.find(
+    (choice) => choice.kind === "team" && choice.request.runId === latestUser?.runId,
+  );
   const resolvedKey =
     activeGroupKey && choices.some((c) => c.key === activeGroupKey)
       ? activeGroupKey
-      : (choices.at(0)?.key ?? null);
+      : (current ?? choices.find((choice) => choice.kind !== "team") ?? choices[0])?.key;
   const activeChoice = choices.find((c) => c.key === resolvedKey) ?? null;
 
   if (!activeChoice) {
@@ -305,7 +332,16 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
         </div>
       )}
 
-      {activeChoice.kind === "native" && activeChoice.group ? (
+      {activeChoice.kind === "team" ? (
+        <TeamSession
+          key={activeChoice.key}
+          environmentId={threadRef.environmentId}
+          request={activeChoice.request}
+          projection={projection}
+          tasks={visibleTasks}
+          onOpenWorker={openWorker}
+        />
+      ) : activeChoice.kind === "native" ? (
         <HiveContent
           environmentId={threadRef.environmentId}
           parentThreadId={threadRef.threadId}
@@ -318,6 +354,201 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
         <HiveTimeline live={delegates} title={gt`Delegates`} onOpenWorker={openWorker} />
       )}
     </div>
+  );
+}
+
+type TeamRow = ReturnType<typeof hiveTeamRows>["observed"][number];
+
+function TeamSession({
+  request,
+  projection,
+  tasks,
+  environmentId,
+  onOpenWorker,
+}: {
+  request: {
+    team: SwarmTeam;
+    runId: RunId;
+  };
+  projection: ThreadStructure;
+  tasks: ThreadStructure["subagents"];
+  environmentId: EnvironmentId;
+  onOpenWorker: OpenWorker;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const trigger = useSideThreadTrigger();
+  const { team, runId } = request;
+  const { observed, missing } = hiveTeamRows(team, runId, projection, tasks);
+  const compare = team.mode === "compare";
+  const completed = observed.filter(({ task }) => task.status === "completed").length;
+  return (
+    <section className={styles.console} aria-label={gt`Team activity`}>
+      <div className={styles.header}>
+        <h2 className={styles.headerTitle}>
+          {compare ? gt`Independent results` : gt`Team activity`}
+        </h2>
+        {observed.length > 0 && (
+          <span className="flex items-center gap-2 text-xs tabular-nums">
+            <TaskProgressRing done={completed} total={observed.length} />
+            {gt`${{ completed }} of ${{ total: observed.length }} completed`}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-xs text-muted-foreground">
+        <UsersIcon className="size-4" aria-hidden />
+        {team.autoSize && <span>{gt`Automatic sizing`} · </span>}
+        {gt`${{ count: team.helpers.length }} requested`}
+        <span>· {gt`${{ count: observed.length }} observed`}</span>
+        {missing.length > 0 && <span>· {gt`${{ count: missing.length }} not observed`}</span>}
+      </div>
+      {observed.length === 0 && missing.length === 0 && (
+        <p className="border-t px-4 py-3 text-sm text-muted-foreground">
+          {gt`No helper tasks recorded for this turn.`}
+        </p>
+      )}
+      <div className={cn(styles.teamRows, compare && styles.compareRows)}>
+        {observed.map((row) => {
+          const { helper, task, worker } = row;
+          const child = task.childThreadId;
+          const usage = worker?.usage;
+          const name = task.title?.trim() || task.workerRole || helper?.role || gt`Agent`;
+          const model = worker?.executedModel ?? task.executedModel;
+          return (
+            <article key={task.id} className={styles.teamRow}>
+              <div className="flex flex-wrap items-center gap-2">
+                <BeeAvatarTile id={task.id} size="sm" />
+                <h3 className="min-w-0 flex-1 text-sm font-semibold">{name}</h3>
+                <span className={task.status === "failed" ? "text-destructive" : "text-foreground"}>
+                  {threadRelationshipStatusLabel(task.status, m)}
+                </span>
+                {child && (
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Open ${{ name }}`}
+                    {...trigger((intent) => onOpenWorker(child, intent))}
+                  >
+                    <ArrowRightIcon aria-hidden />
+                  </Button>
+                )}
+              </div>
+              {helper ? (
+                <p>
+                  {gt`Requested`}: {helper.role} ·{" "}
+                  {helper.target ? hiveTarget(helper.target) : gt`Auto`}
+                </p>
+              ) : (
+                <p>{gt`No matching request ID`}</p>
+              )}
+              {task.modelSelection && (
+                <p>
+                  {gt`Selected`}: {hiveTarget(task.modelSelection)}
+                </p>
+              )}
+              <p>
+                {gt`Provider`}: {task.providerInstanceId} · {gt`Reported model`}:{" "}
+                {model ?? gt`Unknown`}
+                {" · "}
+                {gt`Effort`}: {worker?.executedEffort ?? gt`Unknown`}
+              </p>
+              {usage && usage.usageStatus !== "unavailable" ? (
+                <p className="tabular-nums">
+                  {gt`Tokens`}: {usage.inputTokens?.toLocaleString() ?? gt`Unknown`} {gt`in`} /{" "}
+                  {usage.outputTokens?.toLocaleString() ?? gt`Unknown`} {gt`out`}
+                  {usage.usageStatus === "partial" && <> · {gt`Partial`}</>}
+                </p>
+              ) : task.workflow?.totalTokens !== undefined ? (
+                <p className="tabular-nums">
+                  {gt`Tokens`}: {task.workflow.totalTokens.toLocaleString()}
+                </p>
+              ) : (
+                <p>{gt`Token usage unavailable`}</p>
+              )}
+              {task.progress?.trim() && (
+                <p>
+                  {gt`Last update`}: {task.progress}
+                </p>
+              )}
+              <TeamReport row={row} environmentId={environmentId} compare={compare} />
+            </article>
+          );
+        })}
+        {missing.map((helper) => (
+          <article key={helper.id} className={styles.teamRow}>
+            <h3 className="text-sm font-semibold text-foreground">{helper.role}</h3>
+            <p>
+              {gt`Requested`}: {helper.target ? hiveTarget(helper.target) : gt`Auto`}
+            </p>
+            {helper.instructions && <p>{helper.instructions}</p>}
+            <p>{gt`Not observed in this turn`}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function TeamReport({
+  row: { task, item, helper },
+  environmentId,
+  compare,
+}: {
+  row: TeamRow;
+  environmentId: EnvironmentId;
+  compare: boolean;
+}) {
+  const gt = useGT();
+  const [showAssignment, setShowAssignment] = useState(false);
+  const [showResult, setShowResult] = useState(compare);
+  // The parent already carries the server-selected child report. Read only a
+  // compacted item's detail, never subscribe to every child transcript.
+  const detail = useTurnItemDetail(
+    item && ((showAssignment && task.promptOmitted) || (showResult && task.resultOmitted))
+      ? {
+          environmentId,
+          threadId: task.threadId,
+          itemId: item.id,
+          revision: turnItemDetailRevision(item),
+        }
+      : null,
+  );
+  const full = detail.data?.item;
+  const body = full?.type === "subagent" && full.subagentId === task.id ? full : task;
+  const result = body.resultOmitted ? null : body.result?.trim();
+  return (
+    <>
+      <details onToggle={(event) => setShowAssignment(event.currentTarget.open)}>
+        <summary className="cursor-pointer py-1 text-foreground">{gt`Assignment`}</summary>
+        {helper?.instructions && (
+          <p>
+            {gt`Requested`}: {helper.instructions}
+          </p>
+        )}
+        <p className="whitespace-pre-wrap">
+          {gt`Assigned`}: {body.promptOmitted ? gt`Unavailable` : body.prompt.trim() || gt`Unknown`}
+        </p>
+      </details>
+      {(result || body.resultOmitted) && isSettledStatus(task.status) ? (
+        <details
+          open={showResult}
+          onToggle={(event) => setShowResult(event.currentTarget.open)}
+          className="text-foreground"
+        >
+          <summary className="cursor-pointer py-1 font-medium">
+            {task.status === "completed" ? gt`Result` : gt`Final update`}
+          </summary>
+          {showResult && (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed">
+              {result ?? (detail.isPending ? gt`Loading result` : gt`No result available`)}
+            </p>
+          )}
+        </details>
+      ) : compare ? (
+        <p>{gt`No result available`}</p>
+      ) : null}
+      {detail.error != null && <p role="alert">{gt`Could not load task details.`}</p>}
+    </>
   );
 }
 

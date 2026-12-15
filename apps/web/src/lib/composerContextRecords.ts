@@ -639,6 +639,7 @@ export function attachmentContextRecord(
 }
 
 export function buildMessageContext(input: {
+  team?: import("@t3tools/contracts").SwarmTeam;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
@@ -665,6 +666,7 @@ export function buildMessageContext(input: {
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
+  if (input.team) return { version: 1, records, team: input.team };
   return records.length === 0 ? undefined : { version: 1, records };
 }
 

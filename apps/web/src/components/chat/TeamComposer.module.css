@@ -1,0 +1,314 @@
+.team-launch,
+.team-row,
+.team-wrap,
+.team-tabs,
+.team-section summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.team-launch {
+  gap: 0;
+  flex: none;
+}
+.team-launch > button:last-of-type {
+  padding-inline: 4px;
+}
+.team-launch button[aria-pressed="true"] span {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+[data-swarm-panel][data-slot="dialog-popup"] {
+  --edge: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --wash: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --sheet: color-mix(in srgb, var(--background) 68%, transparent);
+  --inset: clamp(12px, 4vw, 22px);
+  width: min(530px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: min(820px, calc(100dvh - 64px));
+  border-radius: 24px;
+  overflow: hidden;
+  background:
+    linear-gradient(135deg, var(--sheet), transparent 56%),
+    color-mix(in srgb, var(--popover) 91%, transparent);
+  backdrop-filter: blur(26px) saturate(1.25);
+  box-shadow:
+    inset 0 1px 0 #ffffff30,
+    0 18px 64px #0003;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+[data-swarm-panel] :is(header, footer) {
+  padding: 14px var(--inset);
+  flex: none;
+}
+[data-swarm-panel] header {
+  gap: 10px;
+}
+[data-swarm-panel] header h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+[data-swarm-panel] footer {
+  border-top: 1px solid var(--edge);
+  background: var(--sheet);
+}
+[data-swarm-panel] small,
+.team-section summary span,
+.team-scale {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+[data-swarm-panel] b {
+  font-weight: 600;
+}
+[data-swarm-panel] p {
+  white-space: pre-wrap;
+}
+.team-orbit {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(120deg, #f6c45c44, #70d5ec42, #b19cff55);
+  box-shadow: 0 1px 4px #0001;
+}
+.team-stack,
+.team-effort {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 9px;
+}
+[data-swarm-panel] .team-scroll,
+.team-results,
+.team-effort {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.team-scroll {
+  min-height: 0;
+  padding: 3px var(--inset) 18px;
+  gap: 13px;
+}
+.team-wrap {
+  flex-wrap: wrap;
+}
+.team-end,
+.team-section summary span {
+  margin-inline-start: auto;
+}
+.team-results {
+  max-height: 160px;
+}
+.team-effort {
+  padding: 12px;
+  font-size: 13px;
+}
+[data-swarm-panel] button:not(.team-model),
+.team-effort button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 8px;
+  gap: 6px;
+  border-radius: 9px;
+  cursor: pointer;
+  font-weight: 500;
+  transition:
+    background 0.13s,
+    box-shadow 0.13s;
+}
+[data-swarm-panel] :is(button:not(.team-model), summary, .team-alert, .team-orbit) > svg,
+.team-effort svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+[data-swarm-panel] button:not(.team-model):hover:enabled,
+.team-effort button:hover,
+[data-swarm-panel] .team-helper,
+.team-tabs,
+[data-swarm-panel] header button {
+  background: var(--wash, var(--accent));
+}
+[data-swarm-panel] button:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+[data-swarm-panel] :is(button, summary, input, textarea):focus-visible,
+.team-effort button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+[data-swarm-panel] button[aria-pressed="true"]:not(.team-model),
+.team-effort button[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow:
+    0 1px 4px #0002,
+    inset 0 0 0 1px var(--edge, var(--border));
+}
+[data-swarm-panel] button.team-primary:not(.team-model) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 24px;
+  padding: 10px 16px;
+}
+[data-swarm-panel] button.team-primary:not(.team-model):hover:enabled {
+  background: var(--primary);
+  filter: brightness(0.94);
+}
+.team-tabs {
+  padding: 4px;
+  border-radius: 14px;
+  gap: 2px;
+}
+.team-tabs button {
+  flex: 1;
+  min-width: 0;
+}
+.team-card,
+.team-task,
+.team-helper {
+  border: 1px solid var(--edge);
+  border-radius: 15px;
+  padding: 11px;
+}
+.team-card,
+.team-task {
+  background: var(--sheet);
+}
+.team-task {
+  border-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+  box-shadow: 0 2px 6px #0001;
+}
+.team-task:focus-within {
+  border-color: var(--ring);
+}
+[data-swarm-panel] :is(input:not([type="range"]), textarea) {
+  width: 100%;
+  min-width: 0;
+  background: var(--background);
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  resize: vertical;
+}
+[data-swarm-panel] .team-task textarea {
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 15px;
+  padding: 4px;
+}
+[data-swarm-panel] input[type="range"] {
+  width: 100%;
+  accent-color: var(--foreground);
+  cursor: pointer;
+}
+.team-scale {
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.team-sources {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.team-sources button:not(.team-model) {
+  position: relative;
+  flex-direction: column;
+  min-height: 60px;
+  font-size: 12px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.team-sources button svg + svg {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+}
+.team-card:has(> .team-section) {
+  padding-block: 2px;
+}
+.team-section + .team-section {
+  border-top: 1px solid var(--edge);
+}
+.team-section summary {
+  cursor: pointer;
+  list-style: none;
+  min-height: 41px;
+  gap: 8px;
+}
+.team-section summary::-webkit-details-marker {
+  display: none;
+}
+.team-section[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.team-section > div {
+  padding: 4px 0 12px;
+}
+.team-model {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  justify-content: start;
+}
+[data-swarm-panel] .team-helper button:not(.team-model) {
+  padding-inline: 5px;
+}
+.team-alert {
+  color: var(--destructive);
+  padding: 8px var(--inset);
+  max-height: 18dvh;
+  overflow: auto;
+}
+@media (max-width: 490px) {
+  [data-swarm-panel][data-slot="dialog-popup"] {
+    font-size: 12px;
+    border-radius: 18px;
+  }
+  [data-swarm-panel] .team-tabs button,
+  [data-swarm-panel] .team-scale button {
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 2px;
+  }
+  .team-sources {
+    gap: 3px;
+  }
+  [data-swarm-panel] .team-sources button:not(.team-model) {
+    padding-inline: 1px;
+    font-size: clamp(9px, 2.7vw, 12px);
+  }
+  .team-helper .team-row:first-child {
+    flex-wrap: wrap;
+  }
+  .team-helper input {
+    flex: 1 1 100px;
+  }
+  [data-swarm-panel] .team-row {
+    gap: 3px;
+  }
+  [data-swarm-panel] button:not(.team-model) {
+    padding-inline: 5px;
+  }
+}
+@media (pointer: coarse) {
+  [data-swarm-panel] button:not(.team-model),
+  .team-section summary,
+  .team-effort button {
+    min-height: 44px;
+  }
+  [data-swarm-panel] :is(input, textarea) {
+    font-size: 16px;
+  }
+}

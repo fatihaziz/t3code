@@ -114,6 +114,11 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** Move a configured request before navigation; never overwrite an occupied draft. */
+      moveRequest?: {
+        from: import("../composerDraftStore").ComposerThreadTarget;
+        lead: import("@t3tools/contracts").ModelSelection;
+      };
       /**
        * Opens the project's draft for this thread group, which joins the group when sent. It is
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
@@ -140,6 +145,18 @@ export function createNewThreadHandler(router: AnyRouter) {
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
+      if (options?.moveRequest) {
+        const { from, lead } = options.moveRequest;
+        const store = useComposerDraftStore.getState();
+        if (
+          store.getDraftSession(draftId)?.environmentId !== projectRef.environmentId ||
+          composerDraftHasUserContent(store.getComposerDraft(draftId))
+        )
+          return;
+        store.moveComposerContent(from, draftId);
+        setModelSelection(draftId, lead, { replaceOptions: true, explicit: true });
+        return;
+      }
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
@@ -290,6 +307,8 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
     const emptyStoredDraftThread =
       reusableStoredDraftThread &&
+      (!options?.moveRequest ||
+        reusableStoredDraftThread.environmentId === projectRef.environmentId) &&
       !composerDraftHasUserContent(getComposerDraft(reusableStoredDraftThread.draftId))
         ? reusableStoredDraftThread
         : null;

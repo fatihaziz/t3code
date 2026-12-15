@@ -11,6 +11,7 @@ import {
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
   ResponseContextRecord,
+  SwarmTeam,
   ElementContextDetails,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -369,7 +370,9 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
+const isSwarmTeam = Schema.is(SwarmTeam);
 const PersistedComposerThreadDraftState = Schema.Struct({
+  team: Schema.optionalKey(SwarmTeam),
   prompt: Schema.String,
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
@@ -512,6 +515,7 @@ export interface ComposerThreadDraftState {
   environmentContexts: EnvironmentContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
+  team?: SwarmTeam | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
@@ -535,7 +539,8 @@ export function composerDraftHasUserContent(
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
-    draft.replyTo !== null
+    draft.replyTo !== null ||
+    draft.team != null
   );
 }
 
@@ -782,6 +787,7 @@ interface ComposerDraftStoreState {
   ) => void;
   removePreviewAnnotation: (threadRef: ComposerThreadTarget, annotationId: string) => void;
   setReplyTo: (threadRef: ComposerThreadTarget, response: ResponseContextRecord | null) => void;
+  setTeam: (threadRef: ComposerThreadTarget, team: SwarmTeam | null) => void;
   addReviewComment: (
     threadRef: ComposerThreadTarget,
     comment: ReviewCommentContext,
@@ -978,6 +984,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     threadContexts: EMPTY_THREAD_CONTEXTS,
     environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
     replyTo: null,
+    team: null,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
     runtimeMode: null,
@@ -1092,6 +1099,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
     draft.replyTo === null &&
+    draft.team == null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
@@ -2251,6 +2259,7 @@ function normalizePersistedDraftsByThreadId(
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
       : [];
     const replyTo = isResponseContextRecord(draftCandidate.replyTo) ? draftCandidate.replyTo : null;
+    const team = isSwarmTeam(draftCandidate.team) ? draftCandidate.team : null;
     const legacyElements =
       "elementContexts" in draftValue && Array.isArray(draftValue.elementContexts)
         ? draftValue.elementContexts
@@ -2366,6 +2375,7 @@ function normalizePersistedDraftsByThreadId(
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
       replyTo === null &&
+      team === null &&
       !hasModelData &&
       !runtimeMode &&
       !interactionMode
@@ -2394,6 +2404,7 @@ function normalizePersistedDraftsByThreadId(
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
+      ...(team ? { team: team as DeepMutable<SwarmTeam> } : {}),
       ...(hasModelData
         ? {
             modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
@@ -2419,7 +2430,8 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.reviewComments?.length ?? 0) > 0 ||
     (draft.threadContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
-    draft.replyTo !== undefined
+    draft.replyTo !== undefined ||
+    draft.team !== undefined
   );
 }
 
@@ -2521,6 +2533,7 @@ export function partializeComposerDraftStoreState(
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
       draft.replyTo === null &&
+      draft.team == null &&
       !hasModelData &&
       draft.runtimeMode === null &&
       draft.interactionMode === null
@@ -2582,6 +2595,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
         : {}),
+      ...(draft.team ? { team: draft.team as DeepMutable<SwarmTeam> } : {}),
       ...(hasModelData
         ? {
             modelSelectionByProvider: compactModelSelectionByProvider(
@@ -2873,6 +2887,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
+    team: persistedDraft.team ?? null,
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
@@ -4279,6 +4294,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setTeam: (threadRef, team) => {
+          const key = resolveComposerDraftKey(get(), threadRef);
+          if (!key) return;
+          set((state) => {
+            const draft = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
+            if (draft.team === team) return state;
+            const next = { ...draft, team };
+            const draftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(next)) delete draftsByThreadKey[key];
+            else draftsByThreadKey[key] = next;
+            return { draftsByThreadKey };
           });
         },
         setReplyTo: (threadRef, response) => {

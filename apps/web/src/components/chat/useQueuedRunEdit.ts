@@ -105,6 +105,7 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 });
 
 interface QueuedRunEditContent {
+  readonly team?: import("@t3tools/contracts").SwarmTeam;
   readonly modelSelection: ModelSelection;
   readonly prompt: string;
   readonly images: ReadonlyArray<ComposerImageAttachment>;
@@ -200,6 +201,7 @@ async function submitQueuedRunEdit(input: {
           attachments: uploads,
           context: {
             version: 1,
+            ...(content.team ? { team: content.team } : {}),
             records: [
               ...new Map(
                 [...keptRecords, ...newRecords].map(
@@ -334,6 +336,7 @@ export function useQueuedRunEdit(input: {
     store.clearComposerContent(target);
     store.clearDraftThread(target);
     store.setPrompt(target, text);
+    if (context?.team) store.setTeam(target, context.team);
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection

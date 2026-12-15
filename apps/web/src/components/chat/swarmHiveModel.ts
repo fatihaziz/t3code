@@ -1,5 +1,13 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { OrchestrationV2Subagent, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  OrchestrationV2Subagent,
+  ProviderThreadId,
+  RunId,
+  SwarmTeam,
+  ThreadId,
+} from "@t3tools/contracts";
+import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 
 type Status = OrchestrationV2Subagent["status"];
@@ -8,6 +16,62 @@ type Swarm = NonNullable<OrchestrationV2Subagent["swarm"]>;
 type Agent = Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "driver" | "origin" | "swarm"> &
   Partial<Pick<OrchestrationV2Subagent, "title" | "progress">>;
 export type HiveGroup = (Agent & { childThreadId: ThreadId; swarm: Swarm })[];
+
+export function hiveTarget(selection: ModelSelection) {
+  const effort = ["reasoningEffort", "effort", "thinking", "variant"]
+    .map((key) => getModelSelectionStringOptionValue(selection, key))
+    .find(Boolean);
+  return [selection.instanceId, selection.model, effort].filter(Boolean).join(" · ");
+}
+
+// IdAllocator wraps the MCP command in encodeURIComponent. The namespace and
+// request key are already encoded inside it. Never join by title or position.
+function hiveRequestKey(taskId: string) {
+  const prefix = "node:delegated-task:";
+  if (!taskId.startsWith(prefix)) return;
+  try {
+    const command = decodeURIComponent(taskId.slice(prefix.length));
+    const match = /^command:mcp:[^:]+:(?:delegate-task|remote-delegate):([^:]+)$/.exec(command);
+    return match?.[1] ? decodeURIComponent(match[1]) : undefined;
+  } catch {
+    return;
+  }
+}
+
+export function hiveTeamRows(
+  team: SwarmTeam,
+  runId: RunId,
+  projection: ThreadStructure,
+  tasks: readonly OrchestrationV2Subagent[],
+) {
+  const workers = new Map(
+    projection.thread.workflowState?.workers
+      .filter((worker) => worker.ownerRunId === runId)
+      .map((worker) => [worker.workerId, worker]),
+  );
+  const items = new Map(
+    projection.turnItems.flatMap((item) =>
+      item.type === "subagent" && item.runId === runId ? [[item.subagentId, item] as const] : [],
+    ),
+  );
+  const byKey = new Map(team.helpers.map((helper) => [helper.id, helper]));
+  const observed = tasks
+    .filter((task) => task.runId === runId)
+    .map((task) => {
+      const key = task.origin === "app_owned" ? hiveRequestKey(task.id) : undefined;
+      return {
+        task,
+        worker: workers.get(task.id),
+        item: items.get(task.id),
+        helper: key ? byKey.get(key) : undefined,
+      };
+    });
+  const matched = new Set(observed.map((row) => row.helper?.id));
+  return {
+    observed,
+    missing: team.helpers.filter((helper) => !matched.has(helper.id)),
+  };
+}
 
 export interface HiveMember {
   id: string;

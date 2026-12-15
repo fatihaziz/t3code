@@ -547,6 +547,43 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("retains independent helper pins across reload and clears team without losing the task", () => {
+    const store = useComposerDraftStore.getState();
+    const team = {
+      mode: "swarm",
+      kind: "code",
+      autoSize: false,
+      synthesis: true,
+      evaluation: "lead",
+      pool: [],
+      skills: [],
+      sources: ["Files"],
+      helpers: [
+        {
+          id: "cdf41b11-1298-4984-844d-0488dc913abb",
+          role: "Review",
+          instructions: "Check regressions",
+          target: createModelSelection(CODEX_INSTANCE, "example", [
+            { id: "reasoningEffort", value: "high" },
+          ]),
+        },
+      ],
+    } as const;
+    store.setPrompt(threadRef, "Review this");
+    store.setTeam(threadRef, team);
+    const reload = () =>
+      useComposerDraftStore.persist.getOptions().merge!(
+        JSON.parse(
+          JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+        ),
+        useComposerDraftStore.getInitialState(),
+      ).draftsByThreadKey[scopedThreadKey(threadRef)];
+    expect(reload()?.team).toEqual(team);
+    store.setTeam(threadRef, null);
+    expect(reload()?.team).toBeNull();
+    expect(reload()?.prompt).toBe("Review this");
+  });
+
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
     const terminal = {
       ...makeTerminalContext({ id: "checkout-console" }),

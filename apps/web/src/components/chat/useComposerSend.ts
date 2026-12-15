@@ -186,6 +186,7 @@ import type { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
+import { teamForSend } from "./teamDraft";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
@@ -658,6 +659,31 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return true;
     };
+    const draftTeam = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.team;
+    if (
+      draftTeam &&
+      (sideChatCommand ||
+        directAnnotation ||
+        sendCtx?.multipleModelSelections ||
+        pendingApprovalsRef.current.length > 0)
+    ) {
+      notifyDirectAnnotationAttached();
+      setThreadError(
+        activeThread.id,
+        m(
+          msg("Finish the pending request or clear team setup before using a different send mode."),
+        ),
+      );
+      return;
+    }
+    if (
+      draftTeam &&
+      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+        .swarmTeam !== true
+    ) {
+      setThreadError(activeThread.id, m(msg("Update this server before sending a team request.")));
+      return;
+    }
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
@@ -864,6 +890,22 @@ export function useComposerSend(input: ComposerSendInput) {
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     const taskCommand =
       !directAnnotation && !approvalFeedbackTarget ? parseComposerTaskCommand(draftPrompt) : null;
+    if (
+      draftTeam &&
+      (!draftPrompt.trim() ||
+        (draftPrompt.trimStart().startsWith("/") &&
+          !(
+            taskCommand?.name === "swarm" &&
+            draftTeam.mode === "swarm" &&
+            taskCommand.task.trim()
+          )))
+    ) {
+      setThreadError(
+        activeThread.id,
+        m(msg("Enter a task without a slash command or clear team setup.")),
+      );
+      return;
+    }
     const localCommand =
       taskCommand &&
       !nativeTaskCommand(taskCommand.name, sendCtx.planModeAvailable, sendCtx.providerSlashCommands)
@@ -906,11 +948,17 @@ export function useComposerSend(input: ComposerSendInput) {
       // in place instead of dispatching a new turn.
       await queuedRunEdit.saveEdit(
         {
+          ...(draftTeam ? { team: draftTeam } : {}),
           modelSelection: ctxSelectedModelSelection,
           prompt:
-            localCommand && localCommand.name !== "plan"
-              ? withReplyReference(delegationPrompt(localCommand.name, localCommand.task), replyTo)
-              : promptForSend,
+            draftTeam && taskCommand
+              ? withReplyReference(taskCommand.task, replyTo)
+              : localCommand && localCommand.name !== "plan"
+                ? withReplyReference(
+                    delegationPrompt(localCommand.name, localCommand.task),
+                    replyTo,
+                  )
+                : promptForSend,
           images: composerImages,
           files: composerFiles,
           terminalContexts: composerTerminalContexts,
@@ -1051,7 +1099,9 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    const team = draftTeam ? teamForSend(draftTeam) : undefined;
     const sendSnapshot = snapshotComposerSend({
+      ...(draftTeam ? { team: draftTeam } : {}),
       prompt: promptForSend,
       images: composerImages,
       files: composerFiles,
@@ -1074,14 +1124,17 @@ export function useComposerSend(input: ComposerSendInput) {
     } = sendSnapshot;
     // Expand only the outgoing text. A failed send restores the typed command and its chips.
     const commandToSend = localCommand && parseComposerTaskCommand(sendSnapshot.draftText);
-    const messageTextForSend = commandToSend
-      ? withReplyReference(
-          commandToSend.name === "plan"
-            ? commandToSend.task
-            : delegationPrompt(commandToSend.name, commandToSend.task),
-          replyTo,
-        )
-      : sendSnapshot.messageText;
+    const messageTextForSend =
+      team && taskCommand
+        ? withReplyReference(taskCommand.task, replyTo)
+        : commandToSend
+          ? withReplyReference(
+              commandToSend.name === "plan"
+                ? commandToSend.task
+                : delegationPrompt(commandToSend.name, commandToSend.task),
+              replyTo,
+            )
+          : sendSnapshot.messageText;
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
     let projectIsGitRepo = knownIsGitRepo;
@@ -1145,7 +1198,7 @@ export function useComposerSend(input: ComposerSendInput) {
       phase,
       dispatchMode:
         phase === "running" &&
-        interactionMode !== activeThread.interactionMode &&
+        (team !== undefined || interactionMode !== activeThread.interactionMode) &&
         (dispatchMode === "steer" || dispatchMode === "auto")
           ? "queue"
           : dispatchMode,
@@ -1209,6 +1262,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
       buildMessageContext({
+        ...(team ? { team } : {}),
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
@@ -1425,7 +1479,12 @@ export function useComposerSend(input: ComposerSendInput) {
             sameIds(attachmentIds, attachmentIdsBeforeAnnotation));
         // The reply is not in the prompt, so cancelling or changing it is checked on its own.
         const liveReply = liveDraft?.replyTo ?? null;
-        return !promptUnchanged || !attachmentsUnchanged || liveReply !== replyTo;
+        return (
+          !promptUnchanged ||
+          !attachmentsUnchanged ||
+          liveReply !== replyTo ||
+          liveDraft?.team !== draftTeam
+        );
       };
       const draftBeforeDecline = useComposerDraftStore
         .getState()

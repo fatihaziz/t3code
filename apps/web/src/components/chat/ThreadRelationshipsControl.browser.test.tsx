@@ -267,7 +267,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   await using hive = await render(
     <SwarmHive threadRef={scopeThreadRef(environmentId, projection.thread.id)} />,
   );
-  await hive.getByRole("button", { name: "Swarm", exact: true }).click();
+  await hive.getByRole("button", { name: "Hive", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Swarm" })
     .getByRole("button", { name: "Idle child", exact: true })

@@ -71,7 +71,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeThreadRef,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { TeamComposer } from "./TeamComposer";
+import { teamSources } from "./teamDraft";
+import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
@@ -144,7 +152,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
-import { offersPlanMode } from "./composerTaskCommand";
+import { offersPlanMode, parseComposerTaskCommand } from "./composerTaskCommand";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -841,6 +849,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
+  const openTeamDraft = useNewThreadHandler();
   const composerDraftTargetKeyRef = useRef("");
   const committedComposerDraftTargetRef = useRef(composerDraftTarget);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
@@ -4205,7 +4214,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           isEditingQueuedMessage
         )
           return false;
-        if (/^\/swarm(?:\s|$)/.test(promptRef.current)) {
+        if (
+          composerDraft.team?.mode === "swarm" ||
+          parseComposerTaskCommand(promptRef.current)?.name === "swarm"
+        ) {
           composerEditorRef.current?.focusAtEnd();
           return true;
         }
@@ -4469,6 +4481,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       gt,
       addComposerFoldersStable,
       canInsertComposerText,
+      composerDraft.team,
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,
@@ -5058,7 +5071,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton || props.hiveControl ? (
+                {composerAttachButton || props.hiveControl || activeProjectId ? (
                   <div
                     className={cn(
                       "me-2 flex shrink-0 items-center gap-0.5",
@@ -5067,6 +5080,66 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerAttachButton}
                     {props.hiveControl}
+                    {activeProjectId && !pendingUserInputs.length && !isEditingQueuedMessage && (
+                      <TeamComposer
+                        key={composerDraftTargetKey}
+                        value={
+                          composerDraft.team ? { ...composerDraft.team, context: "current" } : null
+                        }
+                        scopeKey={composerDraftTargetKey}
+                        prompt={prompt}
+                        disabled={
+                          !canInsertComposerText ||
+                          isSendBusy ||
+                          !canOperateThread ||
+                          pendingApprovals.length > 0 ||
+                          multipleModelSelections !== null
+                        }
+                        lead={selectedModelSelection}
+                        picker={{
+                          environmentId,
+                          workspaceCwd: gitCwd,
+                          instanceEntries: providerInstanceEntries,
+                          modelOptionsByInstance,
+                          lockedProvider,
+                          lockedContinuationGroupKey,
+                        }}
+                        skills={selectedProviderSkills
+                          .filter((skill) => skill.enabled && skill.userInvocable !== false)
+                          .map((skill) => skill.name)}
+                        sources={teamSources(settings, activeProjectId, selectedProviderStatus)}
+                        maxHelpers={20}
+                        onChange={(next, task, lead) => {
+                          cancelHeldSend();
+                          if (task !== undefined && task !== promptRef.current)
+                            applyPromptReplacementStable(0, promptRef.current.length, task);
+                          const store = useComposerDraftStore.getState();
+                          if (!next) {
+                            store.setTeam(composerDraftTarget, null);
+                            return;
+                          }
+                          const { context, ...team } = next;
+                          store.setTeam(composerDraftTarget, team);
+                          if (context === "new" && lead && routeKind !== "draft") {
+                            void openTeamDraft(scopeProjectRef(environmentId, activeProjectId), {
+                              moveRequest: { from: composerDraftTarget, lead },
+                            });
+                          } else if (lead && lead !== selectedModelSelection) {
+                            const descriptor = providerInstanceEntries
+                              .find((entry) => entry.instanceId === lead.instanceId)
+                              ?.models.find((model) => model.slug === lead.model)
+                              ?.capabilities?.optionDescriptors?.find(isReasoningControl);
+                            const effort = lead.options?.find(
+                              (option) => option.id === descriptor?.id,
+                            );
+                            onProviderModelSelect(lead.instanceId, lead.model, {
+                              ...(effort ? { effort } : {}),
+                              focusComposer: false,
+                            });
+                          }
+                        }}
+                      />
+                    )}
                   </div>
                 ) : null}
                 <div

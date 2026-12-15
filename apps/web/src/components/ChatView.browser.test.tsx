@@ -980,6 +980,97 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   });
 });
 
+it.each([390, 920])("binds a helper effort without changing the lead at %i px", async (width) => {
+  await using stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(width, 844);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = threadWithHistory("team-pin-" + width, 0);
+  const provider = {
+    ...CODEX_PROVIDER,
+    models: CODEX_PROVIDER.models.map((model) => ({
+      ...model,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            role: "reasoning",
+            type: "select",
+            label: "Reasoning",
+            options: [
+              { id: "medium", label: "Medium", isDefault: true },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      },
+    })),
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [provider],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await insertText("Inspect this change");
+  await page.getByRole("button", { name: "Configure swarm" }).click();
+  const panel = page.getByRole("dialog", { name: "Swarm composer" });
+  await panel.getByRole("button", { name: "Compare", exact: true }).click();
+  await panel.getByText("Assignments", { exact: true }).click();
+  await panel.getByRole("button", { name: "Choose helper model" }).first().click();
+  const row = page.getByRole("option", { name: /GPT-5\.5/ }).first();
+  await row.hover();
+  await row.getByRole("button", { name: "Reasoning: High" }).click();
+  await expect.element(page.getByPlaceholder("Search models...")).not.toBeInTheDocument();
+  await page.screenshot({ path: `__screenshots__/team-pinned-${width}.png` });
+  await panel.getByRole("button", { name: "Review request" }).click();
+  await page.getByRole("button", { name: "Apply to draft" }).click();
+  expect(
+    dispatchedCommands().some(
+      (c) => c.type === "message.dispatch" || c.type === "thread.model-selection.set",
+    ),
+  ).toBe(false);
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "Inspect this change",
+        modelSelection: expect.objectContaining({ model: "gpt-5.4" }),
+        context: expect.objectContaining({
+          team: expect.objectContaining({
+            mode: "compare",
+            helpers: [
+              expect.objectContaining({
+                target: {
+                  instanceId: "codex",
+                  model: "gpt-5.5",
+                  options: [{ id: "reasoningEffort", value: "high" }],
+                },
+              }),
+              expect.not.objectContaining({ target: expect.anything() }),
+            ],
+          }),
+        }),
+      }),
+    ),
+  );
+});
+
 it.each([390, 920])("keeps workflow and Swarm on drafts and threads at %i px", async (width) => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
@@ -1021,7 +1112,22 @@ it.each([390, 920])("keeps workflow and Swarm on drafts and threads at %i px", a
     };
   };
   const height = await checkBar("draft");
-  const hive = page.getByRole("button", { name: "Swarm", exact: true });
+  const hive = page.getByRole("button", { name: "Hive", exact: true });
+  await page.getByRole("button", { name: "Use automatic swarm" }).click();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.team?.autoSize).toBe(true);
+  await page.getByRole("button", { name: "Configure swarm" }).click();
+  const panel = page.getByRole("dialog", { name: "Swarm composer" });
+  await expect.element(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Compare", exact: true }).click();
+  await panel.getByText("Assignments", { exact: true }).click();
+  await expect.element(panel.getByRole("button", { name: "Choose helper model" })).toHaveLength(2);
+  expect(panel.element().scrollWidth).toBeLessThanOrEqual(panel.element().clientWidth + 1);
+  await page.screenshot({ path: `__screenshots__/team-compare-${width}.png` });
+  await panel.getByRole("button", { name: "Review request" }).click();
+  await page.getByRole("button", { name: "Apply to draft" }).click();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.team?.mode).toBe("compare");
+  await page.getByRole("button", { name: "Remove team from draft" }).click();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.team ?? null).toBeNull();
   await hive.click();
   const start = page.getByRole("button", { name: /Start.*\/swarm/ });
   await expect.element(start).toBeEnabled();

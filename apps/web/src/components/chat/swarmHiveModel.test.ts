@@ -2,13 +2,78 @@ import {
   NodeId,
   ProviderDriverKind,
   ProviderThreadId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
-import { hiveEvents, hiveFrame, swarmGroups, verifier, workerHiveEvents } from "./swarmHiveModel";
+import {
+  hiveEvents,
+  hiveFrame,
+  hiveTeamRows,
+  swarmGroups,
+  verifier,
+  workerHiveEvents,
+} from "./swarmHiveModel";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
+
+it("joins by run and request key, never by title or requested model", () => {
+  const projection = makeThreadProjectionFixture();
+  const runId = RunId.make("run");
+  const helper = {
+    id: "cdf41b11-1298-4984-844d-0488dc913abb",
+    role: "Review",
+    instructions: "",
+    target: projection.thread.modelSelection,
+  };
+  const task = {
+    id: NodeId.make(
+      "node:delegated-task:" + encodeURIComponent("command:mcp:session:delegate-task:" + helper.id),
+    ),
+    threadId: projection.thread.id,
+    runId,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: projection.thread.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make("child"),
+    nativeTaskRef: null,
+    prompt: "Review",
+    title: "Review",
+    model: null,
+    status: "cancelled",
+    result: null,
+    startedAt: null,
+    completedAt: projection.thread.updatedAt,
+    updatedAt: projection.thread.updatedAt,
+  } as const;
+  const other = { ...helper, id: "eef41b11-1298-4984-844d-0488dc913abb" };
+  const rows = hiveTeamRows(
+    {
+      mode: "compare",
+      kind: "research",
+      helpers: [other, helper],
+      autoSize: false,
+      synthesis: false,
+      sources: [],
+      skills: [],
+      pool: [],
+      evaluation: "none",
+    },
+    runId,
+    projection,
+    [{ ...task, runId: RunId.make("old") }, task],
+  );
+  expect(rows.missing).toEqual([other]);
+  expect(rows.observed).toHaveLength(1);
+  expect(rows.observed[0]?.helper).toBe(helper);
+  expect(rows.observed[0]?.worker).toBeUndefined();
+  expect(rows.observed[0]?.task.status).toBe("cancelled");
+});
 
 it("keeps delegate reports attributed without turning prompts, titles or status into posts", () => {
   const agent = {
