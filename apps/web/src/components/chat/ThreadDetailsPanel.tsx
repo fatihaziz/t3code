@@ -195,6 +195,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             {...props}
             open={open}
             visible={visible}
+            allowLocalCodex={allowLocalCodex}
             offersGit={offersGit && folderIsRepo}
           />
           {!open &&

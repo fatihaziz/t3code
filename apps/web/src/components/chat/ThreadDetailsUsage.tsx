@@ -28,7 +28,7 @@ import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react";
-import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
+import { ChevronDownIcon, GaugeIcon, TimerResetIcon, TrendingUpIcon } from "lucide-react";
 import {
   Fragment,
   useEffect,
@@ -111,6 +111,117 @@ function limitTone(left: number, ahead: boolean): UsageTone {
 
 function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
+}
+
+export function ThreadStatusLimits({
+  usage: { providerInstanceId, model, providers, sources },
+  allowLocalCodex,
+  onShow,
+}: {
+  usage: ThreadDetailsUsageInput;
+  allowLocalCodex: boolean;
+  onShow: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  if (!provider?.enabled) return null;
+  const resolved =
+    provider.usageLimits && !provider.usageLimits.needsUsageAccess
+      ? resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now)
+      : null;
+  const slug =
+    model && provider.driver === "antigravity"
+      ? (provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model)
+      : model;
+  const family =
+    provider.driver === "antigravity" ? slug?.match(/^(gemini|claude|gpt)-/)?.[1] : undefined;
+  const cli =
+    allowLocalCodex && provider.driver === "codex" && usesChatGptSharing(provider)
+      ? sources.find((source) => source.kind === "codexCli" && !source.error)
+      : undefined;
+  const matches = (window: ServerProviderUsageWindow) =>
+    (!family ||
+      !/^(gemini|3p)-/.test(window.id) ||
+      window.id.startsWith(family === "gemini" ? "gemini-" : "3p-")) &&
+    (!window.modelIds || (slug !== null && window.modelIds.includes(slug))) &&
+    (!window.providerIds ||
+      (model !== null && window.providerIds.includes(model.split("/")[0] ?? ""))) &&
+    (!window.resetsAt || Date.parse(window.resetsAt) > now);
+  let windows: readonly (ServerProviderUsageWindow | LimitPoolWindow)[] =
+    resolved?.kind === "pool"
+      ? resolved.windows.filter((window) =>
+          window.members.every((member) => matches(member.window)),
+        )
+      : resolved && !limitsNotice(resolved.limits)
+        ? resolved.limits.windows.filter(matches)
+        : [];
+  let sourceLabel: string | undefined;
+  if (!windows.length && !provider.usageLimits?.needsUsageAccess) {
+    const http = resolveThreadHttpQuotas(
+      providerInstanceId,
+      sources.filter((source) => !source.error),
+    ).find(({ window }) => matches(window));
+    if (http) {
+      sourceLabel = http.accountLabel;
+      windows = [http.window];
+    } else if (cli?.quotaAccounts?.length === 1) {
+      sourceLabel = cli.label;
+      windows = cli.quotaAccounts[0]?.windows.filter(matches) ?? [];
+    }
+  }
+  return (
+    <button
+      type="button"
+      data-thread-status-item="limits"
+      aria-haspopup="dialog"
+      onClick={onShow}
+      className="inline-flex max-w-[calc(100cqw-4rem)] overflow-hidden @md/status-bar:max-w-[66cqw] @5xl/status-bar:max-w-[52cqw]"
+    >
+      <GaugeIcon aria-hidden />
+      {windows.length === 0 ? (
+        <span className="truncate">
+          {provider.usageLimits?.needsUsageAccess
+            ? gt`Allow usage access`
+            : gt`${{ provider: provider.displayName ?? provider.driver }}: Limits unavailable`}
+        </span>
+      ) : (
+        <>
+          {sourceLabel ? <span className="max-w-24 shrink-0 truncate">{sourceLabel}</span> : null}
+          {windows.slice(0, 2).map((window, index) => {
+            const { displayed, tone, next } = limitReading(window, now, showUsed);
+            const reset =
+              "members" in window ? next?.at : window.resetsAt ? Date.parse(window.resetsAt) : null;
+            return (
+              <span
+                key={`${window.kind}:${window.id}`}
+                className={cn(
+                  "min-w-0 items-center gap-1.5",
+                  index === 0
+                    ? "inline-flex"
+                    : "ms-1 hidden border-s border-border ps-2 @3xl/status-bar:inline-flex",
+                )}
+              >
+                <span className="max-w-24 truncate">{window.label}</span>
+                <span className={cn("font-semibold", limitValueColor(tone))}>
+                  {showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left: displayed }}% left`}
+                </span>
+                {reset != null && reset > now ? (
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <TimerResetIcon aria-hidden />
+                    <span className="sr-only">{gt`Resets in`}</span>
+                    {formatDuration(reset - now, m)}
+                  </span>
+                ) : null}
+              </span>
+            );
+          })}
+        </>
+      )}
+    </button>
+  );
 }
 
 export function ThreadDetailsUsage({

@@ -648,15 +648,24 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     maxTokens: 10000,
     updatedAt: checkedAt,
   });
-  const panel = (provider: ServerProvider, sources: readonly UsageLimitSourceSnapshot[]) => (
+  const panel = (
+    provider: ServerProvider,
+    sources: readonly UsageLimitSourceSnapshot[],
+    model: string | null = null,
+  ) => (
     <Panel
       fixture={fixture}
       withScripts
       isGitRepo
       usage={{
         providerInstanceId: provider.instanceId,
-        model: null,
-        providers: [work, personal, native, antigravity],
+        model,
+        providers: [
+          provider,
+          ...[work, personal, native, antigravity].filter(
+            (entry) => entry.instanceId !== provider.instanceId,
+          ),
+        ],
         sources,
         contextWindow,
       }}
@@ -673,6 +682,9 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   }
   await using screen = await render(panel(work, []));
   await expect.element(page.elementLocator(getStatusBar())).toBeVisible();
+  const limits = () =>
+    getStatusBar().querySelector<HTMLElement>('[data-thread-status-item="limits"]')!;
+  expect(limits().innerText).toContain("Limits unavailable");
   expect(state.refreshLimits).not.toHaveBeenCalled();
   expect(state.spendRequest).not.toHaveBeenCalled();
   expect(t3File.listeners.size).toBe(0);
@@ -687,6 +699,9 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     input: { limitsOnly: true, fresh: false },
   });
   await screen.rerender(panel(work, [cli]));
+  expect(limits().innerText).toContain("Codex CLI");
+  expect(limits().innerText).toContain("83% left");
+  expect(limits().innerText).toContain("2h 0m");
   const cliMeter = card.getByRole("link", { name: "Weekly: 83% left" });
   await expect.element(cliMeter).toBeVisible();
   await expect.element(cliMeter).toHaveAccessibleDescription(/cli@example.test.*Resets in 2h/);
@@ -705,9 +720,18 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     element: card.element(),
   });
   await screen.rerender(panel(personal, [cli]));
+  expect(limits().innerText).toContain("Limits unavailable");
+  expect(limits().innerText).not.toContain("83%");
   await expect.element(card.getByRole("button", { name: "Manage usage" })).toBeVisible();
   await expect.element(card.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
   await screen.rerender(panel(native, [cli]));
+  expect(limits().innerText).toContain("92% left");
+  expect(limits().innerText).toContain("70% left");
+  expect(limits().innerText).not.toContain("Codex CLI");
+  await page.screenshot({
+    path: "../../../../../tmp/thread-quota-wide.png",
+    element: getStatusBar(),
+  });
   await card.getByRole("button", { name: /Codex.*Weekly.*70%/ }).click();
   const session = card.getByRole("link", { name: "Session: 92% left" });
   await expect.element(session).toBeVisible();
@@ -716,6 +740,7 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   expect(card.getByRole("link", { name: /% left/ }).all()).toHaveLength(2);
   await expect.element(card.getByText("Codex CLI", { exact: true })).not.toBeInTheDocument();
   await screen.rerender(panel(antigravity, [cli]));
+  expect(limits().innerText).toContain("78% left");
   await card.getByRole("button", { name: /Antigravity.*Gemini weekly.*78%/ }).click();
   await expect.element(card.getByRole("link", { name: "Gemini weekly: 78% left" })).toBeVisible();
   expect(card.getByRole("link", { name: /% left/ }).all()).toHaveLength(1);
@@ -729,6 +754,90 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
   await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false));
   await expect.element(card).not.toBeInTheDocument();
   await vi.waitFor(() => expect(t3File.listeners.size).toBe(0));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    usageLimitsShowUsed: true,
+    threadDetailsItems: { usage: true, machineLoad: true },
+  });
+  await page.viewport(420, 720);
+  await screen.rerender(panel(native, [cli]));
+  expect(limits().innerText).toContain("30% used");
+  expect(limits().innerText).toContain("1h 54m");
+  expect(getStatusBar().scrollWidth).toBeLessThanOrEqual(getStatusBar().clientWidth);
+  expect(limits().scrollWidth).toBeLessThanOrEqual(limits().clientWidth);
+  await page.screenshot({
+    path: "../../../../../tmp/thread-quota-narrow.png",
+    element: getStatusBar(),
+  });
+  await screen.rerender(panel(antigravity, [cli], "claude-opus"));
+  expect(limits().innerText).toContain("Limits unavailable");
+  await screen.rerender(panel(antigravity, [cli], "gemini-pro"));
+  expect(limits().innerText).toContain("22% used");
+  await screen.rerender(
+    panel(
+      {
+        ...work,
+        usageLimits: { checkedAt, windows: [weekly], needsUsageAccess: true },
+      },
+      [cli],
+    ),
+  );
+  expect(limits().innerText).toContain("Allow usage access");
+  expect(limits().innerText).not.toContain("17%");
+  await screen.rerender(
+    panel(
+      {
+        ...native,
+        usageLimits: { checkedAt, windows: [{ ...weekly, resetsAt: checkedAt }] },
+      },
+      [cli],
+    ),
+  );
+  expect(limits().innerText).toContain("Limits unavailable");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { usage: false },
+  });
+  await screen.rerender(panel(native, [cli]));
+  expect(limits()).toBeNull();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    usageLimitsShowUsed: false,
+    threadDetailsItems: { usage: true, context: true },
+  });
+  await page.viewport(1100, 720);
+  await screen.rerender(panel(native, [cli]));
+  await expect.element(page.elementLocator(limits())).toBeVisible();
+  expect(state.refreshLimits).toHaveBeenCalledOnce();
+  expect(state.spendRequest).not.toHaveBeenCalled();
+  await page.screenshot({
+    path: "../../../../../tmp/thread-quota-closed.png",
+    element: getStatusBar(),
+  });
+  await page.viewport(864, 720);
+  await screen.rerender(
+    panel(
+      {
+        ...native,
+        usageLimits: {
+          checkedAt,
+          windows: [
+            { ...weekly, id: "primary", label: "Session", kind: "session", usedPercent: 8 },
+            { ...weekly, resetsAt: "2030-12-12T13:00:00Z" },
+          ],
+        },
+      },
+      [cli],
+    ),
+  );
+  expect(limits().innerText).toContain("5d 4h");
+  expect(limits().scrollWidth).toBeLessThanOrEqual(limits().clientWidth + 1);
+  expect(getStatusBar().scrollWidth).toBeLessThanOrEqual(getStatusBar().clientWidth + 1);
+  await page.screenshot({
+    path: "../../../../../tmp/thread-quota-desktop.png",
+    element: getStatusBar(),
+  });
+  await page.viewport(1100, 720);
   await screen.rerender(panel(work, [cli]));
   await openStatusDetails();
   await expect.element(cliMeter).toBeVisible();
@@ -781,7 +890,7 @@ it("lists a linked issue when the project root is not a repository", async () =>
     .toBeInTheDocument();
 });
 
-it("keeps the 28px bar within the viewport and moves secondary details into the popup", async () => {
+it("keeps readable desktop controls within the viewport and secondary details in the popup", async () => {
   using fixture = setup({
     workspaceRoot: "/work/repo",
     folder: "/work/repo",
@@ -854,7 +963,9 @@ it("keeps the 28px bar within the viewport and moves secondary details into the 
   const bar = getStatusBar();
   await expect.element(page.elementLocator(bar)).toHaveAccessibleName("Thread details");
   expect(document.querySelector("[data-thread-details-panel]")).toBeNull();
-  expect(bar.getBoundingClientRect().height).toBe(28);
+  expect(bar.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  expect(parseFloat(getComputedStyle(bar).fontSize)).toBeGreaterThanOrEqual(16);
+  expect(getDetailsTrigger(bar).getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
   expect(bar.querySelector('[data-thread-status-item="machine"]')).toBeVisible();
   expect(bar.querySelector('[data-thread-status-item="agents"]')).toBeVisible();
   expect(bar.innerText).toContain("feature/cart-total");

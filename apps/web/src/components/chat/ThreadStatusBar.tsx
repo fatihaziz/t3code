@@ -28,8 +28,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PopoverTrigger } from "../ui/popover";
 import type { ThreadDetailsVisibility } from "./threadDetailsItems";
-import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
-import type { ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
+import { ThreadStatusLimits, type ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
 
 export interface ThreadStatusData {
   gitStatusAtom?: Atom.Atom<AsyncResult.AsyncResult<VcsStatusResult, unknown>> | null;
@@ -41,7 +40,7 @@ export interface ThreadStatusData {
 }
 
 const group =
-  "flex min-w-0 items-center gap-0.5 *:h-6 *:min-w-6 *:cursor-pointer *:items-center *:justify-center *:gap-1 *:rounded-sm *:px-1 *:hover:bg-accent *:active:bg-muted *:focus-visible:outline-2 *:focus-visible:-outline-offset-2 *:focus-visible:outline-ring pointer-coarse:*:h-11 pointer-coarse:*:min-w-11 [&_svg]:size-3.5 [&_svg]:shrink-0";
+  "flex min-w-0 items-center gap-1 *:h-9 *:min-w-9 *:cursor-pointer *:items-center *:justify-center *:gap-1.5 *:rounded-md *:px-1.5 *:hover:bg-accent *:active:bg-muted *:focus-visible:outline-2 *:focus-visible:-outline-offset-2 *:focus-visible:outline-ring pointer-coarse:*:h-11 pointer-coarse:*:min-w-11 [&_svg]:size-4.5 [&_svg]:shrink-0";
 
 function ServerStatus({ thread, onShow }: { thread: ScopedThreadRef; onShow: () => void }) {
   const gt = useGT();
@@ -51,13 +50,13 @@ function ServerStatus({ thread, onShow }: { thread: ScopedThreadRef; onShow: () 
     <button
       type="button"
       data-thread-status-item="servers"
-      className="hidden @5xl/status-bar:inline-flex"
+      className="hidden max-w-36 @min-[84rem]/status-bar:inline-flex"
       aria-label={gt`Servers: ${{ count: servers.length }} running`}
       aria-haspopup="dialog"
       onClick={onShow}
     >
       <WrenchIcon aria-hidden />
-      {gt`${{ count: servers.length }} running`}
+      <span className="truncate">{gt`${{ count: servers.length }} running`}</span>
     </button>
   );
 }
@@ -75,6 +74,7 @@ export function ThreadStatusBar(
       draftId?: DraftId;
       onOpenChanges?: () => void;
       usage: ThreadDetailsUsageInput;
+      allowLocalCodex: boolean;
       taskList: TaskListPlan | null;
     },
 ) {
@@ -124,7 +124,10 @@ export function ThreadStatusBar(
   const detailsLabel = open ? gt`Hide thread details` : gt`Show thread details`;
   return (
     <>
-      <div data-thread-status-group="left" className={group}>
+      <div
+        data-thread-status-group="left"
+        className={`${group} ${visible.usage && props.usage.providerInstanceId ? "@max-md/status-bar:hidden" : ""}`}
+      >
         {visible.environment && label ? (
           <Tooltip>
             <TooltipTrigger
@@ -134,7 +137,7 @@ export function ThreadStatusBar(
               aria-haspopup="dialog"
               onClick={showDetails}
             >
-              <EnvironmentMachineIcon kind={machine?.machine ?? "server"} className="size-3.5" />
+              <EnvironmentMachineIcon kind={machine?.machine ?? "server"} className="size-4.5" />
               <span dir="auto" className="truncate">
                 {label}
               </span>
@@ -171,7 +174,11 @@ export function ThreadStatusBar(
           <button
             type="button"
             data-thread-status-item="changes"
-            className="hidden shrink-0 @2xs/status-bar:inline-flex"
+            className={
+              visible.usage
+                ? "hidden shrink-0 @4xl/status-bar:inline-flex"
+                : "hidden shrink-0 @2xs/status-bar:inline-flex"
+            }
             onClick={props.onOpenChanges ?? showDetails}
             aria-label={gt`Changes: ${{ additions: totals.insertions }} additions, ${{ deletions: totals.deletions }} deletions`}
           >
@@ -184,7 +191,7 @@ export function ThreadStatusBar(
           <button
             type="button"
             data-thread-status-item="pr"
-            className="hidden shrink-0 @lg/status-bar:inline-flex"
+            className="hidden shrink-0 @6xl/status-bar:inline-flex"
             onClick={props.onOpenPullRequests ?? showDetails}
             aria-label={gt`Pull request #${{ number: props.pullRequestNumber }}`}
           >
@@ -195,20 +202,22 @@ export function ThreadStatusBar(
           <button
             type="button"
             data-thread-status-item="tasks"
-            className="hidden shrink-0 @xl/status-bar:inline-flex"
+            className="hidden max-w-36 @6xl/status-bar:inline-flex"
             aria-haspopup="dialog"
             onClick={showDetails}
           >
             <ListChecksIcon aria-hidden />
             <span className="sr-only">{gt`Tasks`}</span>
-            {working ? gt`${{ count: working }} working` : `${done}/${steps.length}`}
+            <span className="truncate">
+              {working ? gt`${{ count: working }} working` : `${done}/${steps.length}`}
+            </span>
           </button>
         ) : null}
         {visible.scripts && props.activeProjectScripts ? (
           <Tooltip>
             <TooltipTrigger
               render={<button type="button" />}
-              className="hidden shrink-0 @xl/status-bar:inline-flex"
+              className="hidden shrink-0 @5xl/status-bar:inline-flex"
               data-thread-status-item="scripts"
               aria-label={gt`Project scripts and actions`}
               aria-haspopup="dialog"
@@ -220,17 +229,24 @@ export function ThreadStatusBar(
           </Tooltip>
         ) : null}
       </div>
-      <div data-thread-status-group="right" className={`${group} shrink-0`}>
+      <div data-thread-status-group="right" className={`${group} ms-auto shrink-0`}>
+        {visible.usage ? (
+          <ThreadStatusLimits
+            usage={props.usage}
+            allowLocalCodex={props.allowLocalCodex}
+            onShow={showDetails}
+          />
+        ) : null}
         {context ? (
           <button
             type="button"
             data-thread-status-item="context"
-            className="hidden @xs/status-bar:inline-flex"
+            className="hidden @3xl/status-bar:inline-flex"
             onClick={showDetails}
             aria-haspopup="dialog"
           >
             <GaugeIcon aria-hidden />
-            <span className="sr-only @md/status-bar:not-sr-only">
+            <span className="sr-only @3xl/status-bar:not-sr-only">
               {gt({ context: "context window row label" })`Context`}
             </span>
             {percent !== null ? (
@@ -238,7 +254,7 @@ export function ThreadStatusBar(
                 <span
                   data-thread-status-context-meter
                   aria-hidden
-                  className="hidden h-1 w-8 overflow-hidden rounded-full bg-muted @3xl/status-bar:block"
+                  className="hidden h-1.5 w-8 overflow-hidden rounded-full bg-muted @7xl/status-bar:block"
                 >
                   <span className="block h-full bg-primary" style={{ width: `${percent}%` }} />
                 </span>
@@ -249,22 +265,21 @@ export function ThreadStatusBar(
             )}
           </button>
         ) : null}
-        {visible.machineLoad ? (
-          <ThreadDetailsMachineLoad environmentId={environmentId} onShowDetails={showDetails} />
-        ) : null}
         {!props.draftId &&
         (visible.lineage || visible.sideChats) &&
         (props.subagentsAvailable || runningSubagentCount > 0) ? (
           <button
             type="button"
             data-thread-status-item="agents"
-            className="hidden @2xl/status-bar:inline-flex"
+            className="hidden max-w-48 @6xl/status-bar:inline-flex"
             onClick={props.onOpenSubagents ?? showDetails}
           >
             <BotIcon aria-hidden />
-            {runningSubagentCount > 0
-              ? gt`Agents: ${{ count: runningSubagentCount }} running`
-              : gt`Agents`}
+            <span className="truncate">
+              {runningSubagentCount > 0
+                ? gt`Agents: ${{ count: runningSubagentCount }} running`
+                : gt`Agents`}
+            </span>
           </button>
         ) : null}
         {!props.draftId && visible.servers ? (
@@ -282,6 +297,7 @@ export function ThreadStatusBar(
               />
             }
           >
+            <span className="hidden @7xl/status-bar:inline">{gt`Details`}</span>
             {open ? <ChevronDownIcon aria-hidden /> : <ChevronUpIcon aria-hidden />}
           </TooltipTrigger>
           <TooltipPopup>{detailsLabel}</TooltipPopup>

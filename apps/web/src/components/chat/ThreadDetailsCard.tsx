@@ -182,7 +182,7 @@ export function ThreadDetailsCard({
           {...detailsArea}
           data-workspace-focus-key={`status:${threadRef.environmentId}:${threadRef.threadId}`}
           data-thread-status-bar
-          className="@container/status-bar flex h-7 min-w-0 shrink-0 items-center justify-between gap-2 border-t border-border/65 bg-background px-1 text-xs whitespace-nowrap text-foreground tabular-nums sm:px-2 pointer-coarse:h-11"
+          className="@container/status-bar flex min-h-11 min-w-0 shrink-0 items-center justify-between gap-1 border-t border-border bg-background px-1 text-base font-medium whitespace-nowrap text-foreground tabular-nums sm:px-2"
           onContextMenu={(event) => {
             onContextMenu?.(event);
             if (event.defaultPrevented && !popoverOpen) {

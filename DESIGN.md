@@ -50,11 +50,13 @@ Use the existing translation layer for visible labels in every shipped locale.
 
 ### Thread status
 
-Keep the conversation centered. A 28px row below the composer shows the
-machine, branch and signed changes on the left, with activity and capacity
-on the right. Use 12px labels, tabular counts and the workspace icons.
-Show a context meter only when the window size is known. Respect item
-visibility and leave unavailable readings out. As the chat narrows, shorten
+Keep the conversation centered. A 44px row below the composer shows the
+machine, branch and signed changes on the left. Use 16px labels, tabular
+counts, 18px icons and 36px controls. Give provider limits and the next
+reset priority on the right. Label the local CLI separately from managed
+accounts. Never substitute another login for an unavailable limit.
+Keep CPU, memory and disk inside Details. Show a context meter only when the
+window size is known. Respect item visibility. As the chat narrows, shorten
 names and move secondary readings into the upward details popup. Keep its
 disclosure reachable by keyboard, even when every item is hidden.
 
