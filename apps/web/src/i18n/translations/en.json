@@ -9699,7 +9699,6 @@
   "8d28dd7db37deb81": "Could not create a guest link.",
   "f6c27c57a1184b52": "Guest link",
   "f6d06308dde2a062": "Copy",
-  "738d62a1279097dd": "A new link ends the current one.",
   "790f22fda326432d": "The link works once and expires in 24 hours.",
   "22b64f4a5b05269d": "Creating...",
   "ec5e89ce54bc1048": "Create link",
@@ -9719,7 +9718,6 @@
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
   "1b8e5125412bfefb": "Share with guest",
-  "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
@@ -12526,9 +12524,6 @@
   "9d6809340878123a": "Files to attach",
   "da213f610a6cea88": "Send",
   "cca4308fd3271348": "Join a shared thread",
-  "5ff008032f77bf33": "Join",
-  "bbdf85f06b8cc315": "The owner sees your name and approves each message before the agent gets it.",
-  "dc1543f009a27f50": "The owner approves each message",
   "adbd941b0bcc0657": [["hours"], "h left"],
   "ef237bd6b17dbad7": [["minutes"], "m left"],
   "9c9580fffa6eb6c2": ["Attach up to ", ["count"], " files to a message."],
@@ -17350,7 +17345,6 @@
   "ce10c93218c1a0df": "Tint a thread group and its threads with the group's icon color.",
   "76d55f86413808ad": "Group color background",
   "0fe6e693462795bc": "beta thread group tint colour background highlight sidebar",
-  "53d1365efb943e75": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
   "1c1929d5704758d3": "Linked environments",
   "612cd1682e2c6ea7": "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
@@ -17369,16 +17363,6 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
   "81db114dcfa23e26": "Agent feedback",
-  "ec7623deed751c05": [
-    "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Sharing & access"
-    },
-    ". Turning it off stops every guest link."
-  ],
   "ce6a3933a976ac7e": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -18965,18 +18949,6 @@
   "67684646fd3d0740": "Also include skills in the / command menu. Skills always appear when you type $.",
   "5330d83faeb09d76": "Reset skills in slash menu to default",
   "35e215c75ee4d42c": "Follow-ups",
-  "1f17a69cfdc736ab": [
-    "Queue follow-ups while the agent runs or steer the current run. Press ",
-    ["modifier"],
-    " + Enter for single-line prompts or ",
-    ["modifier"],
-    " + Shift + Enter for multiline prompts to do the opposite for one message."
-  ],
-  "c799dfbe897ec20c": [
-    "Queue follow-ups while the agent runs or steer the current run. Press ",
-    ["modifier"],
-    " + Shift + Enter to do the opposite for one message."
-  ],
   "8c117d69555d4a8d": [
     "Queue follow-ups while the agent runs or steer the current run. Press ",
     ["modifier"],
@@ -23493,7 +23465,6 @@
   "7e703f20d81e667e": "Real time",
   "7a4e5e17bc86fd03": "Start",
   "cabbff16f1271118": "Loading timeline",
-  "925bf92840393410": "No effort levels",
   "a12bc1f975f2bb98": "Remove team from draft",
   "151d93febe4cf409": "Use automatic swarm",
   "5ccf2da483e2660d": "One",

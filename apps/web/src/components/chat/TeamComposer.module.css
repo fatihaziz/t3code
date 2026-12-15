@@ -76,16 +76,14 @@
   background: linear-gradient(120deg, #f6c45c44, #70d5ec42, #b19cff55);
   box-shadow: 0 1px 4px #0001;
 }
-.team-stack,
-.team-effort {
+.team-stack {
   display: flex;
   flex-direction: column;
   min-width: 0;
   gap: 9px;
 }
 [data-swarm-panel] .team-scroll,
-.team-results,
-.team-effort {
+.team-results {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -105,12 +103,7 @@
 .team-results {
   max-height: 160px;
 }
-.team-effort {
-  padding: 12px;
-  font-size: 13px;
-}
-[data-swarm-panel] button:not(.team-model),
-.team-effort button {
+[data-swarm-panel] button:not(.team-model) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -124,14 +117,12 @@
     background 0.13s,
     box-shadow 0.13s;
 }
-[data-swarm-panel] :is(button:not(.team-model), summary, .team-alert, .team-orbit) > svg,
-.team-effort svg {
+[data-swarm-panel] :is(button:not(.team-model), summary, .team-alert, .team-orbit) > svg {
   flex: none;
   width: 15px;
   height: 15px;
 }
 [data-swarm-panel] button:not(.team-model):hover:enabled,
-.team-effort button:hover,
 [data-swarm-panel] .team-helper,
 .team-tabs,
 [data-swarm-panel] header button {
@@ -141,13 +132,11 @@
   opacity: 0.46;
   cursor: not-allowed;
 }
-[data-swarm-panel] :is(button, summary, input, textarea):focus-visible,
-.team-effort button:focus-visible {
+[data-swarm-panel] :is(button, summary, input, textarea):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-[data-swarm-panel] button[aria-pressed="true"]:not(.team-model),
-.team-effort button[aria-pressed="true"] {
+[data-swarm-panel] button[aria-pressed="true"]:not(.team-model) {
   background: var(--background);
   color: var(--foreground);
   box-shadow:
@@ -304,8 +293,7 @@
 }
 @media (pointer: coarse) {
   [data-swarm-panel] button:not(.team-model),
-  .team-section summary,
-  .team-effort button {
+  .team-section summary {
     min-height: 44px;
   }
   [data-swarm-panel] :is(input, textarea) {

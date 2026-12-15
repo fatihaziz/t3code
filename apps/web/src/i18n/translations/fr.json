@@ -9924,7 +9924,6 @@
   "8d28dd7db37deb81": "Impossible de créer un lien invité.",
   "f6c27c57a1184b52": "Lien invité",
   "f6d06308dde2a062": "Copier",
-  "738d62a1279097dd": "Un nouveau lien remplace le lien actuel.",
   "790f22fda326432d": "Le lien fonctionne une seule fois et expire dans 24 heures.",
   "22b64f4a5b05269d": "Création...",
   "ec5e89ce54bc1048": "Créer un lien",
@@ -9944,7 +9943,6 @@
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
   "1b8e5125412bfefb": "Partager avec un invité",
-  "356ec2ce33231586": "L’invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l’agent. Chaque message qu’il envoie attend votre validation.",
   "abd89e9eefedf11b": "Terminé",
   "18d166056c1ab6ff": "Arrêter le partage",
   "7a2d510eac9e4587": "Lien invité expiré",
@@ -12799,9 +12797,6 @@
   "9d6809340878123a": "Fichiers à joindre",
   "da213f610a6cea88": "Envoyer",
   "cca4308fd3271348": "Rejoindre un fil partagé",
-  "5ff008032f77bf33": "Rejoindre",
-  "bbdf85f06b8cc315": "Le propriétaire voit votre nom et approuve chaque message avant qu’il parvienne à l’agent.",
-  "dc1543f009a27f50": "Le propriétaire approuve chaque message",
   "adbd941b0bcc0657": ["Encore ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Encore ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Joignez jusqu’à ", ["count"], " fichiers à un message."],
@@ -17638,7 +17633,6 @@
   "ce10c93218c1a0df": "Teinte un groupe de fils et ses fils avec la couleur de l'icône du groupe.",
   "76d55f86413808ad": "Fond à la couleur du groupe",
   "0fe6e693462795bc": "beta groupe fils teinte couleur fond surlignage barre latérale tint colour background",
-  "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
@@ -17657,16 +17651,6 @@
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
-  "ec7623deed751c05": [
-    "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Nécessite T3 Connect : connectez-vous et associez cette machine dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Partage et accès"
-    },
-    ". La désactivation arrête tous les liens invités."
-  ],
   "ce6a3933a976ac7e": [
     "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
     " ",
@@ -19285,18 +19269,6 @@
   "67684646fd3d0740": "Inclut aussi les skills dans le menu de commandes /. Les skills apparaissent toujours quand vous tapez $.",
   "5330d83faeb09d76": "Réinitialiser les skills dans le menu slash à la valeur par défaut",
   "35e215c75ee4d42c": "Relances",
-  "1f17a69cfdc736ab": [
-    "Mettez les relances en file d’attente pendant que l’agent travaille, ou réorientez l’exécution en cours. Appuyez sur ",
-    ["modifier"],
-    " + Enter pour les prompts sur une ligne ou sur ",
-    ["modifier"],
-    " + Shift + Enter pour les prompts multilignes afin de faire l’inverse pour un message."
-  ],
-  "c799dfbe897ec20c": [
-    "Mettez les relances en file d’attente pendant que l’agent travaille, ou réorientez l’exécution en cours. Appuyez sur ",
-    ["modifier"],
-    " + Shift + Enter pour faire l’inverse pour un message."
-  ],
   "8c117d69555d4a8d": [
     "Mettez les relances en file d’attente pendant que l’agent travaille, ou réorientez l’exécution en cours. Appuyez sur ",
     ["modifier"],
@@ -23905,7 +23877,6 @@
   "7e703f20d81e667e": "Real time",
   "7a4e5e17bc86fd03": "Démarrer",
   "cabbff16f1271118": "Chargement de la chronologie",
-  "925bf92840393410": "Aucun niveau d’effort",
   "a12bc1f975f2bb98": "Retirer l’équipe du brouillon",
   "151d93febe4cf409": "Utiliser l’essaim automatique",
   "5ccf2da483e2660d": "Un",

@@ -1031,6 +1031,17 @@ it.each([390, 920])("binds a helper effort without changing the lead at %i px", 
   await panel.getByRole("button", { name: "Compare", exact: true }).click();
   await panel.getByText("Assignments", { exact: true }).click();
   await panel.getByRole("button", { name: "Choose helper model" }).first().click();
+  const slider = page.getByRole("slider", { name: "Reasoning" });
+  await page.getByPlaceholder("Search models...").click();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(slider).toHaveFocus();
+  await userEvent.keyboard("{End}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.keyboard("{Home}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByPlaceholder("Search models...")).not.toBeInTheDocument();
+  await panel.getByRole("button", { name: "Choose helper model" }).first().click();
   const row = page.getByRole("option", { name: /GPT-5\.5/ }).first();
   await row.hover();
   await row.getByRole("button", { name: "Reasoning: High" }).click();

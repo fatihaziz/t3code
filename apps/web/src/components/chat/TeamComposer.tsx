@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerEffortColumn } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { TeamDraft } from "./teamDraft";
 import styles from "./TeamComposer.module.css";
@@ -197,9 +198,9 @@ function ModelField({
   locked?: boolean;
   automatic?: boolean;
 }) {
-  const gt = useGT();
   const [open, setOpen] = useState(false);
   const current = value;
+  const entry = provider(picker, current);
   const effort = descriptors(picker, current).find(isReasoningControl);
   const selected = current.options?.find((o) => o.id === effort?.id)?.value;
   function pick(next: ModelSelection, option?: ProviderOptionSelection) {
@@ -221,43 +222,43 @@ function ModelField({
       triggerAriaLabel={label}
       triggerClassName={styles["team-model"] ?? ""}
       {...(automatic ? { triggerLabel: label } : {})}
-      triggerSuffix={!automatic && selected ? <span>{String(selected)}</span> : null}
+      triggerSuffix={
+        !automatic && selected !== undefined ? (
+          <span>
+            {effort?.type === "select"
+              ? (effort.options.find((o) => o.id === selected)?.label ?? String(selected))
+              : String(selected)}
+          </span>
+        ) : null
+      }
       onInstanceModelChange={(instanceId, model, option) => {
         const next = createModelSelection(instanceId, model);
         pick(next, option);
       }}
       effortColumn={
-        <div className={styles["team-effort"]}>
-          <strong>{effort?.label ?? gt`Effort`}</strong>
-          {effort?.type === "select" ? (
-            effort.options.map((o) => (
-              <button
-                type="button"
-                data-effort-level=""
-                key={o.id}
-                aria-pressed={selected === o.id}
-                onClick={() => {
-                  pick(current, { id: effort.id, value: o.id });
-                  setOpen(false);
-                }}
-              >
-                <Zap />
-                {o.label}
-              </button>
-            ))
-          ) : (
-            <small>{gt`No effort levels`}</small>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-            }}
-          >
-            <Check />
-            {gt`Done`}
-          </button>
-        </div>
+        <ComposerEffortColumn
+          traits={
+            entry && effort
+              ? {
+                  provider: entry.driverKind,
+                  instanceId: current.instanceId,
+                  model: current.model,
+                  models: entry.models
+                    .filter((m) => m.slug === current.model)
+                    .map((m) => ({
+                      ...m,
+                      capabilities: { ...m.capabilities, optionDescriptors: [effort] },
+                    })),
+                  modelOptions: automatic ? undefined : current.options,
+                  allowPromptInjectedEffort: false,
+                  onModelOptionsChange: (options) => {
+                    const level = options?.find((o) => o.id === effort.id);
+                    if (level) pick(current, level);
+                  },
+                }
+              : null
+          }
+        />
       }
     />
   );

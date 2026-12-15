@@ -9854,7 +9854,6 @@
   "8d28dd7db37deb81": "No se pudo crear un enlace de invitado.",
   "f6c27c57a1184b52": "Enlace de invitado",
   "f6d06308dde2a062": "Copiar",
-  "738d62a1279097dd": "Un enlace nuevo invalida el actual.",
   "790f22fda326432d": "El enlace funciona una vez y caduca en 24 horas.",
   "22b64f4a5b05269d": "Creando...",
   "ec5e89ce54bc1048": "Crear enlace",
@@ -9874,7 +9873,6 @@
   "ff14af278ec777a8": ["Descartar el mensaje de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar el mensaje de ", ["guestName"]],
   "1b8e5125412bfefb": "Compartir con un invitado",
-  "356ec2ce33231586": "El invitado ve el hilo igual que tú, incluida la salida de los comandos y el razonamiento del agente. Cada mensaje que envía espera tu aprobación.",
   "abd89e9eefedf11b": "Listo",
   "18d166056c1ab6ff": "Dejar de compartir",
   "7a2d510eac9e4587": "El enlace de invitado caducó",
@@ -12719,9 +12717,6 @@
   "9d6809340878123a": "Archivos que adjuntar",
   "da213f610a6cea88": "Enviar",
   "cca4308fd3271348": "Unirse a un hilo compartido",
-  "5ff008032f77bf33": "Unirse",
-  "bbdf85f06b8cc315": "El propietario ve tu nombre y aprueba cada mensaje antes de que le llegue al agente.",
-  "dc1543f009a27f50": "El propietario aprueba cada mensaje",
   "adbd941b0bcc0657": ["Quedan ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Quedan ", ["minutes"], " min"],
   "9c9580fffa6eb6c2": ["Adjunta hasta ", ["count"], " archivos a un mensaje."],
@@ -17545,7 +17540,6 @@
   "ce10c93218c1a0df": "Tiñe un grupo de hilos y sus hilos con el color del icono del grupo.",
   "76d55f86413808ad": "Fondo con el color del grupo",
   "0fe6e693462795bc": "beta grupo hilos tinte color fondo resaltar barra lateral tint colour background",
-  "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "8d64869059ad6f90": "Enlaces de invitado",
   "1c1929d5704758d3": "Entornos vinculados",
   "612cd1682e2c6ea7": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
@@ -17564,16 +17558,6 @@
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "c883c4e2a030429c": "Las máquinas seleccionadas usan distintos modos de comentarios de agentes.",
   "81db114dcfa23e26": "Comentarios de agentes",
-  "ec7623deed751c05": [
-    "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Requiere T3 Connect: inicia sesión y vincula esta máquina en",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Compartir y acceso"
-    },
-    ". Al desactivarlo se detienen todos los enlaces de invitado."
-  ],
   "ce6a3933a976ac7e": [
     "Permite que el panel Dispositivo alquile simuladores y emuladores de tu propio",
     " ",
@@ -19184,18 +19168,6 @@
   "67684646fd3d0740": "Incluye también las skills en el menú de comandos /. Las skills siempre aparecen al escribir $.",
   "5330d83faeb09d76": "Restablecer las skills del menú de barra al valor predeterminado",
   "35e215c75ee4d42c": "Seguimientos",
-  "1f17a69cfdc736ab": [
-    "Pon en cola los seguimientos mientras el agente trabaja o redirige la ejecución actual. Pulsa ",
-    ["modifier"],
-    " + Enter en prompts de una línea o ",
-    ["modifier"],
-    " + Shift + Enter en prompts de varias líneas para hacer lo contrario con un mensaje."
-  ],
-  "c799dfbe897ec20c": [
-    "Pon en cola los seguimientos mientras el agente trabaja o redirige la ejecución actual. Pulsa ",
-    ["modifier"],
-    " + Shift + Enter para hacer lo contrario con un mensaje."
-  ],
   "8c117d69555d4a8d": [
     "Pon en cola los seguimientos mientras el agente trabaja o redirige la ejecución actual. Pulsa ",
     ["modifier"],
@@ -23797,7 +23769,6 @@
   "7e703f20d81e667e": "Real time",
   "7a4e5e17bc86fd03": "Iniciar",
   "cabbff16f1271118": "Cargando línea de tiempo",
-  "925bf92840393410": "Sin niveles de esfuerzo",
   "a12bc1f975f2bb98": "Quitar equipo del borrador",
   "151d93febe4cf409": "Usar enjambre automático",
   "5ccf2da483e2660d": "Uno",

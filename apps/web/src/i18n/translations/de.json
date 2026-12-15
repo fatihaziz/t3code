@@ -9945,7 +9945,6 @@
   "8d28dd7db37deb81": "Gastlink konnte nicht erstellt werden.",
   "f6c27c57a1184b52": "Gastlink",
   "f6d06308dde2a062": "Kopieren",
-  "738d62a1279097dd": "Ein neuer Link beendet den aktuellen.",
   "790f22fda326432d": "Der Link funktioniert einmal und läuft in 24 Stunden ab.",
   "22b64f4a5b05269d": "Wird erstellt...",
   "ec5e89ce54bc1048": "Link erstellen",
@@ -9965,7 +9964,6 @@
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
   "1b8e5125412bfefb": "Mit Gast teilen",
-  "356ec2ce33231586": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
@@ -12850,9 +12848,6 @@
   "9d6809340878123a": "Anzuhängende Dateien",
   "da213f610a6cea88": "Senden",
   "cca4308fd3271348": "Einem geteilten Thread beitreten",
-  "5ff008032f77bf33": "Beitreten",
-  "bbdf85f06b8cc315": "Der Besitzer sieht deinen Namen und genehmigt jede Nachricht, bevor der Agent sie erhält.",
-  "dc1543f009a27f50": "Der Besitzer genehmigt jede Nachricht",
   "adbd941b0bcc0657": ["Noch ", ["hours"], " Std."],
   "ef237bd6b17dbad7": ["Noch ", ["minutes"], " Min."],
   "9c9580fffa6eb6c2": ["Hänge bis zu ", ["count"], " Dateien an eine Nachricht an."],
@@ -17633,7 +17628,6 @@
   "ce10c93218c1a0df": "Eine Thread-Gruppe und ihre Threads in der Farbe des Gruppensymbols einfärben.",
   "76d55f86413808ad": "Gruppenfarbe als Hintergrund",
   "0fe6e693462795bc": "beta thread gruppe tönung farbe hintergrund hervorhebung seitenleiste tint colour background",
-  "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
@@ -17652,16 +17646,6 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
-  "ec7623deed751c05": [
-    "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Erfordert T3 Connect: Melde dich an und verknüpfe diesen Rechner unter",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Freigabe & Zugriff"
-    },
-    ". Beim Ausschalten werden alle Gastlinks beendet."
-  ],
   "ce6a3933a976ac7e": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
     " ",
@@ -19246,18 +19230,6 @@
   "67684646fd3d0740": "Skills auch im /-Befehlsmenü anzeigen. Skills erscheinen immer, wenn du $ tippst.",
   "5330d83faeb09d76": "Skills im Slash-Menü auf Standard zurücksetzen",
   "35e215c75ee4d42c": "Folgenachrichten",
-  "1f17a69cfdc736ab": [
-    "Folgenachrichten einreihen, während der Agent läuft, oder die aktuelle Runde umlenken. Drücke ",
-    ["modifier"],
-    " + Enter bei einzeiligen Prompts oder ",
-    ["modifier"],
-    " + Shift + Enter bei mehrzeiligen Prompts, um für eine Nachricht das Gegenteil zu tun."
-  ],
-  "c799dfbe897ec20c": [
-    "Folgenachrichten einreihen, während der Agent läuft, oder die aktuelle Runde umlenken. Drücke ",
-    ["modifier"],
-    " + Shift + Enter, um für eine Nachricht das Gegenteil zu tun."
-  ],
   "8c117d69555d4a8d": [
     "Folgenachrichten einreihen, während der Agent läuft, oder die aktuelle Runde umlenken. Drücke ",
     ["modifier"],
@@ -23860,7 +23832,6 @@
   "7e703f20d81e667e": "Real time",
   "7a4e5e17bc86fd03": "Starten",
   "cabbff16f1271118": "Zeitachse wird geladen",
-  "925bf92840393410": "Keine Aufwandsstufen",
   "a12bc1f975f2bb98": "Team aus Entwurf entfernen",
   "151d93febe4cf409": "Automatischen Schwarm verwenden",
   "5ccf2da483e2660d": "Einer",

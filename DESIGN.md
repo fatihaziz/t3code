@@ -48,6 +48,44 @@ Reuse `components/ui` buttons, dialogs and tooltips. Keep native range keyboard
 behavior for replay. Worker nodes open the same timeline as Lineage entries.
 Use the existing translation layer for visible labels in every shipped locale.
 
+## Composer and team controls
+
+Keep the common action one click away. Swarm turns on automatic routing for
+the draft. Its chevron opens the team editor. Hive shows what actually ran.
+Opening a picker, saving a preset or reviewing a request never sends a task.
+
+### Model and reasoning
+
+- Use a searchable list for **which model** and a horizontal slider for
+  **how much reasoning**. Reuse the composer picker and effort column for
+  the lead and every helper. Never stack a button per level or make the
+  slider cycle through models.
+- Keep the selected model name above the track. Show the provider's own
+  levels in order, with a visible thumb, filled track and clickable labels.
+  Let the labels fit at phone widths. If a model has no reasoning control,
+  show that state instead of inventing levels.
+- Hovering a row reveals that model's effort choices without moving the
+  slider. Clicking a row level picks the model and effort together. Moving
+  the slider changes only the selected assignment. Keep Auto distinct from
+  an explicit pin, even when both would choose the same model.
+- From search, Tab goes to the available effort slider, Shift+Tab to the
+  provider rail. Favorite stars never add Tab stops. Alt+Enter toggles the
+  highlighted favorite. Keep arrow keys, Home and End native on the slider.
+  Escape dismisses the picker before the team editor.
+- Reasoning changes take effect in the draft. Permission changes use a
+  separate preview and explicit confirmation.
+
+### Requests and results
+
+Keep the task and mode visible first. Fold skills, model eligibility and
+assignments into sections with short summaries. Explain unavailable choices
+where they appear. Show the affected role when a pin is no longer valid.
+Keep the primary action reachable while long lists scroll.
+
+Compare keeps each answer separate, even when the lead adds a synthesis.
+Hive distinguishes requested, selected and reported models. Missing execution
+data means unknown, not zero tokens or evidence that a requested model ran.
+
 ## Do's and Don'ts
 
 - Show only observed events at each replay position.

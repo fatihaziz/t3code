@@ -494,6 +494,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       </PopoverTrigger>
       <PopoverPopup
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
+        onKeyDownCapture={(event) => {
+          if (
+            !docked ||
+            event.nativeEvent.isComposing ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey
+          )
+            return;
+          if (
+            event.key === "Tab" &&
+            !event.shiftKey &&
+            event.target === searchInputRef.current &&
+            focusEffort("levels")
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
         ref={(popup) => {
           popupRef.current = popup;
           const unlock = lockBackgroundScroll(popup);
@@ -539,6 +558,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 data-model-picker-effort
                 className="flex max-h-48 shrink-0 flex-col border-t border-border/70 bg-muted/40"
                 onKeyDown={(event) => {
+                  if (
+                    event.key === "Escape" &&
+                    !event.nativeEvent.isComposing &&
+                    event.currentTarget.contains(event.target as Node)
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setIsMenuOpen(false);
+                    return;
+                  }
                   if (
                     event.key !== "ArrowLeft" ||
                     event.altKey ||
