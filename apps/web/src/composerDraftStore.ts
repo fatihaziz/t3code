@@ -528,6 +528,13 @@ export interface ComposerThreadDraftState {
 export function composerDraftHasUserContent(
   draft: ComposerThreadDraftState | null | undefined,
 ): boolean {
+  return draft?.team != null || composerDraftHasMessageContent(draft);
+}
+
+/** A saved team travels with a draft but is not an unsent message on its own. */
+export function composerDraftHasMessageContent(
+  draft: ComposerThreadDraftState | null | undefined,
+): boolean {
   if (!draft) {
     return false;
   }
@@ -541,8 +548,7 @@ export function composerDraftHasUserContent(
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
-    draft.replyTo !== null ||
-    draft.team != null
+    draft.replyTo !== null
   );
 }
 
@@ -834,7 +840,7 @@ interface ComposerDraftStoreState {
     images: ReadonlyArray<ComposerImageAttachment>,
     attachments: ReadonlyArray<PersistedComposerImageAttachment>,
   ) => Promise<void>;
-  clearComposerContent: (threadRef: ComposerThreadTarget) => void;
+  clearComposerContent: (threadRef: ComposerThreadTarget, options?: { keepTeam: boolean }) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
   /** Moves all user content into a destination that has none; otherwise leaves both drafts alone. */
@@ -4659,7 +4665,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           await get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
         },
-        clearComposerContent: (threadRef) => {
+        clearComposerContent: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -4674,6 +4680,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               ...composerDraftContent(createEmptyThreadDraft()),
+              team: options?.keepTeam ? (current.team ?? null) : null,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -4982,7 +4989,7 @@ export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): bool
   return useComposerDraftStore((state) =>
     threadRef === null
       ? false
-      : composerDraftHasUserContent(getComposerDraftState(state, threadRef)),
+      : composerDraftHasMessageContent(getComposerDraftState(state, threadRef)),
   );
 }
 

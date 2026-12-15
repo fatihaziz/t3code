@@ -67,6 +67,7 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
+  composerDraftHasMessageContent,
   composerTargetKey,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -579,6 +580,10 @@ describe("composerDraftStore context persistence", () => {
         useComposerDraftStore.getInitialState(),
       ).draftsByThreadKey[scopedThreadKey(threadRef)];
     expect(reload()?.team).toEqual(team);
+    store.clearComposerContent(threadRef, { keepTeam: true });
+    expect(reload()?.team).toEqual(team);
+    expect(composerDraftHasMessageContent(reload())).toBe(false);
+    store.setPrompt(threadRef, "Review this");
     store.setTeam(threadRef, null);
     expect(reload()?.team).toBeNull();
     expect(reload()?.prompt).toBe("Review this");

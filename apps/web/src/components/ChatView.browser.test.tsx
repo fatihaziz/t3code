@@ -980,6 +980,43 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   });
 });
 
+it("allows toggling Swarm Auto off and keeps it on across Enter when enabled", async () => {
+  const thread = threadWithHistory("sticky-swarm", 0);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  const enable = page.getByRole("button", { name: "Use automatic swarm" });
+  const disable = page.getByRole("button", { name: "Remove team from draft" });
+  await enable.click();
+  await disable.click();
+  await expect.element(enable).toHaveAttribute("aria-pressed", "false");
+  await enable.click();
+  await editor.click();
+  await insertText("Inspect this change");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        context: expect.objectContaining({
+          team: expect.objectContaining({ mode: "swarm", autoSize: true }),
+        }),
+      }),
+    ),
+  );
+  await expect.element(editor).not.toHaveTextContent("Inspect this change");
+  await expect.element(disable).toHaveAttribute("aria-pressed", "true");
+  await expect.element(disable.getByText("Auto")).toBeVisible();
+});
+
 it.each([390, 920])("binds a helper effort without changing the lead at %i px", async (width) => {
   await using stack = new AsyncDisposableStack();
   const { innerWidth, innerHeight } = window;
