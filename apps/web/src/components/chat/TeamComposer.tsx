@@ -461,7 +461,8 @@ function Editor(props: Props & { close: () => void }) {
   function helper(role: string, instructions = ""): Helper {
     return { id: randomUUID(), role, instructions };
   }
-  function resize(n: number, compare = mode === "compare") {
+  function resize(n: number, compareOverride?: boolean) {
+    const compare = compareOverride ?? mode === "compare";
     const previous = [...helpers, ...reserve];
     setReserve(previous.slice(n));
     const next = Array.from(
@@ -476,9 +477,9 @@ function Editor(props: Props & { close: () => void }) {
     if (item) next.splice(to, 0, item);
     patch({ helpers: next });
   }
-  function preset(partial: Partial<TeamDraft>, model = props.lead) {
+  function preset(partial: Partial<TeamDraft>, model?: ModelSelection) {
     setReserve([]);
-    setLead(model);
+    setLead(model ?? props.lead);
     setTeam({ ...automatic(), context: team.context, ...partial });
     setStatus("");
     setName("");

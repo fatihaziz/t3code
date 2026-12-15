@@ -576,11 +576,12 @@ function HiveContent({
       const child = get(environmentThreadDetails.quietThreadAtom(ref));
       if (child) children.set(a.childThreadId, child.projection.turnItems);
       const history = get(environmentThreadDetails.historyAtom(ref));
-      limited ||=
+      limited =
+        limited ||
         history.hasMoreHistory ||
         !!history.gaps?.length ||
         !!child?.projection.turnItems.some((item) => item.deferredWork);
-      error ??= get(environmentThreadDetails.errorAtom(ref));
+      error = error ?? get(environmentThreadDetails.errorAtom(ref));
     }
     return { children, limited, error };
   });
