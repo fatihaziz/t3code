@@ -22,7 +22,7 @@ import {
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, mSource, useMessages, useLocale, type M } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -40,7 +40,6 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { m } from "../i18n/messages";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -70,7 +69,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
         },
-        m,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({
@@ -109,8 +108,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
         isConnected,
-        error:
-          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });
     }
@@ -173,15 +171,22 @@ function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean
 }
 
 function deriveSelection(
-  environments: readonly EnvironmentUsageStatus[],
+  marked: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageReportingKind>,
+  locale: string,
+  m: M,
 ) {
+  const environments = marked.map((environment) =>
+    environment.error === null ? environment : { ...environment, error: m(environment.error) },
+  );
   const selectedEnvironments =
     selectedEnvironmentIds === null
       ? environments
       : environments.filter((environment) => selectedEnvironmentIds.has(environment.environmentId));
   return {
+    marked,
+    locale,
     environments,
     selectedEnvironmentIds,
     hiddenProviders,
@@ -230,7 +235,7 @@ const quotaHistoryByFilterAtom = Atom.family((filterKey: string) =>
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
         },
-        m,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({
@@ -254,7 +259,7 @@ const quotaHistoryByFilterAtom = Atom.family((filterKey: string) =>
         isConnected,
         error:
           result._tag === "Failure"
-            ? m(msg("This environment could not report quota history."))
+            ? msg("This environment could not report quota history.")
             : null,
         history,
       });
@@ -273,8 +278,12 @@ export function useUsageQuotaHistory(
     ...request,
     includeSnapshots: request.includeSnapshots ?? false,
   });
-  const environments = useAtomValue(
+  const m = useMessages();
+  const marked = useAtomValue(
     enabled ? quotaHistoryByFilterAtom(filterKey) : EMPTY_QUOTA_HISTORY_ATOM,
+  );
+  const environments = marked.map((env) =>
+    env.error === null ? env : { ...env, error: m(env.error) },
   );
   const selected =
     selectedEnvironmentIds === null
@@ -325,21 +334,24 @@ export function useUsage(
 ): UsageView {
   const windowKey = serializeWindowKey(input);
   const atom = enabled ? usageByWindowAtom(windowKey) : EMPTY_ENVIRONMENTS_ATOM;
-  const environments = useAtomValue(atom);
+  const marked = useAtomValue(atom);
+  const m = useMessages();
+  const locale = useLocale();
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
-    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
+    deriveSelection(marked, selectedEnvironmentIds, hiddenProviders, locale, m),
   );
   let current = derived;
   if (
-    derived.environments !== environments ||
+    derived.marked !== marked ||
+    derived.locale !== locale ||
     !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
     !sameSet(derived.hiddenProviders, hiddenProviders)
   ) {
-    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
+    current = deriveSelection(marked, selectedEnvironmentIds, hiddenProviders, locale, m);
     setDerived(current);
   }
-  const { selectedEnvironments, merged } = current;
+  const { environments, selectedEnvironments, merged } = current;
 
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({
@@ -471,9 +483,10 @@ function toComparableEntry(env: EnvironmentUsageStatus): ComparableEnvEntry {
 function exclusionReason(
   envA: EnvironmentUsageStatus | undefined,
   envB: EnvironmentUsageStatus | undefined,
+  m: M,
 ): string | null {
-  if (envA?.error) return envA.error;
-  if (envB?.error) return envB.error;
+  if (envA?.error) return m(envA.error);
+  if (envB?.error) return m(envB.error);
   for (const env of [envA, envB]) {
     if (!env?.summary) continue;
     if (!isCompatibleUsageContractVersion(env.summary.contractVersion, USAGE_CONTRACT_VERSION)) {
@@ -495,6 +508,8 @@ function deriveComparisonSelection(
   environmentsB: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageReportingKind>,
+  locale: string,
+  m: M,
 ) {
   const selectedA =
     selectedEnvironmentIds === null
@@ -533,7 +548,7 @@ function deriveComparisonSelection(
         label: envA?.label ?? envB?.label ?? String(environmentId),
         unavailableIn: !healthyA && !healthyB ? "both" : !healthyA ? "current" : "baseline",
         isPending: pendingA || pendingB,
-        reason: exclusionReason(envA, envB),
+        reason: exclusionReason(envA, envB, m),
       };
     },
   );
@@ -559,6 +574,7 @@ function deriveComparisonSelection(
       : mergeUsage([], USAGE_CONTRACT_VERSION);
 
   return {
+    locale,
     environmentsA,
     environmentsB,
     selectedEnvironmentIds,
@@ -595,16 +611,21 @@ export function useUsageComparison(
     enabled ? usageByWindowAtom(windowBKey) : EMPTY_ENVIRONMENTS_ATOM,
   );
 
+  const m = useMessages();
+  const locale = useLocale();
   const [derived, setDerived] = useState(() =>
     deriveComparisonSelection(
       environmentsA,
       environmentsB,
       selectedEnvironmentIds,
       hiddenProviders,
+      locale,
+      m,
     ),
   );
   let current = derived;
   if (
+    derived.locale !== locale ||
     derived.environmentsA !== environmentsA ||
     derived.environmentsB !== environmentsB ||
     !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
@@ -615,6 +636,8 @@ export function useUsageComparison(
       environmentsB,
       selectedEnvironmentIds,
       hiddenProviders,
+      locale,
+      m,
     );
     setDerived(current);
   }

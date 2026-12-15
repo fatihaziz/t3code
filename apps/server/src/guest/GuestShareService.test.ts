@@ -20,10 +20,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -49,7 +49,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -58,7 +58,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -70,10 +70,10 @@ const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for guest shares"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapter["Service"];
 const orchestrationLayer = (
   layerDatabase: NonNullable<
     NonNullable<Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]>["databaseLayer"]
@@ -90,20 +90,27 @@ const orchestrationLayer = (
     ),
   );
 
-// The Connect hostname the fake tunnel reports. Tests set it to null to simulate an unlink.
-const hostname = Ref.makeUnsafe<string | null>("env.t3.test");
-const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
-  inspectConnector: Effect.map(Ref.get(hostname), (value) => ({
-    pid: 1,
-    readyConnections: 1,
-    hostname: value,
-    origin: null,
-    protocol: "http2",
-  })),
-});
-const layerProviders = Layer.mock(ProviderRegistry.ProviderRegistry)({
-  getProviders: Effect.succeed([]),
-});
+const layerConnect = (getHostname: Effect.Effect<string | null>) =>
+  Layer.succeed(
+    CloudManagedEndpointRuntime,
+    CloudManagedEndpointRuntime.of({
+      applyConfig: () => Effect.succeed({ status: "disabled" }),
+      inspectConnector: Effect.map(getHostname, (value) => ({
+        pid: 1,
+        readyConnections: 1,
+        hostname: value,
+        origin: null,
+        protocol: "http2",
+      })),
+      readinessChanged: Stream.empty,
+      recoveryRequests: Stream.empty,
+      requestRecovery: () => Effect.void,
+      restartConnector: () => Effect.succeed(false),
+      tunnelConnected: Stream.empty,
+      withLinkStateLock: (effect) => effect,
+    }),
+  );
+const layerProviders = ProviderRegistry.layerEmpty;
 // The real cleanup also closes terminals, previews and devices; these tests only need the files gone.
 const layerCleanup = Layer.effect(
   ResourceCleanupService.ResourceCleanupService,
@@ -150,6 +157,7 @@ const layerAnalytics = Layer.effectContext(
   }),
 );
 const guestLayer = (
+  getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test"),
   layerOrchestration = orchestrationLayer(SqlitePersistence.layerMemory),
   layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-share-" }),
 ) =>
@@ -161,7 +169,7 @@ const guestLayer = (
     ),
     Layer.provide(layerProviders),
     Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
-    Layer.provide(layerConnect),
+    Layer.provide(layerConnect(getHostname)),
     Layer.provideMerge(layerAnalytics),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(DocumentText.layer),
@@ -173,7 +181,6 @@ const threadId = ThreadId.make("thread:guest-share-service");
 const layerTest = guestLayer();
 
 const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
-  yield* Ref.set(hostname, "env.t3.test");
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -223,7 +230,11 @@ it.effect(
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
       const runtime = () =>
-        guestLayer(orchestrationLayer(database), ServerConfig.layerTest(process.cwd(), directory));
+        guestLayer(
+          undefined,
+          orchestrationLayer(database),
+          ServerConfig.layerTest(process.cwd(), directory),
+        );
       const joined = yield* Effect.gen(function* () {
         const { guestShares, credential } = yield* shareThread;
         return yield* guestShares.redeem({ credential, name: "Sam" });
@@ -265,8 +276,9 @@ it.effect(
 
 it.effect(
   "serves only the packaged guest entry and a single route-bound thread on the separate listener",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const hostname = Ref.makeUnsafe<string | null>("env.t3.test");
+    return Effect.gen(function* () {
       const origin = "https://guest.example.test";
       const { guestShares, orchestrator, credential: nativeInvite } = yield* shareThread;
       const fs = yield* FileSystem.FileSystem;
@@ -488,7 +500,7 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          layerTest,
+          guestLayer(Ref.get(hostname)),
           FetchHttpClient.layer,
           NodeHttpServer.layerHttpServices,
           Net.layer,
@@ -498,7 +510,8 @@ it.effect(
         GuestShareService.IndependentGuestOrigins,
         Stream.make(["https://guest.example.test"]),
       ),
-    ),
+    );
+  },
 );
 
 it.effect("cannot create a separate invite without its own ready listener", () =>
@@ -731,23 +744,26 @@ it.effect("redeems only a short invite whose signature and share id are both cur
 
 it.effect("closes an open guest stream when T3 Connect stops serving the link's host", () =>
   Effect.gen(function* () {
-    const { guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* joinApproved(credential);
-    const collecting = yield* Stream.runCollect(yield* guestShares.stream(session)).pipe(
-      Effect.forkChild,
-    );
-    yield* Ref.set(hostname, null);
-    yield* TestClock.adjust("30 seconds");
-    // No `ended`: the browser reconnects, and the host check refuses it while Connect is gone.
-    const received = Array.from(yield* Fiber.join(collecting));
-    assert.deepEqual(
-      received.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
-      ["view", "snapshot"],
-    );
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
-    yield* Ref.set(hostname, "env.t3.test");
-    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
-  }).pipe(Effect.provide(layerTest)),
+    const hostname = yield* Ref.make<string | null>("env.t3.test");
+    yield* Effect.gen(function* () {
+      const { guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* joinApproved(credential);
+      const collecting = yield* Stream.runCollect(yield* guestShares.stream(session)).pipe(
+        Effect.forkChild,
+      );
+      yield* Ref.set(hostname, null);
+      yield* TestClock.adjust("30 seconds");
+      // No `ended`: the browser reconnects, and the host check refuses it while Connect is gone.
+      const received = Array.from(yield* Fiber.join(collecting));
+      assert.deepEqual(
+        received.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
+        ["view", "snapshot"],
+      );
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
+      yield* Ref.set(hostname, "env.t3.test");
+      assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
+    }).pipe(Effect.provide(guestLayer(Ref.get(hostname))));
+  }),
 );
 
 it.effect("refuses new links and every guest request while the beta is off", () =>
@@ -1410,7 +1426,7 @@ it.effect("sends a guest's files as the guest's message and keeps them the guest
 
 it.effect("serves the shared thread's files to its guest, never another thread's", () =>
   Effect.gen(function* () {
-    const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
+    const { orchestrator, guestShares, session } = yield* joinedGuest;
     // Another thread's guest attaches a file.
     const other = yield* shareThreadFor(ThreadId.make("thread:other-share"));
     const otherGuest = yield* guestShares.redeem({ credential: other.credential, name: "Eve" });
@@ -1471,7 +1487,6 @@ it.effect("serves the shared thread's files to its guest, never another thread's
       )).reason,
       "stale_page",
     );
-    assert.isDefined(shareId);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

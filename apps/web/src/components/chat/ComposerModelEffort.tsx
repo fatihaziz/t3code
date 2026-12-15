@@ -7,7 +7,7 @@ import {
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   type LucideIcon,
@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useId, useRef, useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   Menu,
@@ -99,7 +99,7 @@ export function describeComposerEffort(
   traits: TraitsSelectionInput | null,
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { suffix: ReactNode; detail: string | null } {
   if (!traits) return { suffix: null, detail: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
@@ -263,6 +263,26 @@ function PickerSlider(props: {
           className="absolute inset-x-0.5 inset-y-0 h-full w-[calc(100%-0.25rem)] cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:size-6 [&::-webkit-slider-thumb]:appearance-none [&::-moz-range-thumb]:size-6"
           onChange={(event) => props.onChange(event.currentTarget.valueAsNumber)}
           onKeyDown={(event) => {
+            if (
+              !permission &&
+              event.key.length === 1 &&
+              event.key.trim() &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.metaKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              const key = event.key.toLowerCase();
+              for (let offset = 1; offset <= stops.length; offset++) {
+                const next = (index + offset) % stops.length;
+                if (stops[next]?.label.toLowerCase().startsWith(key)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  props.onChange(next);
+                  return;
+                }
+              }
+            }
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault();
               event.stopPropagation();

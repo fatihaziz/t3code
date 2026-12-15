@@ -1,7 +1,7 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { FileTextIcon, RotateCcwIcon, SquarePenIcon, TriangleAlertIcon } from "lucide-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ContextRotationLevel } from "../../lib/contextRotation";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -31,7 +31,7 @@ export function contextRotationBannerItem(
     readonly onNewThread?: (() => void) | undefined;
     readonly onDismiss: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const title =
     level === "error"

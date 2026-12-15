@@ -34,10 +34,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
@@ -56,22 +56,6 @@ import {
 } from "./usageCachePurge.ts";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 import * as UsageService from "./UsageService.ts";
-
-vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
-  const original =
-    await importOriginal<typeof import("../../../../packages/provider-muse/src/server/sdk.ts")>();
-  return {
-    ...original,
-    createMuseSdkHostEffect: vi.fn(() =>
-      Effect.fail(
-        new original.MuseSdkError({
-          operation: "start",
-          cause: new Error("Muse is not installed in test"),
-        }),
-      ),
-    ),
-  };
-});
 
 function createSeededRng(seed: number) {
   let state = seed >>> 0;
@@ -162,12 +146,6 @@ function makeUsageServiceLayer(input: {
       APPDATA: NodePath.join(input.home, "config"),
     }),
     ServerSettings.layerTest(input.settings),
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
-    Layer.mock(ServerSecretStore.ServerSecretStore)({
-      get: () => Effect.succeedNone,
-      set: () => Effect.void,
-      remove: () => Effect.void,
-    }),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
@@ -179,8 +157,15 @@ function makeUsageServiceLayer(input: {
     Layer.provideMerge(baseDeps),
   );
   const hostLayer = Layer.mergeAll(
-    configLayer,
-    ProviderHostLive.layer.pipe(Layer.provideMerge(configLayer)),
+    ProviderHostLive.layer.pipe(
+      Layer.provideMerge(
+        BackgroundPolicy.layer.pipe(
+          Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+        ),
+      ),
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(configLayer),
+    ),
     CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)),
   );
 
@@ -192,7 +177,7 @@ function makeUsageServiceLayer(input: {
   return Layer.mergeAll(
     cursorLayer,
     AntigravityUsage.layer.pipe(Layer.provideMerge(hostLayer)),
-    MuseUsageHome.layer.pipe(Layer.provideMerge(hostLayer)),
+    Layer.succeed(MuseUsageHome.MuseUsageHome, { resolve: () => Effect.succeedSome(undefined) }),
   );
 }
 
@@ -528,6 +513,7 @@ describe("Usage comparison prerequisite fixes (#46198, #48929, DST 26h cap, revo
           NodeFSP.writeFile(NodePath.join(claudeDir, "sess.jsonl"), lines),
         );
 
+        yield* TestClock.setTime(Date.parse("2026-11-02T05:05:00.000Z"));
         const layer = makeUsageServiceLayer({
           home: tempDir,
           stateDir: NodePath.join(tempDir, "state"),
@@ -544,7 +530,6 @@ describe("Usage comparison prerequisite fixes (#46198, #48929, DST 26h cap, revo
         });
 
         yield* Effect.gen(function* () {
-          yield* TestClock.setTime(Date.parse("2026-11-02T05:05:00.000Z"));
           const service = yield* UsageService.make;
 
           // 1) 25h DST fall-back day in America/New_York succeeds.

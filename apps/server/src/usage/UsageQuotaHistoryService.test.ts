@@ -799,11 +799,7 @@ describe("Migration 135_UsageQuotaSnapshots & UsageQuotaHistoryService", () => {
         const settingsLayer = ServerSettings.layer.pipe(
           Layer.provideMerge(
             Layer.mergeAll(
-              Layer.mock(ServerSecretStore.ServerSecretStore)({
-                get: () => Effect.succeedNone,
-                set: () => Effect.void,
-                remove: () => Effect.void,
-              }),
+              ServerSecretStore.layer.pipe(Layer.provide(config)),
               ManagedPolicy.layerTest(),
               sqlite,
             ),

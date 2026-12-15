@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/proposedPlanText";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { isCompactionCommandMessage } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import type {
   MessageId,
   OrchestrationV2Run,
@@ -16,7 +16,7 @@ import type {
   RunId,
 } from "@t3tools/contracts";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 import type { TimelineEntry } from "./session-logic";
 import { delegationPrompt } from "./components/chat/composerTaskCommand";
 
@@ -25,7 +25,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   options?: {
     maxLines?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);

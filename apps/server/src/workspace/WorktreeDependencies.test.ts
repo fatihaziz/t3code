@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
@@ -127,21 +128,20 @@ const withHarness = <A, E>(
       const serviceFs =
         options.failRemove === undefined
           ? fs
-          : (new Proxy(fs, {
-              get(target, property) {
-                if (property === "remove") {
-                  return (
-                    targetPath: string,
-                    removeOptions?: { readonly recursive?: boolean; readonly force?: boolean },
-                  ) =>
-                    options.failRemove!(targetPath)
-                      ? Effect.fail("simulated marker removal failure")
-                      : target.remove(targetPath, removeOptions);
-                }
-                const value = Reflect.get(target, property, target);
-                return typeof value === "function" ? value.bind(target) : value;
-              },
-            }) as unknown as FileSystem.FileSystem);
+          : FileSystem.FileSystem.of({
+              ...fs,
+              remove: (target, removeOptions) =>
+                options.failRemove?.(target)
+                  ? Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "remove",
+                        pathOrDescriptor: target,
+                      }),
+                    )
+                  : fs.remove(target, removeOptions),
+            });
       let threadReads = 0;
       const fileSystemLayer = Layer.succeed(FileSystem.FileSystem, serviceFs);
       const baseLayer = Layer.mergeAll(

@@ -2,8 +2,6 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -23,17 +21,21 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 import { McpSchema, McpServer } from "effect/ai";
 
-import * as GitManager from "../git/GitManager.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import {
+  gitManagerTestLayer,
+  pullRequestServiceTestLayer,
+  v2PullRequestThread,
+} from "../../testkit/PullRequestFixtures.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { v2PullRequestThread } from "../orchestration-v2/testkit/pullRequestFixtures.ts";
-import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { HeadroomProtocol2Client, resolveHeadroomBinary, sha256Hex } from "./HeadroomProtocol2.ts";
 import * as TokenSaverService from "./TokenSaverService.ts";
@@ -186,33 +188,50 @@ function buildMcpTestLayer(options: {
     stateDir: options.stateDir,
   }).pipe(Layer.provide(sqlLayer));
 
-  const mockDeps = Layer.mergeAll(
-    Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: (id) => Effect.succeed(threadsById.get(id) ?? null),
+  const pullRequests = pullRequestServiceTestLayer({
+    addressedProject: () => Effect.succeed(project),
+    checkLogs: options.checkLogsImpl,
+  });
+  const dependencies = Layer.mergeAll(
+    Layer.effect(
+      ThreadManagement.ThreadManagementService,
+      Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+        ThreadManagement.ThreadManagementService.of({
+          ...real,
+          getThreadShell: (id) => Effect.succeed(threadsById.get(id) ?? null),
+        }),
+      ),
+    ),
+    Layer.effect(
+      Orchestrator.OrchestratorV2,
+      Effect.map(Orchestrator.OrchestratorV2, (real) =>
+        Orchestrator.OrchestratorV2.of({
+          ...real,
+          getThreadShell: (id) => Effect.succeed(threadsById.get(id) ?? null),
+        }),
+      ),
+    ),
+    Layer.effect(
+      ProjectService.ProjectService,
+      Effect.map(ProjectService.ProjectService, (real) =>
+        ProjectService.ProjectService.of({
+          ...real,
+          getShell: (id) =>
+            Effect.succeed(id === PROJECT_ID ? Option.some(project) : Option.none()),
+          listShells: () => Effect.succeed([project]),
+        }),
+      ),
+    ),
+    pullRequests,
+    PullRequestReviewGuideService.layer.pipe(
+      Layer.provide(PullRequestReviewGuides.layer),
+      Layer.provide(pullRequests),
+    ),
+    Layer.succeed(PullRequestWatchService.PullRequestWatchService, {
+      setWatching: () => Effect.die("Unexpected watch request in ci_logs"),
     }),
-    Layer.mock(PeerForwarding.PeerForwarding)({}),
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) => Effect.succeed(threadsById.get(id) ?? null),
-      dispatch: () => Effect.void as never,
-    }),
-    Layer.mock(ProjectService.ProjectService)({
-      getShell: (id) => Effect.succeed(id === PROJECT_ID ? Option.some(project) : Option.none()),
-      listShells: () => Effect.succeed([project]),
-    }),
-    Layer.mock(PullRequestService.PullRequestService)({
-      addressedProject: () => Effect.succeed(project),
-      checkLogs: options.checkLogsImpl,
-    }),
-    Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
-    Layer.mock(GitManager.GitManager)({}),
-    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-      forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
-    }),
-    Layer.mock(ServerSettings.ServerSettingsService)({}),
-    tokenSaverLayer,
-    sqlLayer,
-    NodeServices.layer,
-    NodeCrypto.layer,
+    gitManagerTestLayer(),
+    WorkspaceFolders.layer,
   );
 
   return Layer.mergeAll(
@@ -222,7 +241,8 @@ function buildMcpTestLayer(options: {
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(tokenSaverLayer),
-    Layer.provide(mockDeps),
+    Layer.provide(dependencies),
+    Layer.provide(makeMcpTestBaseLayer({ prefix: "t3-tokensaver-mcp-" })),
   );
 }
 

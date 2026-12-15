@@ -20,6 +20,7 @@ import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import refreshLinkLabelSearchText from "./Migrations/138_RefreshLinkLabelSearchText.ts";
 import pendingGuestConnections from "./Migrations/134_PendingGuestConnections.ts";
+import activeShellIndex from "./Migrations/143_ActiveShellIndexDelegatedFrom.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -41,7 +42,7 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
-  it.effect.each(["upstream", "fork", "legacy"])(
+  it.effect.each(["upstream", "fork", "legacy", "nightly"])(
     "resumes every %s prefix without changing recorded rows",
     (origin) => {
       const upstream = origin !== "fork";
@@ -53,10 +54,18 @@ describe("runMigrations", () => {
       ];
       const main = ["RefreshLinkLabelSearchText", "ScheduledTaskGateScript"];
       const indexes = ["DropUnusedNodeAndTurnItemIndexes", "EffectClaimIndex"];
+      const added = migrationManifest.filter(([id]) => id > 142).map(([, name]) => name);
       const order =
-        origin === "upstream"
-          ? [...main, ...indexes, ...fork, "UsageImports"]
-          : [...(upstream ? [...main, ...fork] : [...fork, ...main]), "UsageImports", ...indexes];
+        origin === "nightly"
+          ? [...main, ...indexes, ...added, ...fork, "UsageImports"]
+          : origin === "upstream"
+            ? [...main, ...indexes, ...fork, "UsageImports", ...added]
+            : [
+                ...(upstream ? [...main, ...fork] : [...fork, ...main]),
+                "UsageImports",
+                ...indexes,
+                ...added,
+              ];
       const tail = order.map((name, index) => [134 + index, name] as const);
       return Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -71,7 +80,14 @@ describe("runMigrations", () => {
           yield* pendingGuestConnections;
           yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (136,'PendingGuestConnections')`;
         }
-        for (const [id, name] of tail.slice(origin === "legacy" ? 3 : upstream ? 1 : 0)) {
+        if (origin === "nightly") {
+          yield* runMigrations({ toMigrationInclusive: 137 });
+          yield* activeShellIndex;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (138,'ActiveShellIndexDelegatedFrom')`;
+        }
+        for (const [id, name] of tail.slice(
+          origin === "nightly" ? 5 : origin === "legacy" ? 3 : upstream ? 1 : 0,
+        )) {
           assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: id }), [[id, name]]);
           assert.deepStrictEqual(yield* history, [...before, ...tail.slice(0, id - 133)]);
         }
@@ -80,6 +96,10 @@ describe("runMigrations", () => {
         const columns =
           yield* sql`SELECT name FROM pragma_table_info('scheduled_tasks') WHERE name = 'gate_script'`;
         assert.lengthOf(columns, 1);
+        assert.lengthOf(
+          yield* sql`SELECT name FROM pragma_table_info('scheduled_tasks') WHERE name IN ('send_mode', 'last_run_queued')`,
+          2,
+        );
         const objects = yield* sql`SELECT name FROM sqlite_master WHERE name IN (
           'orchestration_v2_pending_guest_connections_idx', 'usage_quota_snapshots',
           'orchestration_v2_thread_workflow_stage_idx', 'token_saver_hash_owners',
@@ -211,9 +231,10 @@ describe("runMigrations", () => {
         v2Migrations,
       );
       assert.deepStrictEqual(
-        steps,
+        steps.map((step) => step && { current: step.current, total: step.total }),
         v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
       );
+      assert.isTrue(steps.some((step) => step?.long));
       assert.deepStrictEqual(loggedSteps, steps);
       assert.isNull(yield* Ref.get(current));
       assert.deepStrictEqual(

@@ -21,14 +21,14 @@ import * as Result from "effect/Result";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { decideThreadWorkflowState, deriveWorkflowAuthority } from "./ThreadWorkflowDecider.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 /**
  * Bounded model (R1, R2, child C1; depth <= 10) checking child isolation,
@@ -358,10 +358,10 @@ it.effect(
     const adapter = {
       instanceId,
       driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
       openSession: () => Effect.die("No provider needed"),
-    } as ProviderAdapter.ProviderAdapterV2["Service"];
+    } as ProviderAdapter.ProviderAdapter["Service"];
     const layerDatabase = SqlitePersistence.layerMemory;
     const layer = Layer.mergeAll(
       NodeCrypto.layer,

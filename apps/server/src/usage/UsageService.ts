@@ -145,6 +145,7 @@ interface TranscriptSource {
   readonly format: TranscriptUsageFormat<unknown>;
   readonly dir: string;
   readonly volumeId: string;
+  readonly transcriptDirs: readonly string[];
   readonly physicalSourceId?: string;
   readonly fileName?: string;
   readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
@@ -221,7 +222,12 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
-const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String });
+const CachedSource = Schema.Struct({
+  dir: Schema.String,
+  volumeId: Schema.String,
+  // Keep canonical roots when a symlink disappears, so its cached files still belong here.
+  transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
 
 // The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
 function grokInstanceEnabled(
@@ -432,7 +438,10 @@ export const make = Effect.gen(function* () {
         for (const key of lastFullScans.keys()) {
           if (
             key.startsWith(prevPrefix) &&
-            isWithinDirectory(filePath, key.slice(prevPrefix.length))
+            key
+              .slice(prevPrefix.length)
+              .split("\0")
+              .some((root) => isWithinDirectory(filePath, root))
           ) {
             lastFullScans.delete(key);
           }
@@ -484,7 +493,10 @@ export const make = Effect.gen(function* () {
     Array<{ readonly scannedAtMs: number; readonly windowStartMs: number }>
   >();
   let lastScanReaderFreshAtMs = 0;
-  const coverageKey = (source: TranscriptSource) => `${source.provider}\0${source.dir}`;
+  const coverageKey = (source: TranscriptSource) =>
+    source.transcriptDirs.length === 1 && source.transcriptDirs[0] === source.dir
+      ? `${source.provider}\0${source.dir}`
+      : `${source.provider}\0${source.dir}\0${source.transcriptDirs.join("\0")}`;
   let cacheDirty = false;
   const cover = (source: TranscriptSource, windowStartMs: number) => {
     if ((coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs) return;
@@ -791,7 +803,7 @@ export const make = Effect.gen(function* () {
         const paths =
           reader.kind === "transcripts"
             ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
-                entry.refreshing ? [] : [entry.dir],
+                entry.refreshing ? [] : (entry.transcriptDirs ?? [entry.dir]),
               )
             : [];
         requests.push({
@@ -815,6 +827,19 @@ export const make = Effect.gen(function* () {
     const pendingByKey = new Map<string, ScannedDir>();
     const instanceIdsByKey = new Map<string, Set<ProviderInstanceId>>();
     const pendingInstanceIdsByKey = new Map<string, Set<ProviderInstanceId>>();
+    const seenRoots = new Set<string>();
+    const resolvePathWithFallback = (targetPath: string, cachedPath: string | undefined) =>
+      fileSystem.realPath(targetPath).pipe(
+        Effect.catch(() => {
+          if (cachedPath !== undefined) return Effect.succeed(cachedPath);
+          const parent = path.dirname(targetPath);
+          if (parent === targetPath) return Effect.succeed(targetPath);
+          return fileSystem.realPath(parent).pipe(
+            Effect.map((realParent) => path.join(realParent, path.basename(targetPath))),
+            Effect.orElseSucceed(() => targetPath),
+          );
+        }),
+      );
     const sources = yield* Effect.forEach(
       transcriptReaders.filter(
         ({ reader }) => providersFilter === undefined || providersFilter.has(reader.provider),
@@ -880,7 +905,13 @@ export const make = Effect.gen(function* () {
       set.add(instanceId);
     };
     for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, fileName, refreshing, instanceId } of directories) {
+      for (const {
+        dir: directory,
+        transcriptDirs,
+        fileName,
+        refreshing,
+        instanceId,
+      } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           addInstanceId(pendingInstanceIdsByKey, key, instanceId);
@@ -897,9 +928,22 @@ export const make = Effect.gen(function* () {
         }
         const sourceKey = provider + "\0" + directory;
         const previous = sourceCache.get(sourceKey);
-        const dir = yield* fileSystem
-          .realPath(directory)
-          .pipe(Effect.orElseSucceed(() => previous?.dir ?? directory));
+        const dir = yield* resolvePathWithFallback(directory, previous?.dir);
+        const requestedRoots =
+          transcriptDirs !== undefined && transcriptDirs.length > 0 ? transcriptDirs : [directory];
+        const resolvedRoots = Object.fromEntries(
+          yield* Effect.forEach(
+            requestedRoots,
+            Effect.fnUntraced(function* (root) {
+              const canonical =
+                root === directory
+                  ? dir
+                  : yield* resolvePathWithFallback(root, previous?.transcriptDirs?.[root]);
+              return [root, canonical] as const;
+            }),
+          ),
+        );
+        const roots = [...new Set(Object.values(resolvedRoots))];
         const currentVolumeId = yield* Effect.promise(() => readDirectoryVolumeId(dir));
         const needsHistoryCheck =
           previous?.dir === dir &&
@@ -916,25 +960,57 @@ export const make = Effect.gen(function* () {
                 entry.mtimeMs >= retentionCutoffMs &&
                 (entry.records.length + entry.tailRecords.length > 0 ||
                   entry.malformedRecords.length > 0) &&
-                isWithinDirectory(filePath, dir),
+                roots.some((root) => isWithinDirectory(filePath, root)),
             );
         const volumeId =
           previous?.dir === dir && (hasRetainedHistory || !currentVolumeId)
             ? previous.volumeId || currentVolumeId
             : currentVolumeId;
-        if (previous?.dir !== dir || previous.volumeId !== volumeId) {
-          sourceCache.set(sourceKey, { dir, volumeId });
+        const storedRoots = transcriptDirs === undefined ? undefined : resolvedRoots;
+        const previousRoots = previous?.transcriptDirs;
+        const rootsChanged =
+          storedRoots === undefined
+            ? previousRoots !== undefined
+            : previousRoots === undefined ||
+              Object.keys(previousRoots).length !== Object.keys(storedRoots).length ||
+              Object.entries(storedRoots).some(
+                ([root, canonical]) => previousRoots[root] !== canonical,
+              );
+        if (previous?.dir !== dir || previous.volumeId !== volumeId || rootsChanged) {
+          sourceCache.set(sourceKey, {
+            dir,
+            volumeId,
+            ...(storedRoots === undefined ? {} : { transcriptDirs: storedRoots }),
+          });
           cacheDirty = true;
         }
         const key = `${provider}\0${dir}`;
         addInstanceId(instanceIdsByKey, key, instanceId);
-        if (dirsByKey.has(key)) continue;
+        const uniqueRoots = roots.filter((root) => {
+          const rootKey = `${provider}\0${root}`;
+          if (seenRoots.has(rootKey)) return false;
+          seenRoots.add(rootKey);
+          return true;
+        });
+        // Homes can share an active directory yet keep separate archives; fold those into one source.
+        const shared = dirsByKey.get(key);
+        if (shared !== undefined) {
+          if (uniqueRoots.length > 0) {
+            dirsByKey.set(key, {
+              ...shared,
+              transcriptDirs: [...shared.transcriptDirs, ...uniqueRoots],
+            });
+          }
+          continue;
+        }
+        if (uniqueRoots.length === 0) continue;
         const sourceId = yield* physicalSourceId(dir);
         dirsByKey.set(key, {
           provider,
           format,
           dir,
           volumeId,
+          transcriptDirs: uniqueRoots,
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
           ...(fileName === undefined ? {} : { fileName }),
         });
@@ -1463,6 +1539,7 @@ export const make = Effect.gen(function* () {
     readonly provider: UsageProviderKind;
     readonly dir: string;
     readonly volumeId: string;
+    readonly transcriptDirs?: readonly string[];
     readonly physicalSourceId?: string;
     readonly hostId?: string;
     readonly status?: UsageSource["status"];
@@ -1479,27 +1556,50 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-    const { provider, format, dir, volumeId, physicalSourceId, fileName, instanceIds } = source;
+    const {
+      provider,
+      format,
+      dir,
+      volumeId,
+      transcriptDirs,
+      physicalSourceId,
+      fileName,
+      instanceIds,
+    } = source;
     const identity = {
       provider,
       dir,
       volumeId,
+      transcriptDirs,
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
       ...(instanceIds === undefined ? {} : { instanceIds }),
     };
-    const exists = yield* fileSystem
-      .exists(dir)
-      .pipe(Effect.catchCause(() => Effect.succeed(false)));
-    if (!exists) {
-      cover(source, windowStartMs);
-      recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+    const rootPresence = yield* Effect.forEach(
+      transcriptDirs,
+      Effect.fnUntraced(function* (root) {
+        // Treat existence-check errors (e.g. permission failures) as present so the walk reports unread paths.
+        const exists = yield* fileSystem.exists(root).pipe(Effect.orElseSucceed(() => true));
+        return { root, exists };
+      }),
+    );
+    const presentRoots = rootPresence.filter((entry) => entry.exists);
+    if (presentRoots.length === 0) {
+      if (!fromMemory) {
+        cover(source, windowStartMs);
+        recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+      }
       return { ...identity, files: null } satisfies ScannedDir;
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
-    const { files, walked, failedPaths } = yield* Effect.promise(() =>
-      listTranscriptFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
+    const listings = yield* Effect.forEach(presentRoots, ({ root }) =>
+      Effect.promise(() =>
+        listTranscriptFiles(root, windowStartMs, fileName === undefined ? undefined : { fileName }),
+      ),
     );
+    const files = listings.flatMap((listing) => listing.files);
+    const walked = listings.flatMap((listing) => listing.walked);
+    const failedPaths = listings.reduce((sum, listing) => sum + listing.failedPaths, 0);
     const read = yield* Effect.forEach(
       files,
       (file) =>
@@ -1544,7 +1644,9 @@ export const make = Effect.gen(function* () {
       if (!livePaths.has(originalPath) && deleteFileCache(originalPath)) cacheDirty = true;
     }
     const unread = failedPaths + read.filter((file) => file.failed).length;
-    if (unread === 0) {
+    // The first root holds active transcripts; without it, other roots alone are not complete.
+    const primaryMissing = rootPresence[0]?.exists === false;
+    if (unread === 0 && !primaryMissing) {
       cover(source, windowStartMs);
       recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
     }
@@ -1561,7 +1663,12 @@ export const make = Effect.gen(function* () {
             status: "partial",
             message: `${unread} transcript path(s) could not be read; usage may be incomplete.`,
           }
-        : {}),
+        : primaryMissing
+          ? {
+              status: "partial",
+              message: "Active transcript directory is missing; usage may be incomplete.",
+            }
+          : {}),
     } satisfies ScannedDir;
   });
 
@@ -1644,7 +1751,12 @@ export const make = Effect.gen(function* () {
               !dirs.some(
                 (other) =>
                   other.provider !== dir.provider &&
-                  (isWithinDirectory(other.dir, dir.dir) || isWithinDirectory(dir.dir, other.dir)),
+                  other.transcriptDirs.some((otherRoot) =>
+                    dir.transcriptDirs.some(
+                      (root) =>
+                        isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
+                    ),
+                  ),
               )
                 ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
                 : undefined;
@@ -1729,14 +1841,24 @@ export const make = Effect.gen(function* () {
     readonly preFiltered: boolean;
   }
 
+  const withinDirs = (roots: readonly string[]) => {
+    const checks = roots.map(withinDir);
+    return (filePath: string) => checks.some((check) => check(filePath));
+  };
+
   const retainedFilesForDir = (
-    { provider, dir, files }: Pick<ScannedDir, "provider" | "dir" | "files">,
+    {
+      provider,
+      dir,
+      transcriptDirs,
+      files,
+    }: Pick<ScannedDir, "provider" | "dir" | "transcriptDirs" | "files">,
     retainedSinceMs: number,
   ): ScannedFile[] => {
     const retainedFiles: ScannedFile[] = [...(files ?? [])];
     if (!transcriptFormats.has(provider)) return retainedFiles;
     const livePaths = new Set(retainedFiles.map((file) => file.path));
-    const isRetained = withinDir(dir);
+    const isRetained = withinDirs(transcriptDirs ?? [dir]);
     for (const [filePath, entry] of fileCache) {
       if (
         entry.provider !== provider ||
@@ -1852,7 +1974,6 @@ export const make = Effect.gen(function* () {
       windowEndMs,
       retentionCutoffMs,
       detectRevokedUsageChanges(undefined, settings).affectedProviders,
-      input.maxStaleMs,
     );
     const matcher = imports.length ? makeReconciler() : undefined;
     // Imported histories can change independently of the scan/rates cache files.
@@ -1939,10 +2060,11 @@ export const make = Effect.gen(function* () {
       );
       // A window no complete scan has read would show partial totals, so every directory must cover it.
       // Saved files are keyed by path, so two providers reading one directory keep only one parse.
+      const allTranscriptDirs = resolved.dirs.flatMap((source) => source.transcriptDirs);
       const fromMemory =
         provisional &&
         resolved.dirs.length > 0 &&
-        new Set(resolved.dirs.map((source) => source.dir)).size === resolved.dirs.length &&
+        new Set(allTranscriptDirs).size === allTranscriptDirs.length &&
         resolved.dirs.every(
           (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
         );
@@ -2023,9 +2145,9 @@ export const make = Effect.gen(function* () {
     });
     // Usage two transcripts share counts in the first one, so saved files take the order an exact
     // scan reads them in: walked files in walk order, then the directory's deleted files.
-    for (const { provider, dir, walked } of fromMemory ? [] : scannedDirs) {
+    for (const { provider, dir, transcriptDirs, walked } of fromMemory ? [] : scannedDirs) {
       if (walked === undefined) continue;
-      const within = withinDir(dir);
+      const within = withinDirs(transcriptDirs ?? [dir]);
       const saved = [...fileCache.keys()];
       const members = new Set(
         saved.filter(
@@ -2254,7 +2376,7 @@ export const make = Effect.gen(function* () {
       let scannedFiles = 0;
       let skippedFiles = 0;
       let malformedRecords = 0;
-      // Distinct per directory. Buckets carry per-cell session counts, but a
+      // Distinct per source. Buckets carry per-cell session counts, but a
       // session spans days and models, so clients total this figure instead.
       const sessionIds = new Set<string>();
       let counted = false;
