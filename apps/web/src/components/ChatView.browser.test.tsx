@@ -640,12 +640,12 @@ it.each([390, 920])("one-click effort on matching model slugs at %i", async (wid
   );
   await expect.element(search).toHaveFocus();
   await userEvent.keyboard("{Tab}");
+  await expect.element(levels).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
   await vi.waitFor(() =>
     expect(document.activeElement?.closest("[data-model-picker-sidebar]")).not.toBeNull(),
   );
-  await userEvent.keyboard("{Tab}");
-  await expect.element(levels).toHaveFocus();
-  await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Shift>}{Tab}{/Shift}");
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
   await expect.element(search).toHaveFocus();
   for (const row of [work, personal, work]) await row.hover();
   const effort = work.getByRole("button", { name: "Reasoning: Max" });
