@@ -8,6 +8,8 @@ import {
   GitCommandError,
   isLiveSubagentShell,
   MessageId,
+  type SwarmTeam,
+  type OrchestrationV2ConversationMessage,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
@@ -1321,6 +1323,30 @@ describe("OrchestratorMcpService provider resolution", () => {
   const parentThreadId = ThreadId.make("thread:mcp-providers-parent");
   const childThreadId = ThreadId.make("thread:mcp-providers-child");
   const parentRunId = RunId.make("run:mcp-providers-parent");
+  const parentMessageId = MessageId.make("message:mcp-assignments");
+  const parentMessages = (team?: SwarmTeam) =>
+    Effect.succeed(
+      new Map([
+        [
+          parentMessageId,
+          {
+            id: parentMessageId,
+            role: "user",
+            threadId: parentThreadId,
+            runId: parentRunId,
+            nodeId: null,
+            createdBy: "user",
+            creationSource: "web",
+            streaming: false,
+            attachments: [],
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
+            text: "Original question",
+            context: { version: 1, records: [], ...(team ? { team } : {}) },
+          } satisfies OrchestrationV2ConversationMessage,
+        ],
+      ]),
+    );
   const parentNodeId = NodeId.make("node:mcp-providers-root");
   const taskId = NodeId.make("node:mcp-providers-task");
   const projectId = ProjectId.make("project:mcp-providers");
@@ -1407,6 +1433,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       runs: [
         {
           id: parentRunId,
+          userMessageId: parentMessageId,
           ordinal: 1,
           status: "running",
           rootNodeId: parentNodeId,
@@ -1503,6 +1530,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
+          getMessagesById: () => parentMessages(),
           assertProviderInstanceEnabled: () => Effect.void,
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadRecords: (threadId) =>
@@ -1626,6 +1654,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
+          getMessagesById: () => parentMessages(),
           assertProviderInstanceEnabled: () => Effect.void,
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
@@ -2286,6 +2315,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             hasReceipt: () => Effect.succeed(false),
+            getMessagesById: () => parentMessages(),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2426,6 +2456,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             hasReceipt: () => Effect.succeed(false),
+            getMessagesById: () => parentMessages(),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2546,6 +2577,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const dependencies = Layer.mergeAll(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             hasReceipt: () => Effect.succeed(false),
+            getMessagesById: () => parentMessages(),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2651,6 +2683,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
+          getMessagesById: () => parentMessages(),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId
@@ -2760,6 +2793,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             hasReceipt: () => Effect.succeed(false),
+            getMessagesById: () => parentMessages(),
             getThreadRecords: (threadId) =>
               Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
             isProviderInstanceEnabledForProject: () => Effect.succeed(true),
@@ -3081,7 +3115,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect.each(["local", "remote"] as const)(
+  it.effect.each(["local", "remote", "compare"] as const)(
     "a blocking %s delegation cancelled mid-wait wakes its parent like an async task",
     (placement) =>
       Effect.gen(function* () {
@@ -3207,6 +3241,32 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: parentThreadId,
             messageId: MessageId.make("parent:message"),
             text: "Delegate a review and wait for it.",
+            ...(placement === "compare"
+              ? {
+                  context: {
+                    version: 1 as const,
+                    records: [],
+                    team: {
+                      mode: "compare" as const,
+                      kind: "code" as const,
+                      autoSize: false,
+                      pool: [],
+                      skills: ["review"],
+                      sources: ["files"],
+                      evaluation: "none" as const,
+                      synthesis: false,
+                      helpers: [
+                        {
+                          id: "c4404abe-0f12-44e8-91b8-1622867d231b",
+                          role: "Review change",
+                          instructions: "",
+                          target: { instanceId: codexInstanceId, model: "gpt-5.4" },
+                        },
+                      ],
+                    },
+                  },
+                }
+              : {}),
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
@@ -3218,7 +3278,10 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ? { target: { environmentId: remoteChild.environmentId } }
                 : {}),
               mode: "wait",
-              clientRequestId: "delegate-wait-cancelled",
+              clientRequestId:
+                placement === "compare"
+                  ? "c4404abe-0f12-44e8-91b8-1622867d231b"
+                  : "delegate-wait-cancelled",
             })
             .pipe(Effect.forkChild);
           yield* Deferred.await(waiting);
@@ -3230,7 +3293,20 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(task?.title, "Review change");
           if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
           // Local and linked tasks both report the options they were launched with.
-          assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
+          if (placement === "compare") {
+            assert.isTrue(
+              task!.id.endsWith("%3Adelegate-task%3Ac4404abe-0f12-44e8-91b8-1622867d231b"),
+            );
+            const child = yield* orchestrator.getThreadProjection(task!.childThreadId!);
+            assert.deepEqual(child.messages[0]?.context, { version: 1, records: [] });
+            assert.include(child.messages[0]?.text, "Requested skills: review");
+            assert.include(child.messages[0]?.text, "Delegate a review and wait for it.");
+            assert.equal(child.thread.interactionMode, "plan");
+            assert.equal(child.thread.runtimeMode, "approval-required");
+            assert.isUndefined(child.thread.modelSelection.options);
+          } else {
+            assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
+          }
           assert.equal(
             task?.completionWake,
             "always",
@@ -3347,6 +3423,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               hasReceipt: () => Effect.succeed(false),
+              getMessagesById: () => parentMessages(),
               assertProviderInstanceEnabled: () => Effect.void,
               isProviderInstanceEnabledForProject: () => Effect.succeed(true),
               getThreadRecords: (threadId) =>
@@ -3944,7 +4021,61 @@ describe("OrchestratorMcpService provider resolution", () => {
           ],
         } as const;
         const override = [{ id: "reasoningEffort", value: "max" }] as const;
+        const assignment = (
+          target: SwarmTeam["helpers"][number]["target"],
+          mode: "compare" | "swarm",
+        ) =>
+          ({
+            mode,
+            kind: "code",
+            autoSize: false,
+            pool: [],
+            skills: [],
+            sources: [],
+            evaluation: "none",
+            synthesis: false,
+            helpers: [
+              {
+                id: "a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2fb",
+                role: "Reviewer",
+                instructions: "Check assumptions.",
+                ...(target ? { target } : {}),
+              },
+            ],
+          }) as const;
         const cases = [
+          {
+            name: "compare exact options",
+            resumed: true,
+            team: assignment({ ...inherited, options: override }, "compare"),
+            expected: { ...inherited, options: override },
+          },
+          {
+            name: "swarm cross-provider",
+            team: assignment({ instanceId: peerId, model: "peer-second" }, "swarm"),
+            expected: { instanceId: peerId, model: "peer-second" },
+          },
+          {
+            name: "explicit solo",
+            refused: true,
+            team: { ...assignment(undefined, "swarm"), mode: "one" },
+            expected: inherited,
+          },
+          {
+            name: "unavailable team pin",
+            refused: true,
+            team: assignment({ instanceId: peerId, model: "nonexistent" }, "swarm"),
+            expected: inherited,
+          },
+          {
+            name: "automatic team with no eligible candidates",
+            refused: true,
+            team: {
+              ...assignment(undefined, "swarm"),
+              pool: [{ instanceId: peerId, model: "nonexistent" }],
+            },
+            expected: inherited,
+          },
           {
             name: "partial override",
             target: { options: override },
@@ -4088,16 +4219,40 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               hasReceipt: () => Effect.succeed("retry" in testCase),
+              getMessagesById: (_, ids) => {
+                assert.deepEqual(ids, [parentMessageId]);
+                return parentMessages("team" in testCase ? testCase.team : undefined);
+              },
+              isProviderInstanceEnabledForProject: () => Effect.succeed(true),
               assertProviderInstanceEnabled: () => Effect.void,
-              getThreadRecords: (threadId) =>
-                Effect.succeed(
-                  threadId === parentThreadId
-                    ? parentProjection(
-                        commands.length > 0 ? [task] : [],
-                        "parent" in testCase ? testCase.parent : inherited,
-                      )
-                    : childProjection,
-                ),
+              getThreadRecords: (threadId) => {
+                if (threadId !== parentThreadId) return Effect.succeed(childProjection);
+                const parent = parentProjection(
+                  commands.length > 0 ? [task] : [],
+                  "parent" in testCase ? testCase.parent : inherited,
+                );
+                if (!("resumed" in testCase)) return Effect.succeed(parent);
+                const active = parent.runs[0]!;
+                const original = {
+                  ...active,
+                  id: RunId.make("original"),
+                  status: "failed" as const,
+                };
+                return Effect.succeed({
+                  ...parent,
+                  attempts: [],
+                  providerTurns: [],
+                  runs: [
+                    original,
+                    {
+                      ...active,
+                      ordinal: 2,
+                      userMessageId: MessageId.make("resume"),
+                      manualContinuationOfRunId: original.id,
+                    },
+                  ],
+                });
+              },
               dispatch: (command) =>
                 Effect.sync(() => {
                   commands.push(command);
@@ -4192,12 +4347,49 @@ describe("OrchestratorMcpService provider resolution", () => {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
             assert.deepEqual(capabilities.inheritedOptions, inherited.options);
-            yield* service.delegateTask(scope, {
-              task: "Review the change.",
-              target: yield* decodeTarget(testCase.target),
-              mode: "async",
-              clientRequestId: testCase.name,
-            });
+            if ("team" in testCase) {
+              const clientRequestId = testCase.team.helpers[0].id;
+              for (const invalid of [
+                { clientRequestId: "unknown" },
+                { clientRequestId, target: { model: "wrong" } },
+                { clientRequestId, target: { environmentId: EnvironmentId.make("elsewhere") } },
+                { clientRequestId, target: { options: [{ id: "reasoningEffort", value: "low" }] } },
+              ]) {
+                const error = yield* Effect.flip(
+                  service.delegateTask(scope, { task: "Other task", ...invalid }),
+                );
+                assert.equal(error.code, "invalid_request");
+              }
+              assert.lengthOf(commands, 0);
+              if ("refused" in testCase) {
+                const error = yield* Effect.flip(
+                  service.delegateTask(scope, { task: "Other task", clientRequestId }),
+                );
+                const solo = testCase.team.mode === "one";
+                assert.equal(error.code, solo ? "invalid_request" : "model_unavailable");
+                assert.include(error.message, solo ? "Solo" : "Reviewer");
+                assert.lengthOf(commands, 0);
+                return;
+              }
+              yield* service.delegateTask(scope, { task: "Other task", clientRequestId });
+              if (testCase.team.mode === "compare") {
+                assert.include(commands[0] as object, {
+                  title: "Reviewer",
+                  interactionMode: "plan",
+                  runtimeMode: "approval-required",
+                });
+                assert.include((commands[0] as { task: string }).task, "Original question");
+                assert.include((commands[0] as { task: string }).task, "Check assumptions.");
+                assert.include(commands[0] as object, { parentRunId });
+              }
+            } else {
+              yield* service.delegateTask(scope, {
+                task: "Review the change.",
+                target: yield* decodeTarget(testCase.target),
+                mode: "async",
+                clientRequestId: testCase.name,
+              });
+            }
             assert.deepEqual(
               (commands[0] as { modelSelection: unknown }).modelSelection,
               testCase.expected,
@@ -4238,6 +4430,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             hasReceipt: () => Effect.succeed(false),
+            getMessagesById: () => parentMessages(),
             assertProviderInstanceEnabled: () => Effect.void,
             getThreadRecords: (threadId) =>
               Effect.succeed(

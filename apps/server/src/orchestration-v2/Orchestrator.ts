@@ -11400,7 +11400,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
         text: command.task,
-        attachments: [],
+        attachments: command.comparisonInput?.attachments ?? [],
+        ...(command.comparisonInput
+          ? { context: { version: 1, records: command.comparisonInput.records } }
+          : {}),
         modelSelection: command.modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined

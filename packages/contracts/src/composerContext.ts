@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { ModelSelection } from "./modelSelection.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -327,9 +328,44 @@ export const GuestMessageAttribution = Schema.Struct({
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+const TeamSelection = ModelSelection.check(
+  Schema.makeFilter(
+    ({ options = [] }) => new Set(options.map(({ id }) => id)).size === options.length,
+  ),
+);
+
+export const SwarmTeam = Schema.Struct({
+  mode: Schema.Literals(["one", "compare", "swarm"]),
+  kind: Schema.Literals(["research", "write", "create", "code"]),
+  autoSize: Schema.Boolean,
+  helpers: Schema.Array(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isUUID()),
+      role: TrimmedNonEmptyString.check(
+        Schema.isMaxLength(512),
+        Schema.isPattern(/^[^\r\n\u2028\u2029]+$/),
+      ),
+      instructions: Schema.String,
+      target: Schema.optionalKey(TeamSelection),
+    }),
+  ).check(
+    Schema.isMaxLength(20),
+    Schema.makeFilter((helpers) => new Set(helpers.map(({ id }) => id)).size === helpers.length),
+  ),
+  pool: Schema.Array(TeamSelection),
+  sources: Schema.Array(TrimmedNonEmptyString),
+  skills: Schema.Array(TrimmedNonEmptyString),
+  evaluation: Schema.Literals(["none", "lead", "independent"]),
+  synthesis: Schema.Boolean,
+}).check(
+  Schema.makeFilter((team) => JSON.stringify(team).length <= COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS),
+);
+export type SwarmTeam = typeof SwarmTeam.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
+  team: Schema.optionalKey(SwarmTeam),
   guest: Schema.optional(GuestMessageAttribution),
   records: Schema.Array(Schema.Unknown)
     .check(

@@ -77,9 +77,11 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { assistantRoute, reviewedTarget, runAssistantReview } from "./assistantReview.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
@@ -1912,6 +1914,7 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    readonly teamAssignment?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1989,8 +1992,24 @@ const make = Effect.gen(function* () {
 
     const inheritedSelection = input.parent.thread.modelSelection;
     const requestedModel = input.target?.model;
+    if (input.teamAssignment && requestedModel && !input.skipProjectEnablementFilter) {
+      if (!provider.models.some((entry) => entry.slug === requestedModel)) {
+        return yield* failure(
+          "model_unavailable",
+          `Model ${requestedModel} is not advertised by provider ${instanceId}.`,
+        );
+      }
+      if (exhaustedUsageWindow(provider, yield* Clock.currentTimeMillis, requestedModel)) {
+        return yield* failure(
+          "provider_unavailable",
+          `Quota exhausted for ${requestedModel} on ${instanceId}.`,
+        );
+      }
+    }
     const antigravityTarget =
-      requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
+      requestedModel === undefined || input.teamAssignment
+        ? undefined
+        : antigravitySuffixedModel(provider, requestedModel);
     const model =
       antigravityTarget?.model ??
       requestedModel ??
@@ -2026,6 +2045,12 @@ const make = Effect.gen(function* () {
       ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
       : validatedOptions;
     if (input.skipAgentModeRefusal !== true) {
+      if (input.teamAssignment && requestedOptions !== input.target?.options) {
+        return yield* failure(
+          "invalid_request",
+          "Select current model options rather than a legacy effort alias.",
+        );
+      }
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
         picked: requestedOptions,
@@ -2038,6 +2063,7 @@ const make = Effect.gen(function* () {
     }
 
     const inheritsOptions =
+      !input.teamAssignment &&
       instanceId === inheritedSelection.instanceId &&
       (advertised?.slug ?? model) ===
         (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
@@ -3252,34 +3278,7 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
-      const title = firstLineTitle(input.title);
-      const environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
-        // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
-        });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
-      }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3293,6 +3292,88 @@ const make = Effect.gen(function* () {
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
       }
+      // A manual resume may deliver the original, unsent message under a new run ID.
+      let messageId = parentRun.userMessageId;
+      if (parentRun.manualContinuationOfRunId !== undefined) {
+        const history = yield* loadThreadRecords(parent.thread.id, [
+          "runs",
+          "attempts",
+          "providerTurns",
+        ]);
+        const attempt = history.attempts.find(({ id }) => id === parentRun.activeAttemptId);
+        if (attempt?.reason !== "steering_restart") {
+          messageId =
+            unsentManualContinuationSource(parentRun, history)?.userMessageId ?? messageId;
+        }
+      }
+      const messages = yield* threadManagement
+        .getMessagesById(parent.thread.id, [messageId])
+        .pipe(Effect.mapError(threadManagementFailure));
+      const message = messages.get(messageId);
+      if (message?.role !== "user") {
+        return yield* failure("parent_not_active", "Cannot verify the active run's user message.");
+      }
+      const team = message.context?.team;
+      if (team?.mode === "one") {
+        return yield* failure("invalid_request", "Solo mode does not permit delegation.");
+      }
+      const helper = team?.helpers.find(({ id }) => id === input.clientRequestId);
+      const pin = helper?.target;
+      const title = helper?.role ?? firstLineTitle(input.title);
+      const compare = team?.mode === "compare";
+      if (team) {
+        if (!helper && (!team.autoSize || team.helpers.length > 0)) {
+          return yield* failure(
+            "invalid_request",
+            "Pass the assigned helper ID as clientRequestId.",
+          );
+        }
+        const supplied = input.target;
+        const pinnedOptions = pin?.options ?? [];
+        if (
+          supplied &&
+          (!pin ||
+            supplied.environmentId !== undefined ||
+            (supplied.providerInstanceId !== undefined &&
+              supplied.providerInstanceId !== pin.instanceId) ||
+            (supplied.model !== undefined && supplied.model !== pin.model) ||
+            (supplied.options !== undefined &&
+              (supplied.options.length !== pinnedOptions.length ||
+                !pinnedOptions.every(({ id, value }) =>
+                  supplied.options?.some((option) => option.id === id && option.value === value),
+                ))))
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `Target conflicts with ${title ?? "automatic team assignment"}. Omit target.`,
+          );
+        }
+      }
+      const environmentId =
+        input.target === undefined
+          ? undefined
+          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+      if (input.target !== undefined && environmentId !== undefined) {
+        // The task's child runs as an ordinary thread there; this thread keeps the task.
+        const { taskId } = yield* remoteDelegation.delegate(scope, {
+          ...input,
+          expectedParentRunId: parentRun.id,
+          ...(title === undefined ? {} : { title }),
+          target: { ...input.target, environmentId },
+        });
+        return yield* input.mode === "wait"
+          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+          : readTask(scope, taskId, false, true);
+      }
+      if (
+        input.target?.projectId !== undefined &&
+        input.target.projectId !== parent.thread.projectId
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
+        );
+      }
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
         scope,
@@ -3301,12 +3382,22 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const cwd = yield* parentWorkspaceCwd(parent);
-      const route = assistantRoute({
-        workflow: parent.thread.workflowState,
-        main: parent.thread.workflowState != null && isListedThreadLineage(parent.thread.lineage),
-        replay: isRetryOfAcceptedDelegation,
-        target: input.target,
-      });
+      const route = pin
+        ? {
+            ...input.target,
+            providerInstanceId: pin.instanceId,
+            model: pin.model,
+            options: pin.options,
+          }
+        : team && !isRetryOfAcceptedDelegation
+          ? "review"
+          : assistantRoute({
+              workflow: parent.thread.workflowState,
+              main:
+                parent.thread.workflowState != null && isListedThreadLineage(parent.thread.lineage),
+              replay: isRetryOfAcceptedDelegation,
+              target: input.target,
+            });
       const home = yield* HostProcess.HomeDirectory;
       const windows = yield* HostProcess.isWindows;
       const providers = yield* loadProviders;
@@ -3325,10 +3416,28 @@ const make = Effect.gen(function* () {
               })
             : Effect.succeed(false),
         );
+        const now = yield* Clock.currentTimeMillis;
         const available = enabled.map((provider) => ({
           ...provider,
-          models: visibleModels(provider, settings.providerModelPreferences?.[provider.instanceId]),
+          models: visibleModels(
+            provider,
+            settings.providerModelPreferences?.[provider.instanceId],
+          ).filter(
+            ({ slug }) =>
+              !team ||
+              (!exhaustedUsageWindow(provider, now, slug) &&
+                (!team.pool.length ||
+                  team.pool.some(
+                    (entry) => entry.instanceId === provider.instanceId && entry.model === slug,
+                  ))),
+          ),
         }));
+        if (team && !available.some((provider) => provider.models.length)) {
+          return yield* failure(
+            "model_unavailable",
+            `No eligible models for ${title ?? "automatic assignment"}.`,
+          );
+        }
         pick = yield* Effect.tryPromise({
           try: (signal) =>
             runAssistantReview(input.role ?? "general", signal, home, windows, available),
@@ -3339,7 +3448,7 @@ const make = Effect.gen(function* () {
             ),
         });
         if (pick) requestedTarget = reviewedTarget(pick, available);
-        if (pick && !requestedTarget) {
+        if ((pick || team) && !requestedTarget) {
           return yield* failure(
             "model_unavailable",
             "No unique enabled T3 provider advertises the reviewed model and effort. No child started.",
@@ -3353,15 +3462,20 @@ const make = Effect.gen(function* () {
         cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
+        teamAssignment: !!team,
+      }).pipe(
+        Effect.mapError((error) =>
+          helper ? failure(error.code, `${helper.role}: ${error.message}`) : error,
+        ),
+      );
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
-        input.runtimeMode,
+        compare ? "approval-required" : input.runtimeMode,
         target,
       );
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
-        input.interactionMode,
+        compare ? "plan" : input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
@@ -3452,7 +3566,26 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
+              task: compare
+                ? [
+                    "Answer independently. Read only; do not edit files, delegate, or consult other answers.",
+                    team.skills.length ? `Requested skills: ${team.skills.join(", ")}` : "",
+                    team.sources.length ? `Requested sources: ${team.sources.join(", ")}` : "",
+                    helper?.instructions,
+                    message.text,
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n")
+                    .trim()
+                : taskPrompt(input),
+              ...(compare && !message.context?.guest
+                ? {
+                    comparisonInput: {
+                      records: message.context?.records ?? [],
+                      attachments: message.attachments,
+                    },
+                  }
+                : {}),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

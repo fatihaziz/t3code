@@ -4046,6 +4046,12 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    comparisonInput: Schema.optionalKey(
+      Schema.Struct({
+        records: OrchestrationMessageContext.fields.records,
+        attachments: Schema.Array(ChatAttachment),
+      }),
+    ),
     workerDecision: Schema.optional(ThreadWorkflowWorkerDecision),
     workerRole: Schema.optional(TrimmedNonEmptyString),
     ...OrchestrationV2CreationFields,

@@ -10,6 +10,7 @@ import {
 
 const decodeRecord = Schema.decodeUnknownOption(ComposerContextRecord);
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
+const encodeContext = Schema.encodeSync(OrchestrationMessageContext);
 
 const base = { version: 1, contextId: "ctx_1" } as const;
 
@@ -160,6 +161,43 @@ describe("ComposerContextRecord", () => {
 });
 
 describe("OrchestrationMessageContext", () => {
+  it("round-trips standalone team assignments and rejects ambiguous IDs and options", () => {
+    const helper = {
+      id: "a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2fb",
+      role: "Reviewer",
+      instructions: "",
+      target: { instanceId: "local", model: "review", options: [{ id: "effort", value: "high" }] },
+    };
+    const team = {
+      mode: "compare",
+      kind: "code",
+      autoSize: false,
+      helpers: [helper],
+      pool: [helper.target],
+      sources: [],
+      skills: [],
+      evaluation: "lead",
+      synthesis: true,
+    };
+    const wire = { version: 1, records: [], team };
+    expect(decodeContext(encodeContext(decodeContext(wire)))).toEqual(wire);
+    for (const helpers of [
+      [helper, helper],
+      [{ ...helper, id: "not-a-uuid" }],
+      [
+        {
+          ...helper,
+          target: {
+            ...helper.target,
+            options: helper.target.options.concat(helper.target.options),
+          },
+        },
+      ],
+    ]) {
+      expect(() => decodeContext({ ...wire, team: { ...team, helpers } })).toThrow();
+    }
+  });
+
   it("drops undecodable records and keeps valid siblings", () => {
     const context = decodeContext({
       version: 1,
