@@ -1079,7 +1079,15 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "efficient-context-limit",
     title: msg("Efficient context limit"),
     to: "/settings/threads",
-    searchTerms: [msg("context window tokens 180k 200k rotation handoff compaction ghost revert")],
+    scope: "environment-defaults",
+    searchTerms: [msg("context window tokens 280k rotation handoff compaction")],
+  },
+  {
+    id: "auto-compact-efficient-context",
+    title: msg("Auto-compact at the efficient context limit"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("automatic compaction all threads")],
   },
   {
     id: "unpin-confirmation",

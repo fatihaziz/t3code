@@ -63,7 +63,7 @@ import {
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type MessageId,
-  type OrchestrationV2IdleCompaction,
+  type OrchestrationV2AutomaticCompaction,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
@@ -2185,7 +2185,7 @@ export function deriveMessagesTimelineRows(
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
-  const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  const compactionRuns = new Map<RunId, OrchestrationV2AutomaticCompaction | undefined>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2214,6 +2214,7 @@ export function deriveMessagesTimelineRows(
   const compactionTitle = (runId: RunId | null | undefined, entryId: string) => {
     if (runId == null) return undefined;
     const reason = compactionRuns.get(runId);
+    if (reason === "efficientContext") return resolve(msg("Auto-compacted at the context limit"));
     if (reason !== undefined) return resolve(IDLE_COMPACTION_TITLES[reason]);
     const age = resumeCompactionAgeByEntryId.get(entryId);
     return age ? resolve(msg`Context compacted after ${{ age }} idle`) : undefined;

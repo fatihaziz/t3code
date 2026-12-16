@@ -149,6 +149,37 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it("distinguishes the efficient limit from legacy automatic compaction without a new wire reason", () => {
+  const labels = (id: string) =>
+    threadFeedCompactionLabels(
+      buildThreadFeed([
+        projected(
+          {
+            ...userMessage(),
+            messageId: MessageId.make(id),
+            createdBy: "agent",
+            creationSource: "server",
+            text: "/compact",
+          },
+          0,
+        ),
+        projected(
+          {
+            ...base("compaction", "2026-06-20T00:00:02.000Z", 1),
+            type: "compaction",
+            driver: ProviderDriverKind.make("codex"),
+            status: "completed",
+          },
+          1,
+        ),
+      ]),
+    )
+      .values()
+      .next().value?.title;
+  expect(labels("efficient-compact:thread:run")).toBe("Context compacted");
+  expect(labels("idle-compact:thread:run")).toBe("Auto-compacted before cache expiry");
+});
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);

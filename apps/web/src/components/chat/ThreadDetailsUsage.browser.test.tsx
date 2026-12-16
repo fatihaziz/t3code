@@ -1,9 +1,17 @@
 import { StrictMode } from "react";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ThreadId,
+  type ScopedThreadRef,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { useAtomSet } from "@effect/atom-react";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { TooltipProvider } from "../ui/tooltip";
@@ -11,6 +19,35 @@ import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { ThreadDetailsContext } from "./ThreadDetailsUsage";
+
+const policy = vi.hoisted(() => ({ writable: true, reject: false, save: vi.fn() }));
+const initialConfig = {
+  settings: { ...DEFAULT_SERVER_SETTINGS, efficientContextLimitTokens: 180_000 as number | null },
+};
+let config = Atom.make(initialConfig);
+vi.mock(import("~/state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => config) as never },
+  };
+});
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => policy.writable,
+}));
+vi.mock(import("~/hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useUpdateEnvironmentSettings: (environmentId) => {
+    const set = useAtomSet(config);
+    return (patch: ServerSettingsPatch, options) => {
+      policy.save(environmentId, patch);
+      if (policy.reject) return options?.onFailed?.();
+      set((current) => ({ settings: applyServerSettingsPatch(current.settings, patch) }));
+      options?.onSaved?.();
+    };
+  },
+}));
 
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
@@ -25,8 +62,11 @@ const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 
 function setup() {
+  config = Atom.make(initialConfig);
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
-  updateClientSettings({ efficientContextLimitTokens: 180_000 });
+  policy.writable = true;
+  policy.reject = false;
+  policy.save.mockClear();
   const anchor = document.createElement("div");
   document.body.append(anchor);
   useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true);
@@ -35,7 +75,6 @@ function setup() {
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
       anchor.remove();
-      updateClientSettings({ efficientContextLimitTokens: 180_000 });
       useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
     },
   };
@@ -65,6 +104,7 @@ function PopoverHarness({ fixture }: { readonly fixture: ReturnType<typeof setup
           >
             {() => (
               <ThreadDetailsContext
+                environmentId={threadRef.environmentId}
                 usage={{
                   usedTokens: 113_000,
                   maxTokens: 1_000_000,
@@ -84,7 +124,7 @@ function PopoverHarness({ fixture }: { readonly fixture: ReturnType<typeof setup
 }
 
 describe("ThreadDetailsContext efficient limit inline editor", () => {
-  it("edits the efficient limit inline inside the popover and persists to client settings", async () => {
+  it("writes the limit to the thread's environment and displays the acknowledged value", async () => {
     using fixture = setup();
     await using _screen = await act(async () => render(<PopoverHarness fixture={fixture} />));
 
@@ -103,7 +143,34 @@ describe("ThreadDetailsContext efficient limit inline editor", () => {
       name: "Edit efficient context limit (200k)",
     });
     await expect.element(updatedButton).toBeVisible();
-    expect(getClientSettings().efficientContextLimitTokens).toBe(200_000);
+    expect(policy.save).toHaveBeenCalledExactlyOnceWith(threadRef.environmentId, {
+      efficientContextLimitTokens: 200_000,
+    });
+  });
+
+  it("keeps the last saved value on failure", async () => {
+    using fixture = setup();
+    policy.reject = true;
+    await using _screen = await render(<PopoverHarness fixture={fixture} />);
+    const button = page.getByRole("button", { name: "Edit efficient context limit (180k)" });
+    await button.click();
+    await userEvent.fill(page.getByRole("textbox", { name: "Efficient context limit" }), "200k");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(button).toBeVisible();
+    expect(policy.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks inline and row edits without settings write permission", async () => {
+    using fixture = setup();
+    policy.writable = false;
+    await using _screen = await render(<PopoverHarness fixture={fixture} />);
+    const button = page.getByRole("button", { name: "Edit efficient context limit (180k)" });
+    await expect.element(button).toBeDisabled();
+    await page.getByText("Efficient", { exact: true }).click();
+    await expect
+      .element(page.getByRole("textbox", { name: "Efficient context limit" }))
+      .not.toBeInTheDocument();
+    expect(policy.save).not.toHaveBeenCalled();
   });
 
   it("enters edit mode when clicking the Efficient row label and keeps the popover open on Escape", async () => {
@@ -123,6 +190,6 @@ describe("ThreadDetailsContext efficient limit inline editor", () => {
       name: "Edit efficient context limit (180k)",
     });
     await expect.element(originalButton).toBeVisible();
-    expect(getClientSettings().efficientContextLimitTokens).toBe(180_000);
+    expect(policy.save).not.toHaveBeenCalled();
   });
 });

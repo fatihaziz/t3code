@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  EfficientContextLimitTokens,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -648,8 +649,18 @@ function decodeSettingsFile(
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
+          autoCompactAtEfficientContext: false,
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  const hasContextLimit =
+    Exit.isSuccess(parsed) &&
+    Predicate.isObject(parsed.value) &&
+    Object.hasOwn(parsed.value, "efficientContextLimitTokens");
+  return {
+    settings,
+    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
+    failure,
+    hasContextLimit,
+  };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -990,7 +1001,11 @@ const make = Effect.gen(function* () {
 
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
-      const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+      // A reset must not resurrect a legacy desktop limit on the next load.
+      const stripped = {
+        ...(stripDefaultServerSettings(settings, managed.defaults) as Record<string, unknown>),
+        efficientContextLimitTokens: settings.efficientContextLimitTokens,
+      };
       const sparseSettingsJson = yield* encodeServerSettingsJson(
         managed.keepStored === undefined
           ? stripped
@@ -1069,6 +1084,7 @@ const make = Effect.gen(function* () {
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
+    let hasContextLimit = false;
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
@@ -1077,6 +1093,7 @@ const make = Effect.gen(function* () {
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
       }
       settings = file.settings;
+      hasContextLimit = file.hasContextLimit;
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
@@ -1093,6 +1110,28 @@ const make = Effect.gen(function* () {
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
+    let migratedContextLimit = false;
+    if (settingsFileTrusted && !hasContextLimit) {
+      const legacy = yield* fs
+        .readFileString(pathService.join(stateDir, "client-settings.json"))
+        .pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              fromLenientJson(
+                Schema.Struct({ efficientContextLimitTokens: EfficientContextLimitTokens }),
+              ),
+            ),
+          ),
+          Effect.option,
+        );
+      if (Option.isSome(legacy)) {
+        settings = {
+          ...settings,
+          efficientContextLimitTokens: legacy.value.efficientContextLimitTokens,
+        };
+        migratedContextLimit = true;
+      }
+    }
     const readProviderHistory = sql<{
       readonly providerName: string;
       readonly providerInstanceId: string | null;
@@ -1184,6 +1223,7 @@ const make = Effect.gen(function* () {
       : folded;
     if (
       migrated !== loaded ||
+      migratedContextLimit ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {

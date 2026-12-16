@@ -742,6 +742,7 @@ export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
 interface CompactionMessageFields {
+  readonly id?: string;
   readonly role: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
@@ -822,16 +823,20 @@ export function parseGoalCommand(message: {
   }
 }
 
+// Agent-created messages already identify automatic compactions on older servers.
+export const EFFICIENT_COMPACTION_MESSAGE_PREFIX = "efficient-compact:";
+export type OrchestrationV2AutomaticCompaction = OrchestrationV2IdleCompaction | "efficientContext";
+
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
-): OrchestrationV2IdleCompaction | undefined {
+): OrchestrationV2AutomaticCompaction | undefined {
   if (!isCompactionCommandMessage(message)) return undefined;
   if (message.idleCompaction !== undefined) return message.idleCompaction;
-  // Servers before `idleCompaction` marked their own as agent-created.
-  return message.createdBy === "agent" && message.creationSource === "server"
-    ? "beforeCacheExpires"
-    : undefined;
+  if (message.createdBy !== "agent" || message.creationSource !== "server") return undefined;
+  return message.id?.startsWith(EFFICIENT_COMPACTION_MESSAGE_PREFIX)
+    ? "efficientContext"
+    : "beforeCacheExpires";
 }
 
 export const OrchestrationV2RunStatus = Schema.Literals([

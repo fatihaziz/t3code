@@ -5,6 +5,7 @@ import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   scheduledTaskThreadMode,
+  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -21,16 +22,28 @@ import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-/**
- * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away when its scheduled task fires again after expiry (Codex's cache never expires). Timers
- * live in memory, so a restart skips compactions still waiting.
- */
+/** Completed turns only. Restarting the server never wakes dormant sessions. */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+
+  const compactAtLimit = Effect.fn("IdleCompactionService.compactAtLimit")(
+    function* (run: OrchestrationV2Run) {
+      if (run.activeAttemptId === null || run.providerThreadId === null) return;
+      const current = yield* settings.getSettings;
+      if (current.autoCompactAtEfficientContext && current.efficientContextLimitTokens !== null) {
+        yield* orchestrator.compactAtEfficientContext(run);
+      }
+    },
+    (effect, run) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Context limit compaction skipped", { threadId: run.threadId, cause }),
+        ),
+      ),
+  );
 
   /** When the scheduled task that sent this run fires again in the same session, or null. */
   const nextScheduledRunMs = Effect.fn("IdleCompactionService.nextScheduledRunMs")(function* (
@@ -173,10 +186,17 @@ export const make = Effect.gen(function* () {
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
+    const completions = yield* FiberMap.make<RunId>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
         event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
+          ? FiberMap.run(completions, event.payload.id, compactAtLimit(event.payload), {
+              onlyIfMissing: true,
+            }).pipe(
+              Effect.andThen(
+                FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload)),
+              ),
+            )
           : Effect.void,
       ),
     );

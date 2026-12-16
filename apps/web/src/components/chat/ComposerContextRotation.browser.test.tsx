@@ -1,6 +1,13 @@
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProviderDriverKind, ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  WS_METHODS,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +24,8 @@ import {
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
   dispatchedCommands,
+  answerRpc,
+  publishSettingsPatch,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -78,6 +87,69 @@ function makeHighContextThread(
 }
 
 describe("ComposerContextRotation (Chromium)", () => {
+  it("uses one environment ceiling for automatic compaction and the thread warning", async () => {
+    const thread = makeHighContextThread(
+      "context-policy",
+      ProviderDriverKind.make("codex"),
+      ProviderInstanceId.make("codex"),
+      "gpt-5.4",
+    );
+    using _environment = installFakeEnvironment([thread], {
+      settings: { efficientContextLimitTokens: 280_000, autoCompactAtEfficientContext: true },
+    });
+    const save = vi.fn(({ patch }: { patch: ServerSettingsPatch }) =>
+      Effect.sync(() => publishSettingsPatch(patch)),
+    );
+    using _save = answerRpc(WS_METHODS.serverUpdateSettings, save);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await page.viewport(1280, 900);
+    const router = getRouter(createMemoryHistory({ initialEntries: ["/settings/threads"] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const field = page.getByRole("textbox", { name: "Efficient context limit" });
+    const toggle = page.getByRole("switch", {
+      name: "Auto-compact at the efficient context limit",
+    });
+    await expect.element(field).toHaveValue("280k");
+    await expect.element(toggle).toBeChecked();
+    const section = field.element().closest("section")!;
+    section.scrollIntoView({ block: "center" });
+    await page.screenshot({
+      path: "../../../../../tmp/efficient-context-wide.png",
+      element: section,
+    });
+    await toggle.click();
+    await expect.element(toggle).not.toBeChecked();
+    await userEvent.fill(field, "19k");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    await userEvent.fill(field, "");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(toggle).toBeDisabled();
+    await userEvent.fill(field, "200k");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(toggle).toBeEnabled();
+    await page.viewport(420, 850);
+    await page.screenshot({
+      path: "../../../../../tmp/efficient-context-narrow.png",
+      element: section,
+    });
+    await vi.waitFor(() =>
+      expect(save.mock.calls.map(([input]) => input.patch)).toEqual([
+        { autoCompactAtEfficientContext: false },
+        { efficientContextLimitTokens: null },
+        { efficientContextLimitTokens: 200_000 },
+      ]),
+    );
+    await page.viewport(1280, 900);
+    await router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` });
+    await expect.element(page.getByText("Context reached 206k / 200k")).toBeVisible();
+    expect(dispatchedCommands().filter((command) => command.type !== "thread.visit")).toEqual([]);
+  });
+
   it("immediately dispatches /compact once without touching unsent draft and blocks repeat clicks while in flight", async () => {
     const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
     const thread = makeHighContextThread(
@@ -88,13 +160,13 @@ describe("ComposerContextRotation (Chromium)", () => {
     );
     using _environment = installFakeEnvironment([thread], {
       providers: [CLAUDE_PROVIDER],
+      settings: { efficientContextLimitTokens: 180_000 },
       acceptCommands: true,
       holdCommand: (command) => command.type === "message.dispatch",
     });
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      efficientContextLimitTokens: 180_000,
     });
 
     await page.viewport(1400, 900);
@@ -156,13 +228,13 @@ describe("ComposerContextRotation (Chromium)", () => {
     );
     using _environment = installFakeEnvironment([thread], {
       providers: [CODEX_PROVIDER],
+      settings: { efficientContextLimitTokens: 180_000 },
       acceptCommands: true,
       holdCommand: (command) => command.type === "message.dispatch",
     });
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-      efficientContextLimitTokens: 180_000,
     });
 
     await page.viewport(1400, 900);

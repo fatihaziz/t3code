@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   ServerConfig,
+  type ServerSettingsPatch,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -41,6 +42,7 @@ import type {
 } from "@t3tools/client-runtime/connection";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { APP_VERSION } from "~/branding";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -719,6 +721,15 @@ export async function emitThreadEvent(
       event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
     } as OrchestrationV2ThreadStreamItem),
   );
+}
+
+export function publishSettingsPatch(patch: ServerSettingsPatch) {
+  const settings = applyServerSettingsPatch(baseServerConfig.settings, patch);
+  baseServerConfig = { ...baseServerConfig, settings };
+  for (const subscriber of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+  }
+  return settings;
 }
 
 /** Answers one RPC method with `handler` until disposed. */

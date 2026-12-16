@@ -892,6 +892,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly resumeTurn?: (
     input: ProviderAdapterResumeTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
+  /** For adapters where compaction support varies between live native sessions. */
+  readonly canCompactThread?: (nativeThreadId: string) => Effect.Effect<boolean>;
   readonly compactThread?: (
     input: ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -920,7 +922,7 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<OrchestrationV2ProviderThread | null, ProviderAdapterError>;
   /**
    * Where the provider compacts this native session by itself, when it knows and token usage
-   * leaves `autoCompactThreshold` out. Only background compaction reads it.
+   * leaves `autoCompactThreshold` out.
    */
   readonly compactionThreshold?: (nativeThreadId: string) => Effect.Effect<number | undefined>;
   /** Best effort removal of a copy that will not be applied. */

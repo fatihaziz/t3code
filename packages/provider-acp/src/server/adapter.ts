@@ -2167,6 +2167,7 @@ interface ActiveAcpTurn {
       }
     | undefined;
   contextUsage: ThreadTokenUsageSnapshot | null;
+  contextUsageReportedAt?: string;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
@@ -3845,11 +3846,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...previous,
             ...reportedUsage,
           });
+          const context = yield* Ref.get(activeTurn);
+          if (live && context?.nativeThreadId === notification.sessionId && !context.finalized) {
+            context.contextUsageReportedAt = DateTime.formatIso(yield* DateTime.now);
+          }
           if (previous !== undefined && Equal.equals(previous, usage)) return;
           yield* Ref.update(contextUsageBySessionId, (current) =>
             new Map(current).set(notification.sessionId, usage),
           );
-          const context = yield* Ref.get(activeTurn);
           if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
           if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
@@ -8417,6 +8421,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
+                if (!context.finalized) {
+                  context.contextUsageReportedAt = DateTime.formatIso(yield* DateTime.now);
+                }
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -11246,6 +11253,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           status,
           startedAt: context.startedAt,
           completedAt,
+          ...(completedAt !== null && context.contextUsageReportedAt && context.contextUsage
+            ? {
+                tokenUsage: {
+                  usedTokens: context.contextUsage.usedTokens,
+                  maxTokens: context.contextUsage.maxTokens,
+                  autoCompactThreshold: context.contextUsage.autoCompactThreshold,
+                  updatedAt: context.contextUsageReportedAt,
+                },
+              }
+            : {}),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -13767,6 +13784,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           startTurn,
           ...(compactsContext
             ? {
+                canCompactThread: Effect.fn("AcpAdapter.canCompactThread")(function* (
+                  nativeThreadId: string,
+                ) {
+                  if ((yield* Ref.get(activeSessionId)) !== nativeThreadId) return false;
+                  if (
+                    flavor.compactViaAdvertisedCommand === true &&
+                    !(yield* SubscriptionRef.get(advertisedCommandNames))
+                      .get(nativeThreadId)
+                      ?.has("compact")
+                  )
+                    return false;
+                  const setup = yield* Ref.get(activeSessionSetup);
+                  return (
+                    flavor.compactSession === undefined ||
+                    (setup !== null && flavor.compactSession.supported(setup.initializeResult))
+                  );
+                }),
                 compactThread: Effect.fn("AcpAdapter.compactThread")(function* (
                   turnInput: ProviderAdapter.ProviderAdapterTurnInput,
                 ) {

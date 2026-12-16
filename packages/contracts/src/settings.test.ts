@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
+import { AuthSettingsWriteScope } from "./auth.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
@@ -24,6 +25,7 @@ import {
   MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   MIN_USAGE_SUBSCRIPTION_PRICE_USD,
   MIN_USAGE_USD_TO_IDR_RATE,
+  requiredScopesForServerSettingsPatch,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -355,38 +357,28 @@ it.each(["chatgpt", "openai"])(
 );
 
 describe("efficientContextLimitTokens", () => {
-  it("defaults to 180,000, accepts null and bounded integers, and rejects out-of-range values", () => {
-    expect(decodeClientSettings({}).efficientContextLimitTokens).toBe(
+  it("shares one nullable limit through server settings and rejects invalid patches", () => {
+    expect(decodeServerSettings({}).efficientContextLimitTokens).toBe(
       DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
     );
-    expect(
-      decodeClientSettings({ efficientContextLimitTokens: null }).efficientContextLimitTokens,
-    ).toBeNull();
-    expect(
-      decodeClientSettings({ efficientContextLimitTokens: MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS })
-        .efficientContextLimitTokens,
-    ).toBe(MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS);
-    expect(
-      decodeClientSettings({ efficientContextLimitTokens: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS })
-        .efficientContextLimitTokens,
-    ).toBe(MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS);
-    expect(
-      decodeClientSettings({ efficientContextLimitTokens: 200_000 } satisfies ClientSettingsPatch),
-    ).toMatchObject({
-      efficientContextLimitTokens: 200_000,
-    });
-    expect(
-      decodeClientSettings({ efficientContextLimitTokens: null } satisfies ClientSettingsPatch),
-    ).toMatchObject({
-      efficientContextLimitTokens: null,
-    });
-    expect(() =>
-      decodeClientSettings({ efficientContextLimitTokens: MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS - 1 }),
-    ).toThrow();
-    expect(() =>
-      decodeClientSettings({ efficientContextLimitTokens: MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS + 1 }),
-    ).toThrow();
-    expect(() => decodeClientSettings({ efficientContextLimitTokens: 180_000.5 })).toThrow();
+    expect(decodeClientSettings({ efficientContextLimitTokens: 180_000 })).not.toHaveProperty(
+      "efficientContextLimitTokens",
+    );
+    for (const efficientContextLimitTokens of [
+      null,
+      MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+      200_000,
+      MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
+    ]) {
+      const patch = { efficientContextLimitTokens, autoCompactAtEfficientContext: true };
+      expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+      expect(decodeServerSettings(patch)).toMatchObject(patch);
+      expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
+    }
+    for (const efficientContextLimitTokens of [19_999, 1_000_001, 200_000.5]) {
+      expect(() => decodeServerSettingsPatch({ efficientContextLimitTokens })).toThrow();
+      expect(() => decodeServerSettings({ efficientContextLimitTokens })).toThrow();
+    }
   });
 });
 

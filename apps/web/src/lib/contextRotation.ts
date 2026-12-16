@@ -57,7 +57,7 @@ export function parseEfficientContextLimitInput(
   }
   const suffix = match[2];
   const multiplier = suffix === "m" ? 1_000_000 : suffix === "k" ? 1_000 : 1;
-  const tokens = Math.round(base * multiplier);
+  const tokens = base * multiplier;
   if (
     !Number.isSafeInteger(tokens) ||
     tokens < MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS ||

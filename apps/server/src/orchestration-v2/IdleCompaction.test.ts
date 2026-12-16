@@ -9,8 +9,10 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -30,7 +32,12 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
+import {
+  efficientCompactionTarget,
+  idleCompactionWindow,
+  reachedEfficientContext,
+  type IdleCompactionRecords,
+} from "./IdleCompaction.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -281,6 +288,114 @@ function makeIdleCompactionRuntime(input: {
     layerOrchestrator,
   );
 }
+
+describe("Efficient Context", () => {
+  function completedTurn(usedTokens: number) {
+    const data = records({ usedTokens });
+    const activeAttemptId = RunAttemptId.make("root-attempt");
+    data.runs = [{ ...data.runs[0]!, activeAttemptId }];
+    data.providerTurns = [{ ...data.providerTurns[0]!, runAttemptId: activeAttemptId }];
+    data.providerThreads = [
+      {
+        ...data.providerThreads[0]!,
+        providerSessionId: ProviderSessionId.make("live"),
+        nativeThreadRef: {
+          driver: data.providerThreads[0]!.driver,
+          nativeId: "native",
+          strength: "strong",
+        },
+      },
+    ];
+    return data;
+  }
+
+  it("uses the saved ceiling inclusively and respects a smaller session or model budget", () => {
+    const enabled = { autoCompactAtEfficientContext: true, efficientContextLimitTokens: 280_000 };
+    const target = (used: number) => {
+      const data = completedTurn(used);
+      return efficientCompactionTarget(data, data.runs[0]!, NOW_MS)!;
+    };
+    expect(reachedEfficientContext(enabled, target(279_999))).toBe(false);
+    expect(reachedEfficientContext(enabled, target(280_000))).toBe(true);
+    expect(reachedEfficientContext(enabled, target(350_000))).toBe(true);
+    expect(
+      reachedEfficientContext(
+        { ...enabled, efficientContextLimitTokens: 200_000 },
+        target(200_000),
+      ),
+    ).toBe(true);
+    expect(
+      reachedEfficientContext({ ...enabled, efficientContextLimitTokens: null }, target(300_000)),
+    ).toBe(false);
+    expect(
+      reachedEfficientContext(
+        { ...enabled, autoCompactAtEfficientContext: false },
+        target(300_000),
+      ),
+    ).toBe(false);
+    expect(reachedEfficientContext(enabled, target(110_000), 110_000)).toBe(true);
+    const small = target(128_000);
+    expect(
+      reachedEfficientContext(
+        enabled,
+        { ...small, usage: { ...small.usage, maxTokens: 400_000 } },
+        undefined,
+        128_000,
+      ),
+    ).toBe(true);
+    expect(
+      reachedEfficientContext(enabled, {
+        ...small,
+        usage: { ...small.usage, autoCompactThreshold: 120_000 },
+      }),
+    ).toBe(true);
+  });
+
+  it("rejects missing or old usage, changed sessions, out-of-order events, work and compaction turns", () => {
+    const data = completedTurn(300_000);
+    const run = data.runs[0]!;
+    const turn = data.providerTurns[0]!;
+    const provider = data.providerThreads[0]!;
+    const target = (patch: Partial<IdleCompactionRecords>) =>
+      efficientCompactionTarget({ ...data, ...patch }, run, NOW_MS);
+    expect(target({ providerTurns: [] })).toBeNull();
+    expect(
+      target({
+        providerTurns: [
+          {
+            ...turn,
+            tokenUsage: { usedTokens: 300_000, updatedAt: DateTime.formatIso(at(-2 * MINUTE_MS)) },
+          },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      target({
+        providerTurns: [
+          { ...turn, nativeThreadRef: { ...provider.nativeThreadRef!, nativeId: "previous" } },
+        ],
+      }),
+    ).toBeNull();
+    expect(target({ runs: [{ ...run, id: RunId.make("newer") }] })).toBeNull();
+    expect(
+      target({ runs: [run, { ...run, id: RunId.make("next"), status: "queued" }] }),
+    ).toBeNull();
+    expect(target({ providerThreads: [{ ...provider, providerSessionId: null }] })).toBeNull();
+    expect(
+      target({
+        providerThreads: [
+          { ...provider, nativeThreadRef: { ...provider.nativeThreadRef!, nativeId: null } },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      target({
+        thread: { ...data.thread, modelSelection: { ...modelSelection, model: "different" } },
+      }),
+    ).toBeNull();
+    expect(target({ messages: [{ ...data.messages[0]!, text: "/compact" }] })).toBeNull();
+  });
+});
 
 describe("idleCompactionWindow", () => {
   it("skips small contexts, unknown expiry, other providers, switched threads, compactions, and side chats", () => {

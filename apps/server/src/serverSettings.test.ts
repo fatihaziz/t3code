@@ -112,6 +112,47 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect.each([null, 180_000, 230_001])(
+    "imports an explicit desktop limit %s only once",
+    (limit) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.writeFileString(
+          path.join(config.stateDir, "client-settings.json"),
+          JSON.stringify({ efficientContextLimitTokens: limit }),
+        );
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        assert.equal((yield* service.getSettings).efficientContextLimitTokens, limit);
+        const changes = yield* service.subscribeChanges;
+        yield* service.updateSettings({
+          efficientContextLimitTokens: 200_000,
+          autoCompactAtEfficientContext: true,
+        });
+        const received = Option.getOrThrow(yield* Stream.runHead(changes));
+        assert.equal(received.efficientContextLimitTokens, 200_000);
+        assert.isTrue(received.autoCompactAtEfficientContext);
+        yield* service.updateSettings({ efficientContextLimitTokens: 280_000 });
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.equal(stored.efficientContextLimitTokens, 280_000);
+        assert.isTrue(stored.autoCompactAtEfficientContext);
+        const reload = Effect.gen(function* () {
+          const fresh = yield* ServerSettingsModule.ServerSettingsService;
+          return yield* fresh.getSettings;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer).pipe(
+              Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+            ),
+          ),
+        );
+        assert.equal((yield* reload).efficientContextLimitTokens, 280_000);
+        const disabled = yield* service.updateSettings({ efficientContextLimitTokens: null });
+        assert.isNull(disabled.efficientContextLimitTokens);
+        assert.isNull((yield* reload).efficientContextLimitTokens);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {

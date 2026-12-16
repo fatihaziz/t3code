@@ -7,6 +7,7 @@ import {
   ComposerContextId,
   CommandId,
   EnvironmentId,
+  idleCompactionOf,
   MessageId,
   EventId,
   NodeId,
@@ -28,6 +29,7 @@ import {
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -42,10 +44,13 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -538,6 +543,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const steered: string[] = [];
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
+  const compacted: ProviderAdapter.ProviderAdapterTurnInput[] = [];
+  let compactSupported = true;
   const capabilities = {
     ...CodexProviderCapabilities,
     turns: {
@@ -622,7 +629,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             }),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn,
-          compactThread: startTurn,
+          canCompactThread: () => Effect.sync(() => compactSupported),
+          compactThread: (turn) => {
+            compacted.push(turn);
+            return startTurn(turn);
+          },
           steerTurn: (turn) =>
             Effect.sync(() => {
               steered.push(turn.message.text);
@@ -714,8 +725,172 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
     return threadId;
   });
-  return { cwd, events, started, steered, steeredSelections, interrupted, layer, startFirstTurn };
+  return {
+    cwd,
+    events,
+    started,
+    steered,
+    steeredSelections,
+    interrupted,
+    layer,
+    startFirstTurn,
+    compacted,
+    disableCompaction: () => {
+      compactSupported = false;
+    },
+  };
 });
+
+it.effect.each(["automatic", "raised", "disabled", "unsupported", "send"] as const)(
+  "checks Efficient Context at the checkpoint boundary: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { events, layer, started, startFirstTurn, compacted, disableCompaction, interrupted } =
+        yield* nextTurnSelectionHarness(`efficient-${scenario}`);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const policy = yield* ServerSettings.ServerSettingsService;
+        const threadId = yield* startFirstTurn;
+        yield* policy.updateSettings({
+          efficientContextLimitTokens: 200_000,
+          autoCompactAtEfficientContext: true,
+        });
+        if (scenario === "automatic") {
+          const tasks = yield* Layer.build(makeScheduledTaskServiceLayer());
+          const service = yield* IdleCompactionService.make.pipe(
+            Effect.provideService(
+              ScheduledTaskService.ScheduledTaskService,
+              Context.get(tasks, ScheduledTaskService.ScheduledTaskService),
+            ),
+          );
+          yield* service.start();
+          yield* Effect.yieldNow;
+        }
+        const finish = Effect.fn("finishContextTurn")(function* (index: number) {
+          const input = started[index]!;
+          const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
+            (row) => row.runAttemptId === input.attemptId,
+          )!;
+          const settled = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === input.runId &&
+                event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          const now = yield* DateTime.now;
+          yield* Queue.offer(events, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: {
+              ...turn,
+              status: "completed",
+              completedAt: now,
+              tokenUsage: {
+                usedTokens: 200_000,
+                maxTokens: 400_000,
+                updatedAt: DateTime.formatIso(now),
+              },
+            },
+          });
+          yield* Queue.offer(events, {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: turn.providerThreadId,
+            providerTurnId: turn.id,
+            runOrdinal: input.runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(settled);
+          return (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.id === input.runId,
+          )!;
+        });
+        const source = yield* finish(0);
+        assert.isTrue(yield* orchestrator.hasUnsettledCheckpointCapture(threadId));
+        const waitForStart = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const pending =
+          scenario === "automatic"
+            ? undefined
+            : yield* orchestrator.compactAtEfficientContext(source).pipe(Effect.forkScoped);
+        yield* Effect.yieldNow;
+        if (scenario === "disabled")
+          yield* policy.updateSettings({ autoCompactAtEfficientContext: false });
+        if (scenario === "raised")
+          yield* policy.updateSettings({ efficientContextLimitTokens: 280_000 });
+        if (scenario === "unsupported") disableCompaction();
+        if (scenario === "send") {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            threadId,
+            commandId: CommandId.make("follow-up"),
+            messageId: MessageId.make("user-next"),
+            text: "Keep going",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        assert.lengthOf(compacted, 0);
+        const admitted =
+          scenario === "automatic"
+            ? yield* orchestrator.streamDomainEvents.pipe(
+                Stream.filter(
+                  (event) => event.type === "run.created" && event.payload.id !== source.id,
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkScoped,
+              )
+            : undefined;
+        yield* worker.drain();
+        if (pending) yield* Fiber.join(pending);
+        if (admitted) yield* Fiber.join(admitted);
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        if (scenario === "automatic") {
+          yield* Fiber.join(waitForStart);
+          yield* orchestrator.compactAtEfficientContext(source);
+          const compactRun = yield* finish(1);
+          yield* worker.drain();
+          yield* orchestrator.compactAtEfficientContext(compactRun);
+          yield* orchestrator.compactAtEfficientContext(source);
+          yield* worker.drain();
+          assert.lengthOf(compacted, 1);
+          assert.equal(compacted[0]!.providerThread.nativeThreadRef?.nativeId, "native-thread");
+          const messages = (yield* orchestrator.getThreadProjection(threadId)).messages;
+          assert.deepEqual(
+            messages.flatMap((message) => idleCompactionOf(message) ?? []),
+            ["efficientContext"],
+          );
+        }
+        assert.deepEqual(interrupted, []);
+        assert.deepEqual(
+          started.map((turn) => turn.message.text),
+          scenario === "automatic"
+            ? ["first", "/compact"]
+            : scenario === "send"
+              ? ["first", "Keep going"]
+              : ["first"],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+);
 
 it.effect.each([
   { notice: "delegated task question", goal: null, steers: true },

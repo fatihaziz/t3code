@@ -227,7 +227,7 @@ export const EfficientContextLimitTokens = Schema.NullOr(
   ),
 );
 export type EfficientContextLimitTokens = typeof EfficientContextLimitTokens.Type;
-export const DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS: EfficientContextLimitTokens = 180_000;
+export const DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS: EfficientContextLimitTokens = 280_000;
 
 // "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
 // modes let any channel opt into a specific channel's art.
@@ -718,10 +718,6 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  // Target context token ceiling for efficient session rotation before compaction drain; null disables.
-  efficientContextLimitTokens: EfficientContextLimitTokens.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS)),
-  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 export type ClientSettingsPatch = Partial<ClientSettings>;
@@ -1663,6 +1659,12 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  efficientContextLimitTokens: EfficientContextLimitTokens.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS)),
+  ),
+  autoCompactAtEfficientContext: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2383,6 +2385,8 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
+  efficientContextLimitTokens: Schema.optionalKey(EfficientContextLimitTokens),
+  autoCompactAtEfficientContext: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),

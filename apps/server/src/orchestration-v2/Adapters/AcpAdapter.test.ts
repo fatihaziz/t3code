@@ -1291,6 +1291,36 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("never reuses a previous context reading as a fresh turn report", () =>
+    Effect.gen(function* () {
+      let number = 0;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          extractContextUsage: ({ update }) =>
+            update.sessionUpdate === "agent_message_chunk" && number === 1
+              ? { usedTokens: 280_000, maxTokens: 400_000 }
+              : undefined,
+        },
+        runtime: {
+          onPrompt: Effect.fn("freshUsage.onPrompt")(function* (_prompt, _options, ctrl) {
+            number++;
+            yield* emit(ctrl, u.msg("Done."));
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("first");
+      yield* acp.thread.turn("next");
+      assert.deepEqual(
+        acp
+          .eventsOf("provider_turn.updated")
+          .filter(({ providerTurn }) => providerTurn.status === "completed")
+          .map(({ providerTurn }) => providerTurn.tokenUsage?.usedTokens),
+        [280_000, undefined],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("sends a bare /compact prompt and clears context usage", () =>
     Effect.gen(function* () {
       const commandsReady = yield* Deferred.make<void>();
@@ -1314,6 +1344,12 @@ describe("AcpAdapter", () => {
         { ...acp.thread.currentProviderThread(), contextUsage: { usedTokens: 1234 } },
         "Compact the conversation.",
       );
+      assert.isTrue(
+        yield* acp.harness.session.canCompactThread!(
+          input.providerThread.nativeThreadRef!.nativeId!,
+        ),
+      );
+      assert.isFalse(yield* acp.harness.session.canCompactThread!("unadvertised-session"));
       assert.isTrue(Exit.isSuccess(yield* Effect.exit(acp.harness.session.compactThread!(input))));
       yield* acp.harness.awaitEventOf("turn.terminal");
       assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
@@ -1369,6 +1405,12 @@ describe("AcpAdapter", () => {
           },
         });
         yield* Deferred.await(commandsReady);
+        assert.equal(
+          yield* acp.harness.session.canCompactThread!(
+            acp.thread.currentProviderThread().nativeThreadRef!.nativeId!,
+          ),
+          active === "compact",
+        );
         const otherThread: OrchestrationV2ProviderThread = {
           ...acp.thread.currentProviderThread(),
           nativeThreadRef: {
@@ -3261,6 +3303,13 @@ describe("AcpAdapter", () => {
       yield* TestClock.adjust("10 seconds");
       if (work === "none") {
         assert.equal((yield* t1.awaitTerminal()).status, "completed");
+        assert.equal(
+          acp
+            .eventsOf("provider_turn.updated")
+            .find((event) => event.providerTurn.status === "completed")?.providerTurn.tokenUsage
+            ?.usedTokens,
+          9000,
+        );
         return;
       }
       assert.isTrue(yield* acp.nextTurnRejected());

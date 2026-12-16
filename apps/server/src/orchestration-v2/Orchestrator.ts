@@ -30,6 +30,8 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
+  EFFICIENT_COMPACTION_MESSAGE_PREFIX,
+  IDLE_COMPACTION_TEXT,
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
@@ -237,6 +239,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
+import { efficientCompactionTarget, reachedEfficientContext } from "./IdleCompaction.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -577,6 +580,9 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  readonly compactAtEfficientContext: (
+    run: OrchestrationV2Run,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   readonly hasUnreadSteer: (
     threadId: ThreadId,
     messageId: MessageId,
@@ -8380,11 +8386,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? [command.dispatchMode.targetRunId]
         : []),
     ].flatMap((runId) => (runId === undefined ? [] : [runId]));
+    const limitCompaction =
+      command.createdBy === "agent" &&
+      command.creationSource === "server" &&
+      command.messageId.startsWith(EFFICIENT_COMPACTION_MESSAGE_PREFIX);
     // Idle compaction's busy check looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined
+      command.idleCompaction === undefined && !limitCompaction
         ? {
             keepRunIds,
             keepMessageId: command.messageId,
@@ -8575,8 +8585,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The service checked idleness before this command; a run or a delegated result that landed
     // since makes the thread busy, and that turn refreshes the cache anyway.
     if (
-      command.idleCompaction === "beforeCacheExpires" &&
+      (command.idleCompaction === "beforeCacheExpires" || limitCompaction) &&
       (projection.thread.archivedAt !== null ||
+        (command.idleCompaction === "beforeCacheExpires" &&
+          command.commandId !==
+            `server:idle-compact:${command.threadId}:${latestExecutedRun(projection.runs)?.id}`) ||
         projection.thread.deletedAt !== null ||
         projection.runs.some(
           (run) =>
@@ -19558,6 +19571,140 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : dispatch;
   });
 
+  const compactAtEfficientContext = Effect.fn("Orchestrator.compactAtEfficientContext")(
+    function* (source: OrchestrationV2Run) {
+      const { threadId, providerThreadId, activeAttemptId } = source;
+      if (providerThreadId === null || activeAttemptId === null) return;
+      const command = {
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:efficient-compact:${threadId}:${source.id}`),
+        messageId: MessageId.make(`${EFFICIENT_COMPACTION_MESSAGE_PREFIX}${threadId}:${source.id}`),
+        threadId,
+        text: IDLE_COMPACTION_TEXT,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "start_immediately" },
+      } as const;
+      const readTarget = Effect.gen(function* () {
+        const records = yield* projectionStore.getThreadRecords(
+          threadId,
+          [
+            "runs",
+            "providerThreads",
+            "providerTurns",
+            "messages",
+            "runtimeRequests",
+            "turnItems",
+            "contextTransfers",
+          ],
+          {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting", "rolled_back"],
+            includeLatestExecutedRun: true,
+            providerThreadIds: [providerThreadId],
+            providerTurnAttemptId: activeAttemptId,
+            providerTurnThreadIds: [providerThreadId],
+            latestProviderTurnOnly: true,
+            messageIds: [source.userMessageId],
+            runtimeRequestStatuses: ["pending"],
+            contextTransferStatuses: ["pending"],
+            turnItemStatuses: ["pending", "running", "waiting"],
+          },
+        );
+        if (threadHasUnfinishedWork(records)) return null;
+        return efficientCompactionTarget(
+          records,
+          source,
+          DateTime.toEpochMillis(yield* DateTime.now),
+        );
+      });
+      const candidate = yield* readTarget;
+      if (candidate === null || !(yield* providerSessions.isLive(candidate.sessionId))) return;
+      // Capture commits on the thread lane. Never await it while holding that lane's lock.
+      yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${source.id}`);
+      yield* messageIntake.withLock(
+        threadId,
+        threadDispatch.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const target = yield* readTarget;
+            if (
+              target === null ||
+              target.sessionId !== candidate.sessionId ||
+              target.nativeId !== candidate.nativeId ||
+              (yield* hasUnsettledCheckpointCapture(threadId)) ||
+              (yield* backgroundCompactions.has(providerThreadId))
+            )
+              return;
+            const { thread, turnItems } = yield* projectionStore.getThreadRecords(
+              threadId,
+              ["turnItems"],
+              {
+                turnItemRunIds: [source.id],
+                turnItemTypes: ["compaction"],
+              },
+            );
+            if (
+              turnItems.some(
+                (item) =>
+                  item.providerThreadId == null || item.providerThreadId === providerThreadId,
+              )
+            )
+              return;
+            const runtime = yield* providerSessions.get(target.sessionId);
+            if (Option.isNone(runtime)) return;
+            const session = runtime.value;
+            if (
+              !session.compactThread ||
+              session.instanceId !== thread.providerInstanceId ||
+              session.driver !== target.providerThread.driver ||
+              (session.compactionRequiresUnpinnedHead &&
+                target.providerThread.nativeConversationHeadRef !== null) ||
+              (session.canCompactThread && !(yield* session.canCompactThread(target.nativeId))) ||
+              (yield* (
+                session.hasPendingBackgroundWorkForThread?.(target.providerThread, {
+                  includeSubagents: true,
+                }) ??
+                session.hasPendingBackgroundWork ??
+                Effect.succeed(false)
+              ))
+            )
+              return;
+            const threshold =
+              target.usage.autoCompactThreshold ??
+              (yield* session.compactionThreshold?.(target.nativeId) ?? Effect.undefined);
+            if (
+              !(yield* providerSessions.isLive(target.sessionId)) ||
+              (yield* backgroundCompactions.has(providerThreadId))
+            )
+              return;
+            yield* serverSettings.withSettingsSnapshot((settings) =>
+              resolveProjectProviderInstanceEnabled(
+                settings,
+                thread.projectId,
+                thread.providerInstanceId,
+              ) &&
+              reachedEfficientContext(
+                settings,
+                target,
+                threshold,
+                session.getModelContextWindow?.(thread.modelSelection, session.providerSession.cwd),
+              )
+                ? dispatchWithReceiptEffect(command).pipe(Effect.asVoid)
+                : Effect.void,
+            );
+          }),
+        ),
+      );
+    },
+    (effect, run) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: run.threadId, cause }),
+        ),
+      ),
+  );
+
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
     Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {
       return yield* threadDispatch.withLock(
@@ -20435,6 +20582,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    compactAtEfficientContext,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {
         // The item starts completed. A provider that buffers the steer marks it pending during delivery.

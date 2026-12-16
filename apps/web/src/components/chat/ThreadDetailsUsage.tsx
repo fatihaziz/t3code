@@ -1,5 +1,7 @@
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  isManagedSettingPath,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -41,7 +43,7 @@ import {
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
-  updateClientSettings,
+  useUpdateEnvironmentSettings,
   useClientSettings,
   usePrimarySettings,
 } from "../../hooks/useSettings";
@@ -582,7 +584,13 @@ function UsageAccessRow({
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+export function ThreadDetailsContext({
+  usage,
+  environmentId,
+}: {
+  readonly usage: ContextWindowSnapshot;
+  readonly environmentId: EnvironmentId;
+}) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -650,18 +658,39 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
             </>
           }
         />
-        <ThreadDetailsEfficientContextRow usedTokens={usage.usedTokens} />
+        <ThreadDetailsEfficientContextRow
+          environmentId={environmentId}
+          usedTokens={usage.usedTokens}
+        />
       </div>
     </ThreadDetailsSection>
   );
 }
 
 /** Efficient context cutoff row directly below Context, with an inline editable token limit. */
-function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens: number }) {
+function ThreadDetailsEfficientContextRow({
+  usedTokens,
+  environmentId,
+}: {
+  readonly usedTokens: number;
+  readonly environmentId: EnvironmentId;
+}) {
   const gt = useGT();
   const locale = useLocale();
   const formattingLocale = useFormattingLocale();
-  const efficientLimit = useClientSettings((settings) => settings.efficientContextLimitTokens);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const efficientLimit = config?.settings.efficientContextLimitTokens ?? null;
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const [saving, setSaving] = useState(false);
+  const editable =
+    canWrite &&
+    config != null &&
+    !saving &&
+    !(
+      config.managedPolicy &&
+      isManagedSettingPath(config.managedPolicy, "efficientContextLimitTokens")
+    );
   const [editing, setEditing] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -680,9 +709,14 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
   const tone: UsageTone = level === "none" ? null : level;
 
   const beginEdit = () => {
+    if (!editable) return;
     skipBlurCommitRef.current = false;
     setTooltipOpen(false);
-    setDraft(limitFormatted ?? "");
+    setDraft(
+      efficientLimit !== null && efficientLimit % 1000 !== 0
+        ? String(efficientLimit)
+        : (limitFormatted ?? ""),
+    );
     setInvalid(false);
     setEditing(true);
   };
@@ -713,8 +747,16 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
     }
     setEditing(false);
     setInvalid(false);
-    if (parsed.value !== efficientLimit) {
-      updateClientSettings({ efficientContextLimitTokens: parsed.value });
+    if (editable && parsed.value !== efficientLimit) {
+      skipBlurCommitRef.current = true;
+      setSaving(true);
+      updateSettings(
+        { efficientContextLimitTokens: parsed.value },
+        {
+          onSaved: () => setSaving(false),
+          onFailed: () => setSaving(false),
+        },
+      );
     }
     if (!fromBlur) {
       queueMicrotask(() => limitButtonRef.current?.focus());
@@ -734,7 +776,9 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
         </span>
       ) : null}
       <span className="text-muted-foreground">
-        {gt`Rotate to a fresh thread before compaction drains context or causes Ghost Reverts. Click the limit to edit.`}
+        {editable
+          ? gt`Edit this limit for all threads on this environment.`
+          : gt`Efficient context limit`}
       </span>
     </>
   );
@@ -743,10 +787,10 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
     <div
       className={cn(
         "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] dark:hover:bg-white/[0.08]",
-        !editing && "cursor-pointer",
+        editable && !editing && "cursor-pointer",
       )}
       onMouseDown={(event) => {
-        if (!editing) {
+        if (editable && !editing) {
           // Keep focus inside the popover until the inline input mounts and takes focus synchronously.
           event.preventDefault();
         }
@@ -836,7 +880,7 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
                 cancelEdit(true);
               }
             }}
-            placeholder={gt`180k`}
+            placeholder={gt`Off`}
             aria-label={gt`Efficient context limit`}
             aria-invalid={invalid || undefined}
             className={cn(
@@ -850,6 +894,8 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
             <button
               ref={limitButtonRef}
               type="button"
+              disabled={!editable}
+              aria-busy={saving}
               onClick={(event) => {
                 event.stopPropagation();
                 beginEdit();
@@ -859,9 +905,9 @@ function ThreadDetailsEfficientContextRow({ usedTokens }: { readonly usedTokens:
                   ? gt`Edit efficient context limit (${{ limit: limitFormatted }})`
                   : gt`Set efficient context limit`
               }
-              className="cursor-pointer rounded px-0.5 underline decoration-muted-foreground/40 decoration-dotted underline-offset-2 outline-none hover:bg-black/[0.06] hover:decoration-foreground/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.12]"
+              className="rounded px-0.5 decoration-muted-foreground/40 decoration-dotted underline-offset-2 outline-none hover:enabled:bg-black/[0.06] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring enabled:cursor-pointer enabled:underline dark:hover:enabled:bg-white/[0.12]"
             >
-              {limitFormatted ?? gt`Off`}
+              {config == null ? "…" : (limitFormatted ?? gt`Off`)}
             </button>
           </>
         )}

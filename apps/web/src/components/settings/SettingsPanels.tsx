@@ -12,7 +12,7 @@ import {
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, GaugeIcon, ShrinkIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -572,10 +572,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt`Render math`]
       : []),
-    ...(settings.efficientContextLimitTokens !==
-    DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens
-      ? [gt`Efficient context limit`]
-      : []),
     ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
       ? [gt`Panel animations`]
       : []),
@@ -795,7 +791,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
-      efficientContextLimitTokens: DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
@@ -2525,9 +2520,37 @@ export function ThreadsSettingsPanel() {
       {!isProjectScope ? (
         <SettingsSection id="context" title={gt`Context`}>
           <EfficientContextLimitRow
+            key={environmentId ?? "all"}
             settingProps={setting("efficient-context-limit")}
             value={settings.efficientContextLimitTokens}
             onChange={(next) => updateSettings({ efficientContextLimitTokens: next })}
+          />
+          <SettingsRow
+            serverScoped
+            {...setting("auto-compact-efficient-context")}
+            settingKeys={["autoCompactAtEfficientContext"]}
+            description={
+              settings.efficientContextLimitTokens === null
+                ? gt`Automatic compaction at this limit is paused until you set a limit.`
+                : gt`Compact each supported thread when a turn ends at or above this limit. Providers may compact sooner.`
+            }
+            control={
+              <div className="flex items-center gap-2">
+                <ShrinkIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                <ScopedSwitch
+                  settingKeys={["autoCompactAtEfficientContext"]}
+                  checked={settings.autoCompactAtEfficientContext}
+                  disabled={
+                    settings.efficientContextLimitTokens === null &&
+                    !settings.autoCompactAtEfficientContext
+                  }
+                  onCheckedChange={(checked) =>
+                    updateSettings({ autoCompactAtEfficientContext: Boolean(checked) })
+                  }
+                  aria-label={gt`Auto-compact at the efficient context limit`}
+                />
+              </div>
+            }
           />
         </SettingsSection>
       ) : null}
@@ -3092,7 +3115,12 @@ function EfficientContextLimitRow({
 }) {
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
-  const formatted = value !== null ? formatContextWindowTokens(value, formattingLocale) : "";
+  const formatted =
+    value === null
+      ? ""
+      : value % 1000 === 0
+        ? formatContextWindowTokens(value, formattingLocale)
+        : String(value);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
 
@@ -3119,7 +3147,9 @@ function EfficientContextLimitRow({
   return (
     <SettingsRow
       {...settingProps}
-      description={gt`Warn and offer a handoff summary before context reaches this limit, avoiding compaction drain and Ghost Reverts. Enter 20k–1m (for example 180k), or leave empty to turn off.`}
+      serverScoped
+      settingKeys={["efficientContextLimitTokens"]}
+      description={gt`Show a handoff reminder at 90% of this limit. Enter 20k–1m tokens, or leave blank to pause reminders and automatic compaction at this limit.`}
       resetAction={
         value !== DEFAULT_UNIFIED_SETTINGS.efficientContextLimitTokens ? (
           <SettingResetButton
@@ -3133,32 +3163,35 @@ function EfficientContextLimitRow({
         ) : null
       }
       control={
-        <Input
-          size="sm"
-          className="w-28 text-end"
-          value={displayed}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            if (invalid) setInvalid(false);
-          }}
-          onBlur={() => {
-            if (draft !== null) commit(draft, true);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commit(displayed, false);
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              setDraft(null);
-              setInvalid(false);
-            }
-          }}
-          placeholder={gt`Off`}
-          spellCheck={false}
-          aria-label={gt`Efficient context limit`}
-          aria-invalid={invalid || undefined}
-        />
+        <div className="flex items-center gap-2">
+          <GaugeIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+          <Input
+            size="sm"
+            className="w-28 text-end"
+            value={displayed}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (invalid) setInvalid(false);
+            }}
+            onBlur={() => {
+              if (draft !== null) commit(draft, true);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (draft !== null) commit(draft, false);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setDraft(null);
+                setInvalid(false);
+              }
+            }}
+            placeholder={gt`Off`}
+            spellCheck={false}
+            aria-label={gt`Efficient context limit`}
+            aria-invalid={invalid || undefined}
+          />
+        </div>
       }
     />
   );

@@ -3059,9 +3059,7 @@ export default function ChatView(props: ChatViewProps) {
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
   const formattingLocale = useFormattingLocale();
-  const efficientContextLimitTokens = useClientSettings(
-    (clientSettings) => clientSettings.efficientContextLimitTokens,
-  );
+  const { efficientContextLimitTokens } = settings;
   const [dismissedContextRotationByThread, setDismissedContextRotationByThread] = useState<
     Readonly<Record<string, ContextRotationLevel>>
   >(() => ({}));

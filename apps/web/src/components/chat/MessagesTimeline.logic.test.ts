@@ -327,6 +327,64 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it("shows one automatic context-limit row instead of a cache timer or a /compact prompt", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const first = fixture.visibleTurnItems[0]!;
+    const last = fixture.visibleTurnItems.at(-1)!;
+    if (first.item.type !== "user_message" || last.item.type !== "assistant_message") {
+      throw new Error("Expected a user prompt and an assistant response");
+    }
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        {
+          ...first,
+          item: {
+            ...first.item,
+            runId: fixture.runId,
+            type: "user_message",
+            status: "completed",
+            messageId: MessageId.make("efficient-compact:thread:run"),
+            text: "/compact",
+            createdBy: "agent",
+            creationSource: "server",
+            inputIntent: "turn_start",
+            attachments: [],
+          },
+        },
+        {
+          ...last,
+          item: {
+            ...last.item,
+            runId: fixture.runId,
+            type: "compaction",
+            status: "completed",
+            driver: ProviderDriverKind.make("codex"),
+            beforeTokenCount: 280_000,
+            afterTokenCount: 20_000,
+          },
+        },
+      ],
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      isWorking: false,
+      runningRunId: null,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      timelineEntries,
+    });
+    expect(
+      rows.filter((row) => row.kind === "message" || row.kind === "context-compaction"),
+    ).toMatchObject([
+      {
+        kind: "context-compaction",
+        title: "Auto-compacted at the context limit",
+        tokenCounts: { before: "280K", after: "20K" },
+      },
+    ]);
+  });
+
   it("formats the compaction label in the app locale", () => {
     const fixture = makeStreamingTimelineFixture();
     const last = fixture.visibleTurnItems.at(-1)!;

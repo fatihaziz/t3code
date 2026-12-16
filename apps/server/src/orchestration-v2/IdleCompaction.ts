@@ -1,4 +1,15 @@
-import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  latestProviderTurnForAttempt,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurnTokenUsage,
+  type ProviderSessionId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -23,13 +34,7 @@ export type IdleCompactionRecords = Pick<
   | "contextTransfers"
 >;
 
-/**
- * When an idle Claude thread should compact, or null when it should not. The
- * window ends when the prompt cache of Claude's last request expires (1h on
- * subscriptions, 5m on API keys); compacting after that pays a full uncached
- * read.
- */
-export function idleCompactionWindow(
+function idleContext(
   {
     thread,
     runs,
@@ -41,27 +46,17 @@ export function idleCompactionWindow(
     contextTransfers,
   }: IdleCompactionRecords,
   nowMs: number,
-): {
-  readonly runId: (typeof runs)[number]["id"];
-  readonly startMs: number;
-  readonly endMs: number;
-} | null {
+) {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
   if (!isListedThreadLineage(thread.lineage)) return null;
-  // A removed or steered queued message leaves a cancelled run that never started.
-  const latestRun = runs
-    .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
-    .reduce<(typeof runs)[number] | null>(
-      (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
-      null,
-    );
+  const latestRun = runs.some((run) => run.status === "queued") ? null : latestExecutedRun(runs);
   if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
-  if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
+  if (message === undefined || /^\/compact(?:\s|$)/i.test(message.text.trimStart())) return null;
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.
@@ -87,14 +82,91 @@ export function idleCompactionWindow(
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
+  // A switch leaves the old session's usage in the projection.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread === undefined ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId
   )
     return null;
+  return { latestRun, providerThread, providerTurns };
+}
+
+export interface EfficientCompactionTarget {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly sessionId: ProviderSessionId;
+  readonly nativeId: string;
+  readonly usage: OrchestrationV2ProviderTurnTokenUsage;
+}
+
+export function efficientCompactionTarget(
+  records: IdleCompactionRecords,
+  source: OrchestrationV2Run,
+  nowMs: number,
+): EfficientCompactionTarget | null {
+  const idle = idleContext(records, nowMs);
+  if (idle === null) return null;
+  const { latestRun, providerThread, providerTurns } = idle;
+  const turn = latestProviderTurnForAttempt(providerTurns, latestRun.activeAttemptId);
+  const usage = turn?.tokenUsage;
+  const nativeId = providerThread.nativeThreadRef?.nativeId;
+  const sessionId = providerThread.providerSessionId;
+  if (
+    latestRun.id !== source.id ||
+    latestRun.activeAttemptId !== source.activeAttemptId ||
+    latestRun.providerThreadId !== source.providerThreadId ||
+    !modelSelectionsEqual(records.thread.modelSelection, latestRun.modelSelection) ||
+    providerThread.status !== "idle" ||
+    sessionId === null ||
+    !nativeId ||
+    turn?.providerThreadId !== providerThread.id ||
+    turn.status !== "completed" ||
+    turn.promptDropped ||
+    turn.nodeId !== latestRun.rootNodeId ||
+    (turn.nativeThreadRef !== undefined && turn.nativeThreadRef.nativeId !== nativeId) ||
+    turn.startedAt === null ||
+    turn.completedAt === null ||
+    usage === undefined
+  )
+    return null;
+  const reported = Date.parse(usage.updatedAt);
+  if (!(
+    reported >= DateTime.toEpochMillis(turn.startedAt) &&
+    reported <= DateTime.toEpochMillis(turn.completedAt)
+  ))
+    return null;
+  return { providerThread, sessionId, nativeId, usage };
+}
+
+export function reachedEfficientContext(
+  settings: Pick<ServerSettings, "efficientContextLimitTokens" | "autoCompactAtEfficientContext">,
+  { usage, providerThread }: EfficientCompactionTarget,
+  sessionThreshold?: number,
+  modelWindow?: number,
+): boolean {
+  const limit = settings.efficientContextLimitTokens;
+  if (!settings.autoCompactAtEfficientContext || limit === null) return false;
+  const threshold =
+    usage.autoCompactThreshold ??
+    sessionThreshold ??
+    providerThread.contextUsage?.autoCompactThreshold;
+  return (
+    usage.usedTokens >=
+    Math.min(
+      limit,
+      threshold ?? Infinity,
+      usage.maxTokens || providerThread.contextUsage?.maxTokens || Infinity,
+      modelWindow || Infinity,
+    )
+  );
+}
+
+/** The start of the warm-cache window and Claude's reported cache expiry. */
+export function idleCompactionWindow(records: IdleCompactionRecords, nowMs: number) {
+  const idle = idleContext(records, nowMs);
+  if (idle?.providerThread.driver !== "claudeAgent") return null;
+  const { providerThread, latestRun, providerTurns } = idle;
   const usages = providerTurns
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)

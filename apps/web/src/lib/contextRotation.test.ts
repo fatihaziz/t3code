@@ -65,6 +65,7 @@ describe("parseEfficientContextLimitInput", () => {
 
   it("rejects out-of-range or malformed values", () => {
     expect(parseEfficientContextLimitInput("19k")).toEqual({ ok: false });
+    expect(parseEfficientContextLimitInput("200000.5")).toEqual({ ok: false });
     expect(parseEfficientContextLimitInput("1.5m")).toEqual({ ok: false });
     expect(parseEfficientContextLimitInput("-180k")).toEqual({ ok: false });
     expect(parseEfficientContextLimitInput("abc")).toEqual({ ok: false });
