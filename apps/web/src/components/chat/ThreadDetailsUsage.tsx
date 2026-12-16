@@ -115,6 +115,11 @@ function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
 }
 
+function resetTime(window: ServerProviderUsageWindow | LimitPoolWindow, now: number) {
+  if ("members" in window) return nextPoolReset(window, now)?.at ?? Infinity;
+  return window.resetsAt ? Date.parse(window.resetsAt) : Infinity;
+}
+
 export function ThreadStatusLimits({
   usage: { providerInstanceId, model, providers, sources },
   allowLocalCodex,
@@ -140,10 +145,6 @@ export function ThreadStatusLimits({
       : model;
   const family =
     provider.driver === "antigravity" ? slug?.match(/^(gemini|claude|gpt)-/)?.[1] : undefined;
-  const cli =
-    allowLocalCodex && provider.driver === "codex" && usesChatGptSharing(provider)
-      ? sources.find((source) => source.kind === "codexCli" && !source.error)
-      : undefined;
   const matches = (window: ServerProviderUsageWindow) =>
     (!family ||
       !/^(gemini|3p)-/.test(window.id) ||
@@ -152,7 +153,7 @@ export function ThreadStatusLimits({
     (!window.providerIds ||
       (model !== null && window.providerIds.includes(model.split("/")[0] ?? ""))) &&
     (!window.resetsAt || Date.parse(window.resetsAt) > now);
-  let windows: readonly (ServerProviderUsageWindow | LimitPoolWindow)[] =
+  let windows: (ServerProviderUsageWindow | LimitPoolWindow)[] =
     resolved?.kind === "pool"
       ? resolved.windows.filter((window) =>
           window.members.every((member) => matches(member.window)),
@@ -165,15 +166,32 @@ export function ThreadStatusLimits({
     const http = resolveThreadHttpQuotas(
       providerInstanceId,
       sources.filter((source) => !source.error),
-    ).find(({ window }) => matches(window));
+    )
+      .filter(({ window }) => matches(window))
+      .sort((a, b) => resetTime(a.window, now) - resetTime(b.window, now))[0];
     if (http) {
       sourceLabel = http.accountLabel;
       windows = [http.window];
-    } else if (cli?.quotaAccounts?.length === 1) {
-      sourceLabel = cli.label;
-      windows = cli.quotaAccounts[0]?.windows.filter(matches) ?? [];
+    } else if (
+      allowLocalCodex &&
+      provider.driver === "codex" &&
+      usesChatGptSharing(provider) &&
+      provider.auth.email &&
+      !provider.auth.workspaceId
+    ) {
+      const cli = sources.find((source) => source.kind === "codexCli" && !source.error);
+      const account = cli?.quotaAccounts?.length === 1 ? cli.quotaAccounts[0] : undefined;
+      if (
+        account &&
+        (!account.providerInstanceId || account.providerInstanceId === providerInstanceId) &&
+        account.id.toLowerCase() === provider.auth.email.toLowerCase()
+      ) {
+        sourceLabel = cli?.label;
+        windows = account.windows.filter(matches);
+      }
     }
   }
+  windows.sort((a, b) => resetTime(a, now) - resetTime(b, now));
   return (
     <button
       type="button"

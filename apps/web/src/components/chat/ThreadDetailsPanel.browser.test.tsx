@@ -623,7 +623,7 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     label: "Codex CLI",
     checkedAt,
     accounts: [],
-    quotaAccounts: [{ id: "local", label: "cli@example.test · Pro", windows: [weekly] }],
+    quotaAccounts: [{ id: "cli@example.test", label: "cli@example.test · Pro", windows: [weekly] }],
   };
   const native: ServerProvider = {
     ...work,
@@ -705,9 +705,8 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     input: { limitsOnly: true, fresh: false },
   });
   await screen.rerender(panel(work, [cli]));
-  expect(limits().innerText).toContain("Codex CLI");
-  expect(limits().innerText).toContain("83% left");
-  expect(limits().innerText).toContain("2h 0m");
+  expect(limits().innerText).toContain("Limits unavailable");
+  expect(limits().innerText).not.toContain("83%");
   const cliMeter = card.getByRole("link", { name: "Weekly: 83% left" });
   await expect.element(cliMeter).toBeVisible();
   await expect.element(cliMeter).toHaveAccessibleDescription(/cli@example.test.*Resets in 2h/);
@@ -725,7 +724,19 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     path: "../../../../../tmp/thread-codex-managed.png",
     element: card.element(),
   });
-  await screen.rerender(panel(personal, [cli]));
+  const sameLogin = {
+    ...cli,
+    quotaAccounts: [{ id: "WORK@example.test", label: "Work", windows: [weekly] }],
+  };
+  await screen.rerender(panel(work, [sameLogin]));
+  expect(limits().innerText).toContain("Codex CLI");
+  expect(limits().innerText).toContain("83% left");
+  expect(limits().innerText).toContain("2h 0m");
+  await screen.rerender(
+    panel({ ...work, auth: { ...work.auth, workspaceId: "team" } }, [sameLogin]),
+  );
+  expect(limits().innerText).toContain("Limits unavailable");
+  await screen.rerender(panel(personal, [sameLogin]));
   expect(limits().innerText).toContain("Limits unavailable");
   expect(limits().innerText).not.toContain("83%");
   await expect.element(card.getByRole("button", { name: "Manage usage" })).toBeVisible();
@@ -775,6 +786,43 @@ it("loads the permitted local CLI on first open and keeps selected Codex account
     path: "../../../../../tmp/thread-quota-narrow.png",
     element: getStatusBar(),
   });
+  const later = { ...weekly, id: "later", usedPercent: 45, resetsAt: "2030-12-08T10:00:00Z" };
+  const sooner = { ...weekly, id: "soon", usedPercent: 12, resetsAt: "2030-12-07T08:31:00Z" };
+  await screen.rerender(
+    panel({ ...native, usageLimits: { checkedAt, windows: [later, weekly, sooner] } }, []),
+  );
+  expect(limits().innerText).toContain("12% used");
+  expect(limits().innerText).toContain("25m");
+  expect(limits().innerText).not.toContain("45%");
+  await page.screenshot({
+    path: "../../../../../tmp/thread-quota-soonest.png",
+    element: getStatusBar(),
+  });
+  await screen.rerender(
+    panel(work, [
+      {
+        ...cli,
+        kind: "http",
+        quotaAccounts: [
+          {
+            id: "other",
+            label: "Other",
+            providerInstanceId: personal.instanceId,
+            windows: [sooner],
+          },
+          {
+            id: "work",
+            label: "Work",
+            providerInstanceId: work.instanceId,
+            windows: [later, weekly],
+          },
+        ],
+      },
+    ]),
+  );
+  expect(limits().innerText).toContain("Work");
+  expect(limits().innerText).toContain("17% used");
+  expect(limits().innerText).toContain("1h 54m");
   await screen.rerender(panel(antigravity, [cli], "claude-opus"));
   expect(limits().innerText).toContain("Limits unavailable");
   await screen.rerender(panel(antigravity, [cli], "gemini-pro"));
@@ -962,7 +1010,7 @@ it("keeps readable desktop controls within the viewport and secondary details in
     slashCommands: [],
     skills: [],
   };
-  await using _screen = await render(
+  await using screen = await render(
     <Panel
       fixture={fixture}
       isGitRepo
@@ -1068,6 +1116,35 @@ it("keeps readable desktop controls within the viewport and secondary details in
     expect(popup.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
   });
   await page.screenshot({ path: "../../../../../tmp/thread-status-details.png" });
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: {
+      tasks: true,
+      usage: true,
+      workflow: false,
+      lineage: false,
+      sideChats: false,
+    },
+  });
+  await screen.rerender(
+    <Panel
+      fixture={fixture}
+      taskList={taskList}
+      usage={{
+        providerInstanceId: omp.instanceId,
+        providers: [omp],
+        sources: [],
+        model: null,
+        contextWindow,
+      }}
+    />,
+  );
+  await expect.element(page.getByRole("button", { name: /Tasks.*1 working/ })).toBeVisible();
+  expect(bar.innerText).toContain("OMP: Limits unavailable");
+  expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth + 1);
+  await page.screenshot({ path: "../../../../../tmp/thread-status-tasks.png", element: bar });
 });
 
 it("opens details by keyboard and keeps the trigger and external toggle in sync", async () => {

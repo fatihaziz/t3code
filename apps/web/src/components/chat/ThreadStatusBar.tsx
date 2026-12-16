@@ -354,7 +354,7 @@ export function ThreadStatusBar(
           <button
             type="button"
             data-thread-status-item="tasks"
-            className="hidden max-w-36 only:inline-flex @xl/status-bar:inline-flex"
+            className="hidden max-w-36 first:inline-flex @xl/status-bar:inline-flex"
             aria-haspopup="dialog"
             onClick={showDetails}
           >
