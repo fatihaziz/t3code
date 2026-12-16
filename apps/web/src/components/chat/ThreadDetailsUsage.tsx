@@ -178,7 +178,7 @@ export function ThreadStatusLimits({
       data-thread-status-item="limits"
       aria-haspopup="dialog"
       onClick={onShow}
-      className="inline-flex max-w-[calc(100cqw-4rem)] overflow-hidden @md/status-bar:max-w-[66cqw] @5xl/status-bar:max-w-[52cqw]"
+      className="ms-auto inline-flex max-w-[calc(100cqw-8rem)] shrink-0 overflow-hidden only:max-w-full @md/status-bar:max-w-[56cqw] @3xl/status-bar:max-w-[60cqw] @5xl/status-bar:max-w-[52cqw]"
     >
       <GaugeIcon aria-hidden />
       {windows.length === 0 ? (

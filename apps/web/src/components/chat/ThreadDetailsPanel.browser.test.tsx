@@ -5,6 +5,7 @@ import {
   AuthSourceControlWriteScope,
   AuthDiagnosticsReadScope,
   type ThreadSpend,
+  type ThreadWorkflowSummary,
   EnvironmentId,
   NodeId,
   PlanId,
@@ -354,8 +355,10 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  withEditor = false,
   onOpenChanges,
   taskList = null,
+  workflowSummary,
   usage = {
     providerInstanceId: null,
     providers: [],
@@ -374,8 +377,10 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  withEditor?: boolean;
   onOpenChanges?: () => void;
   taskList?: TaskListPlan | null;
+  workflowSummary?: ThreadWorkflowSummary;
   usage?: ThreadDetailsUsageInput;
 }) {
   const noop = () => {};
@@ -402,8 +407,8 @@ function Panel({
         activeProjectScripts={withScripts ? [] : undefined}
         preferredScriptId={null}
         keybindings={[]}
-        availableEditors={[]}
-        showOpenInPicker={false}
+        availableEditors={withEditor ? ["vscode"] : []}
+        showOpenInPicker={withEditor}
         openInShortcutEnabled={false}
         gitCwd={state.folder}
         workspaceMutationId={null}
@@ -428,6 +433,7 @@ function Panel({
         onDeleteProjectScript={scriptResult}
         usage={usage}
         taskList={taskList}
+        workflowSummary={workflowSummary ?? null}
       />
     </div>
   );
@@ -918,7 +924,7 @@ it("keeps readable desktop controls within the viewport and secondary details in
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    threadDetailsItems: { context: true, tasks: true },
+    threadDetailsItems: { context: true, tasks: true, workflow: true, usage: true },
   });
   const contextWindow = deriveLatestContextWindowSnapshot([], {
     usedTokens: 82_000,
@@ -942,6 +948,20 @@ it("keeps readable desktop controls within the viewport and secondary details in
   viewport.defer(() => page.viewport(innerWidth, innerHeight));
   await page.viewport(1280, 800);
 
+  const omp: ServerProvider = {
+    instanceId: ProviderInstanceId.make("omp"),
+    driver: ProviderDriverKind.make("acp"),
+    displayName: "OMP",
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-10T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
   await using _screen = await render(
     <Panel
       fixture={fixture}
@@ -949,10 +969,39 @@ it("keeps readable desktop controls within the viewport and secondary details in
       offersWorkspaceModes
       onMachines
       withScripts
+      withEditor
       taskList={taskList}
+      workflowSummary={{
+        stage: "PROVE",
+        interruptedStage: null,
+        auto: true,
+        repairRound: 1,
+        currentTask: "Verify narrow layout",
+        ownerRunId: taskList.runId,
+        planOnly: false,
+        workerCounts: { active: 2, completed: 0, blocked: 0, total: 2 },
+        openCheckCount: 1,
+        passedCheckCount: 2,
+        totalCheckCount: 3,
+        openCheck: null,
+        blocker: null,
+        updatedAt: omp.checkedAt,
+      }}
       usage={{
-        providerInstanceId: null,
-        providers: [],
+        providerInstanceId: omp.instanceId,
+        providers: [
+          omp,
+          {
+            ...omp,
+            instanceId: ProviderInstanceId.make("other"),
+            displayName: "Codex",
+            driver: ProviderDriverKind.make("codex"),
+            usageLimits: {
+              checkedAt: omp.checkedAt,
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 17 }],
+            },
+          },
+        ],
         sources: [],
         model: null,
         contextWindow,
@@ -976,8 +1025,27 @@ it("keeps readable desktop controls within the viewport and secondary details in
   expect(tasks).toBeVisible();
   await page.screenshot({ path: "../../../../../tmp/thread-status-wide.png", element: bar });
 
-  for (const width of [1280, 760, 420]) {
+  for (const width of [1280, 883, 760, 420, 360]) {
     await page.viewport(width, 800);
+    expect(bar.innerText).toContain("OMP: Limits unavailable");
+    expect(bar.innerText).not.toContain("83%");
+    expect(bar.innerText).toContain("PROVE");
+    if (width === 883) {
+      expect(bar.innerText).toContain("Round 2");
+      expect(bar.innerText).toContain("2/3");
+      expect(bar.innerText).toContain("Agents");
+      expect(bar.innerText).toContain("1 working");
+      expect(bar.querySelector('[data-thread-status-item="editor"]')).toBeVisible();
+      expect(bar.querySelector('[data-thread-status-item="agents"]')).toHaveAccessibleName(
+        "Agents 2",
+      );
+      expect(state.spendRequest).not.toHaveBeenCalled();
+      expect(state.refreshLimits).not.toHaveBeenCalled();
+      expect(tasks!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        getDetailsTrigger(bar).getBoundingClientRect().bottom,
+      );
+      await page.screenshot({ path: "../../../../../tmp/thread-status-omp.png", element: bar });
+    }
     const trigger = getDetailsTrigger(bar).getBoundingClientRect();
     expect(trigger.width).toBeGreaterThan(0);
     expect(trigger.right).toBeLessThanOrEqual(width);
