@@ -387,7 +387,7 @@ function Editor(props: Props & { close: () => void }) {
     ["Files", gt`Files`, Files],
   ] as const;
   const context = team.context === "current" ? gt`Current chat` : gt`New chat`;
-  const auto = gt`Auto · JEV`;
+  const auto = gt`Auto · Decision 2`;
   const size = autoSize ? gt`Auto` : count === 0 ? gt`Solo` : count <= 2 ? gt`Parallel` : gt`Swarm`;
   const assignments = autoSize
     ? gt`Dynamic helpers`
@@ -925,8 +925,10 @@ function Editor(props: Props & { close: () => void }) {
               detail={gt`${{ ready }} of ${{ total }} ready`}
             >
               <b>{gt`Eligible pool`}</b>
-              {!pool.length && <small>{gt`JEV can choose from all available models.`}</small>}
-              <small>{gt`JEV chooses effort for automatic routes. Set exact effort in Assignments.`}</small>
+              {!pool.length && (
+                <small>{gt`Decision 2 can choose from all available models.`}</small>
+              )}
+              <small>{gt`Decision 2 chooses effort for automatic routes. Set exact effort in Assignments.`}</small>
               {pool.map((model, i) => (
                 <div className={styles["team-row"]} key={JSON.stringify(model)}>
                   <span>{describe(picker, model)}</span>

@@ -160,8 +160,8 @@ describe("OrchestratorMcpService assistant review", () => {
       quota: "available",
       choice: "delegate",
       method: "judge-fit+deterministic",
-      judge: "typesafe/jev-1.14.0",
-      fitJudge: "typesafe/jev-1.14.0",
+      judge: "google/gemini-decision-2",
+      fitJudge: "google/gemini-decision-2",
     };
     for (const invalid of [
       undefined,
@@ -177,7 +177,13 @@ describe("OrchestratorMcpService assistant review", () => {
       assert.throws(() => decodeSelection(invalid));
     }
     const selected = decodeSelection(JSON.stringify(pick));
-    assert.equal(selected.source, "jev");
+    assert.equal(selected.source, "decision2");
+    const legacy = "typesafe/jev-1.14.0";
+    assert.equal(
+      decodeSelection(JSON.stringify({ ...pick, judge: legacy, fitJudge: legacy })).source,
+      "jev",
+    );
+    assert.equal(decodeSelection(JSON.stringify({ ...pick, judge: legacy })).source, "omp");
     assert.equal(
       decodeSelection(JSON.stringify({ ...pick, fitJudge: "chat/backup" })).source,
       "omp",

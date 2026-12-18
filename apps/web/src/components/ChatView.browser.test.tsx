@@ -1056,22 +1056,39 @@ it("allows toggling Swarm Auto off and keeps it on across Enter when enabled", a
   await disable.click();
   await expect.element(enable).toHaveAttribute("aria-pressed", "false");
   await enable.click();
-  await editor.click();
-  await insertText("Inspect this change");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({
-        type: "message.dispatch",
-        context: expect.objectContaining({
-          team: expect.objectContaining({ mode: "swarm", autoSize: true }),
+  const history = threadWithHistory("sticky-swarm", 2);
+  for (const [index, text] of ["Inspect this change", "Check the next change"].entries()) {
+    await editor.click();
+    await insertText(text);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({
+          type: "message.dispatch",
+          text,
+          context: expect.objectContaining({
+            team: expect.objectContaining({ mode: "swarm", autoSize: true }),
+          }),
         }),
+      ),
+    );
+    const sent = dispatchedCommands().find(
+      (command) => command.type === "message.dispatch" && command.text === text,
+    );
+    if (sent?.type !== "message.dispatch") throw new Error("Missing dispatched message");
+    await act(() =>
+      emitThreadEvent(thread.id, {
+        type: "run.created",
+        payload: { ...history.runs[index]!, userMessageId: sent.messageId },
       }),
-    ),
-  );
-  await expect.element(editor).not.toHaveTextContent("Inspect this change");
-  await expect.element(disable).toHaveAttribute("aria-pressed", "true");
-  await expect.element(disable.getByText("Auto")).toBeVisible();
+    );
+    await expect.element(editor).not.toHaveTextContent(text);
+    await expect.element(disable).toHaveAttribute("aria-pressed", "true");
+    await expect.element(disable.getByText("Auto")).toBeVisible();
+  }
+  await page.screenshot({ path: "__screenshots__/swarm-after-enter.png" });
+  await disable.click();
+  await expect.element(enable).toHaveAttribute("aria-pressed", "false");
 });
 
 it.each([390, 920])("binds a helper effort without changing the lead at %i px", async (width) => {

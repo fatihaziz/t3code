@@ -508,7 +508,7 @@ export const ThreadWorkflowAssistantMode = Schema.Struct({
 export type ThreadWorkflowAssistantMode = typeof ThreadWorkflowAssistantMode.Type;
 
 export const ThreadWorkflowWorkerDecision = Schema.Struct({
-  source: Schema.Literals(["jev", "omp"]),
+  source: Schema.Literals(["jev", "omp", "decision2"]),
   judge: Schema.optional(TrimmedNonEmptyString),
   fitJudge: Schema.optional(TrimmedNonEmptyString),
   selector: TrimmedNonEmptyString,
@@ -522,8 +522,10 @@ export type ThreadWorkflowWorkerDecision = typeof ThreadWorkflowWorkerDecision.T
 export function workflowDecisionSource(
   decision: Pick<ThreadWorkflowWorkerDecision, "judge" | "fitJudge">,
 ) {
-  const jev = /^typesafe\/jev(?:-|$)/;
-  return jev.test(decision.judge ?? "") && jev.test(decision.fitJudge ?? "") ? "jev" : "omp";
+  const matchesBoth = (pattern: RegExp) =>
+    pattern.test(decision.judge ?? "") && pattern.test(decision.fitJudge ?? "");
+  if (matchesBoth(/^google\/gemini-decision(?:-|$)/)) return "decision2";
+  return matchesBoth(/^typesafe\/jev(?:-|$)/) ? "jev" : "omp";
 }
 
 export const ThreadWorkflowWorker = Schema.Struct({
