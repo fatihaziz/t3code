@@ -37,6 +37,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { threadOpens } from "~/state/threadOpens";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -129,8 +130,8 @@ export function useComposerMenuItems({
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
     composerTriggerKind === "pull-request" &&
-    pullRequestTriggerQuery.length > 0 &&
-    !/^\d+$/u.test(pullRequestTriggerQuery)
+      pullRequestTriggerQuery.length > 0 &&
+      !/^\d+$/u.test(pullRequestTriggerQuery)
       ? pullRequestTriggerQuery
       : null;
   const debouncedPullRequestTextQuery = useDebouncedValue(pullRequestTextQuery, 180);
@@ -161,22 +162,22 @@ export function useComposerMenuItems({
 
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
-    pullRequestProjectId === null ||
-    (pullRequestTextQuery !== null && settledPullRequestTextQuery === null)
+      pullRequestProjectId === null ||
+      (pullRequestTextQuery !== null && settledPullRequestTextQuery === null)
       ? EMPTY_PULL_REQUEST_LIST_TARGETS
       : [
-          {
-            environmentId,
-            input: {
-              state: "all" as const,
-              projectId: pullRequestProjectId,
-              limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
-              ...(settledPullRequestTextQuery === null
-                ? {}
-                : { query: settledPullRequestTextQuery }),
-            },
+        {
+          environmentId,
+          input: {
+            state: "all" as const,
+            projectId: pullRequestProjectId,
+            limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
+            ...(settledPullRequestTextQuery === null
+              ? {}
+              : { query: settledPullRequestTextQuery }),
           },
-        ];
+        },
+      ];
   const pullRequestLookup = usePullRequestList(pullRequestListTargets);
   const pullRequestTriggerNumber = (() => {
     if (composerTrigger?.kind !== "pull-request" || composerTrigger.query.length === 0) {
@@ -203,13 +204,13 @@ export function useComposerMenuItems({
       recentHasExactPullRequest
       ? null
       : pullRequestEnvironment.detail({
-          environmentId,
-          input: {
-            projectId: pullRequestProjectId,
-            repository: pullRequestRepository,
-            number: settledPullRequestNumber,
-          },
-        }),
+        environmentId,
+        input: {
+          projectId: pullRequestProjectId,
+          repository: pullRequestRepository,
+          number: settledPullRequestNumber,
+        },
+      }),
   );
 
   const linkedPullRequests =
@@ -234,20 +235,21 @@ export function useComposerMenuItems({
             excludeThreadId: activeThreadId,
             query: composerTrigger.query,
             now,
+            threadOpens,
           },
           messages,
         ),
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
-              {
-                environments: mentionableEnvironments,
-                linkedEnvironments,
-                environmentId,
-                query: composerTrigger.query,
-              },
-              messages,
-            )
+            {
+              environments: mentionableEnvironments,
+              linkedEnvironments,
+              environmentId,
+              query: composerTrigger.query,
+            },
+            messages,
+          )
           : []),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
@@ -305,32 +307,32 @@ export function useComposerMenuItems({
           })),
         ...(sideChatAvailable
           ? ([
-              {
-                id: "slash:side",
-                type: "slash-command",
-                command: "side",
-                label: "/side",
-                description: sideChatDisabledReason ?? messages(SIDE_COMMAND_DESCRIPTION),
-              },
-              {
-                id: "slash:btw",
-                type: "slash-command",
-                command: "btw",
-                label: "/btw",
-                description: sideChatDisabledReason ?? messages(BTW_COMMAND_DESCRIPTION),
-              },
-            ] as const)
+            {
+              id: "slash:side",
+              type: "slash-command",
+              command: "side",
+              label: "/side",
+              description: sideChatDisabledReason ?? messages(SIDE_COMMAND_DESCRIPTION),
+            },
+            {
+              id: "slash:btw",
+              type: "slash-command",
+              command: "btw",
+              label: "/btw",
+              description: sideChatDisabledReason ?? messages(BTW_COMMAND_DESCRIPTION),
+            },
+          ] as const)
           : []),
         ...(freshSessionAvailable
           ? ([
-              {
-                id: "slash:clear",
-                type: "slash-command",
-                command: "clear",
-                label: "/clear",
-                description: messages(CLEAR_COMMAND_DESCRIPTION),
-              },
-            ] as const)
+            {
+              id: "slash:clear",
+              type: "slash-command",
+              command: "clear",
+              label: "/clear",
+              description: messages(CLEAR_COMMAND_DESCRIPTION),
+            },
+          ] as const)
           : []),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
@@ -396,48 +398,48 @@ export function useComposerMenuItems({
       const exactPullRequest =
         exactPullRequestLookup.data?.number === pullRequestTriggerNumber
           ? [
-              {
-                ...exactPullRequestLookup.data,
-                // Only the host: the URL's full repository path would not match the project's selector.
-                host: legacyThreadPullRequestKey(exactPullRequestLookup.data).host,
-              },
-            ]
+            {
+              ...exactPullRequestLookup.data,
+              // Only the host: the URL's full repository path would not match the project's selector.
+              host: legacyThreadPullRequestKey(exactPullRequestLookup.data).host,
+            },
+          ]
           : [];
       const matches = /^\d*$/u.test(composerTrigger.query)
         ? filterComposerPullRequestMatches({
-            keyOf: threadPullRequestKeyOf,
-            entries: [...exactPullRequest, ...(pullRequestLookup.data?.entries ?? [])],
-            linked: linkedPullRequests,
-            projectId: pullRequestProjectId,
-            repository: pullRequestRepository,
-            query: composerTrigger.query,
-            limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
-          })
+          keyOf: threadPullRequestKeyOf,
+          entries: [...exactPullRequest, ...(pullRequestLookup.data?.entries ?? [])],
+          linked: linkedPullRequests,
+          projectId: pullRequestProjectId,
+          repository: pullRequestRepository,
+          query: composerTrigger.query,
+          limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+        })
         : withLinkedComposerPullRequestsFirst({
-            keyOf: threadPullRequestKeyOf,
-            matches: rankPullRequestMatches(
-              (pullRequestLookup.data?.entries ?? []).filter((entry) => {
-                if (
-                  entry.projectId !== pullRequestProjectId ||
-                  entry.repository.trim().toLowerCase() !==
-                    pullRequestRepository.trim().toLowerCase()
-                ) {
-                  return false;
-                }
-                const provider = pullRequestLookup.data?.providers.find(
-                  (candidate) => candidate.host === entry.host,
-                );
-                return (
-                  provider?.searchesOnHost === true ||
-                  matchesPullRequestQuery(entry, composerTrigger.query)
-                );
-              }),
-              composerTrigger.query,
-            ),
-            linked: linkedPullRequests,
-            query: composerTrigger.query,
-            limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
-          });
+          keyOf: threadPullRequestKeyOf,
+          matches: rankPullRequestMatches(
+            (pullRequestLookup.data?.entries ?? []).filter((entry) => {
+              if (
+                entry.projectId !== pullRequestProjectId ||
+                entry.repository.trim().toLowerCase() !==
+                pullRequestRepository.trim().toLowerCase()
+              ) {
+                return false;
+              }
+              const provider = pullRequestLookup.data?.providers.find(
+                (candidate) => candidate.host === entry.host,
+              );
+              return (
+                provider?.searchesOnHost === true ||
+                matchesPullRequestQuery(entry, composerTrigger.query)
+              );
+            }),
+            composerTrigger.query,
+          ),
+          linked: linkedPullRequests,
+          query: composerTrigger.query,
+          limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+        });
       return matches.map((pullRequest) => ({
         id: `pull-request:${pullRequest.projectId}:${threadPullRequestKeyOf(pullRequest)}`,
         type: "pull-request",

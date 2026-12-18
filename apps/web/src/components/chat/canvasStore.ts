@@ -1,7 +1,12 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { createStore } from "zustand";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
-import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
+import {
+  DETAILS_CARD_CLEARANCE,
+  resolveChatCanvasLayout,
+  type ChatCanvasPreview,
+} from "./chatCanvasLayout";
+import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
   readonly left: number;
@@ -9,9 +14,23 @@ interface CanvasEdges {
   readonly bottom: number;
 }
 
+/** One frame of the lane the chat keeps beside an open inline details card. */
+export interface CardLaneAnchor {
+  readonly width: number;
+  /** How far from the canvas's end edge the card, or its stand-in during a transition, starts. */
+  readonly cardReserve: number;
+  readonly chatLeft: number;
+}
+
 export interface ChatCanvasMeasurements {
   readonly width: number;
   readonly narrowestWidth?: number;
+  /** Set while panel transitions resize the canvas. */
+  readonly transition?: {
+    /** The last frame before these transitions took over. */
+    readonly from: CardLaneAnchor;
+    readonly endWidth: number;
+  };
   readonly height: number;
   readonly padding: number;
   readonly maxChatWidth: number;
@@ -37,6 +56,7 @@ interface ChatCanvasStoreState {
   };
   readonly detailsCardMeasurement: DetailsCardMeasurement | null;
   readonly setMeasurements: (next: ChatCanvasMeasurements, rightPanelOpen: boolean) => void;
+  readonly setComposerHeight: (composerHeight: number, rightPanelOpen: boolean) => void;
   readonly measureDetailsCard: (next: DetailsCardMeasurement) => void;
 }
 
@@ -60,6 +80,10 @@ const sameEdges = (a: CanvasEdges | null, b: CanvasEdges | null) =>
 const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) =>
   a.width === b.width &&
   a.narrowestWidth === b.narrowestWidth &&
+  a.transition?.from.width === b.transition?.from.width &&
+  a.transition?.from.cardReserve === b.transition?.from.cardReserve &&
+  a.transition?.from.chatLeft === b.transition?.from.chatLeft &&
+  a.transition?.endWidth === b.transition?.endWidth &&
   a.height === b.height &&
   a.padding === b.padding &&
   a.maxChatWidth === b.maxChatWidth &&
@@ -70,7 +94,10 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
   a.timelineGutter === b.timelineGutter &&
   sameEdges(a.findBar, b.findBar);
 
-/** One store per chat view, retained across thread switches. */
+/**
+ * One store per chat view: the canvas measures into it, and the chat view's
+ * header controls derive the details card presentation from the same inputs.
+ */
 export const createChatCanvasStore = () =>
   createStore<ChatCanvasStoreState>()((set) => ({
     measurements: INITIAL_MEASUREMENTS,
@@ -82,6 +109,20 @@ export const createChatCanvasStore = () =>
         const known = state.measurementsByRightPanel[key];
         const measurements = known && sameMeasurements(known, next) ? known : next;
         if (measurements === known && measurements === state.measurements) return state;
+        return {
+          measurements,
+          measurementsByRightPanel: { ...state.measurementsByRightPanel, [key]: measurements },
+        };
+      }),
+    setComposerHeight: (composerHeight, rightPanelOpen) =>
+      set((state) => {
+        const key = rightPanelOpen ? "open" : "closed";
+        const current = state.measurementsByRightPanel[key] ?? state.measurements;
+        if (current.composerHeight === composerHeight && state.measurements === current) {
+          return state;
+        }
+        const measurements =
+          current.composerHeight === composerHeight ? current : { ...current, composerHeight };
         return {
           measurements,
           measurementsByRightPanel: { ...state.measurementsByRightPanel, [key]: measurements },
@@ -106,10 +147,13 @@ export const selectCanvasMeasurements = (state: ChatCanvasStoreState, rightPanel
 
 export function resolveChatCanvasModel({
   measurements,
+  threadRef,
   preview,
+  detailsCardInlineOpen,
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
+  /** The thread whose details card sits on the canvas; other threads' measurements are stale. */
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
@@ -118,24 +162,214 @@ export function resolveChatCanvasModel({
   const { findBar } = measurements;
   const detailsCardTopInset = findBar?.bottom ?? 0;
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
-  const layout = resolveChatCanvasLayout({
+  // The preview avoids where an open inline card would sit, whether or not a
+  // preview overlap has pushed the card itself into popover mode.
+  const preferredDetailsCard = resolveThreadDetailsCardLayout({
     container,
+    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    width: measurements.detailsCardWidth,
+    lane,
+    frame: null,
+    topInset: detailsCardTopInset,
+  });
+  const resolveLayout = () =>
+    resolveChatCanvasLayout({
+      container,
+      preview,
+      padding: measurements.padding,
+      maxChatWidth: measurements.maxChatWidth,
+      maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
+      minChatWidth: measurements.minChatWidth,
+      composerHeight: measurements.composerHeight,
+      detailsCard: null,
+      findBar,
+    });
+  const { layout, chatLaneInsetEnd } = reserveWaitingCardLane(resolveLayout(), {
+    measurements,
     preview,
-    padding: measurements.padding,
-    maxChatWidth: measurements.maxChatWidth,
-    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
-    minChatWidth: measurements.minChatWidth,
-    composerHeight: measurements.composerHeight,
-    detailsCard: null,
-    findBar,
+    cardWaitsForTransition:
+      detailsCardInlineOpen && threadRef !== null && preferredDetailsCard === null,
   });
   return {
     container,
     lane,
     layout,
+    chatLaneInsetEnd,
     detailsCardTopInset,
-    preferredDetailsCard: null,
+    preferredDetailsCard,
     detailsCardPlacement: null,
     detailsCardMode: "popover" as const,
+  };
+}
+
+function layoutBesideCard(
+  measurements: ChatCanvasMeasurements,
+  width: number,
+  cardReserve: number,
+) {
+  return resolveChatCanvasLayout({
+    container: { width, height: measurements.height },
+    preview: null,
+    padding: measurements.padding,
+    maxChatWidth: measurements.maxChatWidth,
+    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
+    minChatWidth: measurements.minChatWidth,
+    detailsCard: {
+      left: width - cardReserve,
+      right: width - cardReserve + measurements.detailsCardWidth,
+      bottom: 0,
+    },
+  });
+}
+
+// An open inline card's lane once the canvas settles at `width`. Without a card the reserve is
+// what leaves the chat its padding.
+function settledCardLane(measurements: ChatCanvasMeasurements, width: number): CardLaneAnchor {
+  const card = resolveThreadDetailsCardLayout({
+    container: { width, height: measurements.height },
+    narrowestWidth: measurements.narrowestWidth ?? width,
+    width: measurements.detailsCardWidth,
+    lane: { padding: measurements.padding, minChatWidth: measurements.minChatWidth },
+    frame: null,
+    topInset: measurements.findBar?.bottom ?? 0,
+  });
+  const cardReserve = card ? width - card.x : measurements.padding - DETAILS_CARD_CLEARANCE;
+  return {
+    width,
+    cardReserve,
+    chatLeft: layoutBesideCard(measurements, width, cardReserve).chat.left,
+  };
+}
+
+// The lane across a panel transition. The reserve is a line over the canvas width, clamped
+// between both ends' reserves. Where the canvas grows by more than the reserve does, the line
+// follows the canvas edge from the wide end, so the chat stands still while a panel slides past
+// it. The chat's left edge never passes the further of both ends, so it moves one way only.
+function waitingCardLane(measurements: ChatCanvasMeasurements) {
+  const { transition, width } = measurements;
+  const to = settledCardLane(measurements, transition?.endWidth ?? width);
+  const from = transition?.from ?? to;
+  const [narrow, wide] = from.width < to.width ? [from, to] : [to, from];
+  const rise =
+    from.width === to.width
+      ? 0
+      : (wide.cardReserve - narrow.cardReserve) / (wide.width - narrow.width);
+  const anchor = from.width === to.width ? to : wide;
+  const slope = rise > 0 ? Math.max(1, rise) : rise;
+  const min = rise === 0 ? to.cardReserve : Math.min(from.cardReserve, to.cardReserve);
+  const max = rise === 0 ? to.cardReserve : Math.max(from.cardReserve, to.cardReserve);
+  const cardReserve = Math.min(
+    max,
+    Math.max(min, anchor.cardReserve + (width - anchor.width) * slope),
+  );
+  const minChatLeft = Math.min(from.chatLeft, to.chatLeft);
+  const maxChatLeft = Math.max(from.chatLeft, to.chatLeft);
+  const layout = layoutBesideCard(measurements, width, cardReserve);
+  return {
+    layout,
+    cardReserve,
+    chatLeft: Math.max(minChatLeft, Math.min(layout.chat.left, maxChatLeft)),
+    maxChatLeft,
+    // The reserve against the live width, which the measured one trails by a frame.
+    liveCardReserve: `clamp(${min}px, ${anchor.cardReserve}px + (100% - ${anchor.width}px) * ${slope}, ${max}px)`,
+  };
+}
+
+/**
+ * This measurement's frame of the lane beside an open inline card. Panel transitions start from
+ * it, so one that replaces a running transition carries on from the frame it interrupted.
+ */
+export function resolveCardLaneAnchor(measurements: ChatCanvasMeasurements): CardLaneAnchor {
+  const { cardReserve, chatLeft } = waitingCardLane(measurements);
+  return { width: measurements.width, cardReserve, chatLeft };
+}
+
+// An open card that does not fit throughout a panel transition is hidden until it ends. Meanwhile
+// the chat keeps clear of a stand-in for it, so both ends match their settled layouts and the chat
+// never recenters or resizes when the card appears.
+function reserveWaitingCardLane(
+  layout: ReturnType<typeof resolveChatCanvasLayout>,
+  {
+    measurements,
+    preview,
+    cardWaitsForTransition,
+  }: {
+    measurements: ChatCanvasMeasurements;
+    preview: ChatCanvasPreview | null;
+    cardWaitsForTransition: boolean;
+  },
+) {
+  if (!cardWaitsForTransition || preview !== null || !measurements.transition) {
+    return { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
+  }
+  const { transition, width, padding } = measurements;
+  if (width === transition.endWidth) {
+    return { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
+  }
+  if (width === transition.from.width) {
+    const settledCard = resolveThreadDetailsCardLayout({
+      container: { width, height: measurements.height },
+      narrowestWidth: width,
+      width: measurements.detailsCardWidth,
+      lane: { padding, minChatWidth: measurements.minChatWidth },
+      frame: null,
+      topInset: measurements.findBar?.bottom ?? 0,
+    });
+    const settledReserve = settledCard
+      ? width - settledCard.x
+      : padding - DETAILS_CARD_CLEARANCE;
+    if (settledReserve === transition.from.cardReserve) {
+      return { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
+    }
+  }
+  const liveCard = resolveThreadDetailsCardLayout({
+    container: { width, height: measurements.height },
+    narrowestWidth: width,
+    width: measurements.detailsCardWidth,
+    lane: { padding, minChatWidth: measurements.minChatWidth },
+    frame: null,
+    topInset: measurements.findBar?.bottom ?? 0,
+  });
+  if (liveCard !== null) {
+    return { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
+  }
+  if (width === transition.from.width) {
+    const anchor = transition.from;
+    const chatWidth = layout.chat.width;
+    const chatLeft = anchor.chatLeft;
+    return {
+      layout: {
+        ...layout,
+        htmlPreview: {
+          left: Math.max(padding, layout.htmlPreview.left - (layout.chat.left - chatLeft)),
+          width: layout.htmlPreview.width,
+        },
+        chat: {
+          left: chatLeft,
+          width: chatWidth,
+          insetStart: 0,
+          insetEnd: Math.max(0, width - chatLeft * 2 - chatWidth),
+        },
+      },
+      chatLaneInsetEnd: `max(0px, 100% - ${chatLeft * 2 + chatWidth}px)`,
+    };
+  }
+  const lane = waitingCardLane(measurements);
+  const chatWidth = layout.chat.width;
+  return {
+    layout: {
+      ...layout,
+      htmlPreview: {
+        left: Math.max(padding, layout.htmlPreview.left - (layout.chat.left - lane.chatLeft)),
+        width: layout.htmlPreview.width,
+      },
+      chat: {
+        left: lane.chatLeft,
+        width: chatWidth,
+        insetStart: 0,
+        insetEnd: Math.max(0, width - lane.chatLeft * 2 - chatWidth),
+      },
+    },
+    chatLaneInsetEnd: `max(0px, 100% - ${lane.chatLeft * 2 + chatWidth}px)`,
   };
 }

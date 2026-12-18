@@ -27,6 +27,7 @@ import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { TaskListPlan } from "../../session-logic";
+import { shortcutLabelForCommand } from "../../keybindings";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import type { DraftId } from "../../composerDraftStore";
@@ -234,7 +235,10 @@ export function ThreadStatusBar(
             className="hidden min-w-24! max-w-56 @3xl/status-bar:flex [&_button]:h-9 [&_button]:min-w-9 [&_button]:text-base pointer-coarse:[&_button]:h-11"
           >
             <OpenInPicker
-              keybindings={props.keybindings}
+              openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+                props.keybindings,
+                "editor.openFavorite",
+              )}
               environmentId={environmentId}
               availableEditors={props.availableEditors}
               openInCwd={props.gitCwd}
@@ -335,8 +339,8 @@ export function ThreadStatusBar(
           </button>
         ) : null}
         {!props.draftId &&
-        (visible.lineage || visible.sideChats) &&
-        (props.subagentsAvailable || runningSubagentCount > 0) ? (
+          (visible.lineage || visible.sideChats) &&
+          (props.subagentsAvailable || runningSubagentCount > 0) ? (
           <button
             type="button"
             data-thread-status-item="agents"

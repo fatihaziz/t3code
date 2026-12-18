@@ -15,7 +15,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -37,14 +37,13 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCodexAppServerHelper, probeCodexUsageLimits } from "../provider/CodexProvider.ts";
 import { CodexInstallation } from "../provider/CodexInstallation.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
-const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
+const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function*(
   response: HttpClientResponse.HttpClientResponse,
 ) {
   let bytes = 0;
@@ -53,12 +52,12 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
       bytes += chunk.byteLength;
       return bytes > 1024 * 1024
         ? Effect.fail(
-            new HttpClientError.DecodeError({
-              request: response.request,
-              response,
-              description: "HTTP quota response exceeds 1 MiB.",
-            }),
-          )
+          new HttpClientError.DecodeError({
+            request: response.request,
+            response,
+            description: "HTTP quota response exceeds 1 MiB.",
+          }),
+        )
         : Effect.succeed(chunk);
     }),
     Stream.decodeText(),
@@ -81,7 +80,7 @@ export class UsageLimitSources extends Context.Service<
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
   }
->()("t3/usage/UsageLimitSources") {}
+>()("t3/usage/UsageLimitSources") { }
 
 function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   if (config.label) return config.label;
@@ -179,7 +178,7 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 }
 
 const cliSettings = Schema.decodeSync(CodexSettings)({});
-export const probeCliLimits = Effect.fn("UsageLimitSources.probeCliLimits")(function* (
+export const probeCliLimits = Effect.fn("UsageLimitSources.probeCliLimits")(function*(
   installation: Pick<CodexInstallation["Service"], "acquire">,
 ) {
   const executable = yield* installation.acquire().pipe(Effect.option);
@@ -238,7 +237,7 @@ function cliSource(
 }
 
 /** @public */
-export const make = Effect.fn("UsageLimitSources.make")(function* (
+export const make = Effect.fn("UsageLimitSources.make")(function*(
   readCli: Effect.Effect<Effect.Success<ReturnType<typeof probeCliLimits>>>,
 ) {
   const api = yield* makeCliproxyApi;
@@ -246,7 +245,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-  const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
+  const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function*(
     config: UsageLimitSourceConfig,
   ) {
     const resolved = yield* resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config);
@@ -258,7 +257,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
     PubSub.shutdown,
   );
 
-  const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
+  const readSource = Effect.fn("UsageLimitSources.readSource")(function*(
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
   ) {
@@ -270,17 +269,17 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
       label: sourceLabel(id, config),
       ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
         ? {
-            origin: url.origin,
-            endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
-          }
+          origin: url.origin,
+          endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
+        }
         : {}),
       // A token or query can scope the dataset, and neither may reach clients, so only an
       // anonymous bare URL names a source that environments share. Its path is kept as is.
       ...(config.kind === "http" &&
-      url &&
-      /^https?:$/.test(url.protocol) &&
-      !url.search &&
-      config.managementKey === ""
+        url &&
+        /^https?:$/.test(url.protocol) &&
+        !url.search &&
+        config.managementKey === ""
         ? { endpoint: `${url.origin}${url.pathname}` }
         : {}),
       checkedAt,
@@ -331,7 +330,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
     };
   });
 
-  const publish = Effect.fn("UsageLimitSources.publish")(function* (
+  const publish = Effect.fn("UsageLimitSources.publish")(function*(
     next: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
     const changed = yield* Ref.modify(stateRef, (previous) =>
@@ -343,7 +342,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
-    function* (limitsPage: boolean) {
+    function*(limitsPage: boolean) {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
@@ -385,7 +384,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
   const refresh = refreshSources(false);
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
-  const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
+  const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function*(
     input: UsageLimitSourceConsumeResetCreditInput,
   ) {
     const settings = yield* settingsService.getSettings.pipe(
@@ -486,7 +485,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
     refreshForLimits: refreshSources(true),
     get streamChanges() {
       return Stream.unwrap(
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const subscription = yield* PubSub.subscribe(changes);
           const snapshot = yield* Ref.get(stateRef);
           return Stream.concat(Stream.make(snapshot), Stream.fromSubscription(subscription)).pipe(
@@ -500,7 +499,7 @@ export const make = Effect.fn("UsageLimitSources.make")(function* (
 
 export const layer = Layer.effect(
   UsageLimitSources,
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const installation = yield* CodexInstallation;
     return yield* make(
@@ -544,14 +543,14 @@ export class UsageLimitResetFallback extends Context.Reference<{
   ) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {
   defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
-}) {}
+}) { }
 
 export const layerResetFallback = Layer.effect(
   UsageLimitResetFallback,
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const sources = yield* UsageLimitSources;
     return {
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function*(driver, endpoint, model) {
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>
           current.filter((source) => source.origin === endpoint),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { MAX_USAGE_USD_TO_IDR_RATE, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import {
   decodePreferences,
@@ -26,8 +26,6 @@ describe("decodePreferences", () => {
           followUpBehavior: "later",
           projectGroupingMode: "separate",
           toolCallVisibility: "zen",
-          usageQuotaEfficiencyScale: "per_half_percent",
-          usageUsdToIdrRate: 5_000_000,
           baseFontSize: 99,
           codeWordBreak: true,
           usageLimitsShowUsed: true,
@@ -39,7 +37,6 @@ describe("decodePreferences", () => {
       followUpBehavior: "steer",
       projectGroupingMode: "separate",
       toolCallVisibility: "zen",
-      usageUsdToIdrRate: MAX_USAGE_USD_TO_IDR_RATE,
       baseFontSize: 22,
       codeWordBreak: true,
       usageLimitsShowUsed: true,
@@ -59,11 +56,11 @@ describe("decodePreferences", () => {
       codeFontSize: 14,
       codeWordBreak: true,
       terminalFontSize: 12.5,
-      androidNavigationStyle: "one-ui",
       followUpBehavior: "queue",
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
+      sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
@@ -143,8 +140,6 @@ describe("decodePreferences", () => {
       liveActivitiesEnabled: false,
       notificationsOnlyWhenNeeded: true,
       streamingHapticsEnabled: true,
-      usageQuotaEfficiencyScale: "per_100_percent",
-      usageUsdToIdrRate: 17_500,
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,

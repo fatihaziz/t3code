@@ -230,9 +230,9 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
   const lookup = useEnvironmentQuery(
     missing.length
       ? orchestrationEnvironment.threadTitles({
-          environmentId: threadRef.environmentId,
-          input: { threadIds: missing },
-        })
+        environmentId: threadRef.environmentId,
+        input: { threadIds: missing },
+      })
       : null,
   );
   const groups = swarmGroups(agents);
@@ -506,11 +506,11 @@ function TeamReport({
   const detail = useTurnItemDetail(
     item && ((showAssignment && task.promptOmitted) || (showResult && task.resultOmitted))
       ? {
-          environmentId,
-          threadId: task.threadId,
-          itemId: item.id,
-          revision: turnItemDetailRevision(item),
-        }
+        environmentId,
+        threadId: task.threadId,
+        itemId: item.id,
+        revision: turnItemDetailRevision(item),
+      }
       : null,
   );
   const full = detail.data?.item;
@@ -581,7 +581,14 @@ function HiveContent({
         history.hasMoreHistory ||
         !!history.gaps?.length ||
         !!child?.projection.turnItems.some((item) => item.deferredWork);
-      error = error ?? get(environmentThreadDetails.errorAtom(ref));
+      const threadError = get(environmentThreadDetails.errorAtom(ref));
+      error =
+        error ??
+        (threadError === null
+          ? null
+          : typeof threadError === "string"
+            ? threadError
+            : threadError.message);
     }
     return { children, limited, error };
   });

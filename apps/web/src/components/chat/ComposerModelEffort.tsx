@@ -127,11 +127,11 @@ export function describeComposerEffort(
   const glyph =
     reasoning?.type === "select"
       ? resolveEffortGlyph(
-          reasoning,
-          ultrathink
-            ? "ultrathink"
-            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
-        )
+        reasoning,
+        ultrathink
+          ? "ultrathink"
+          : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
+      )
       : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
@@ -145,11 +145,11 @@ export function describeComposerEffort(
         : ultrathink
           ? "Ultrathink"
           : (getProviderOptionCurrentLabel(
-              reasoning,
-              modelSelection,
-              traits.reportedModelSelection,
-            ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
-  const fast = display.speedLabel === "Fast" || display.speedLabel === "Ultrafast";
+            reasoning,
+            modelSelection,
+            traits.reportedModelSelection,
+          ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
+  const fast = display.speedIcon !== null;
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
     visibility.contextWindowDescriptor &&
@@ -177,7 +177,7 @@ export function describeComposerEffort(
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
         ) : null}
-        {fast ? <FastBolt ultra={display.speedLabel === "Ultrafast"} /> : null}
+        {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? (
           <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
         ) : null}
@@ -680,28 +680,28 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
     >
       {speedSelect
         ? selectableProviderOptionChoices(speedSelect).map((option) => (
-            <SpeedSegment
-              key={option.id}
-              checked={option.id === traits.selectValue(speedSelect)}
-              label={option.label}
-              description={option.description}
-              onPick={() => traits.changeSelect(speedSelect, option.id)}
-            />
-          ))
+          <SpeedSegment
+            key={option.id}
+            checked={option.id === traits.selectValue(speedSelect)}
+            label={option.label}
+            description={option.description}
+            onPick={() => traits.changeSelect(speedSelect, option.id)}
+          />
+        ))
         : fastToggle
           ? ([false, true] as const).map((value) => (
-              <SpeedSegment
-                key={String(value)}
-                checked={(fastToggle.currentValue === true) === value}
-                speed={value ? "Fast" : "Standard"}
-                label={
-                  value
-                    ? gt({ context: "response speed" })`Fast`
-                    : gt({ context: "response speed" })`Standard`
-                }
-                onPick={() => traits.changeBoolean(fastToggle.id, value)}
-              />
-            ))
+            <SpeedSegment
+              key={String(value)}
+              checked={(fastToggle.currentValue === true) === value}
+              speed={value ? "Fast" : "Standard"}
+              label={
+                value
+                  ? gt({ context: "response speed" })`Fast`
+                  : gt({ context: "response speed" })`Standard`
+              }
+              onPick={() => traits.changeBoolean(fastToggle.id, value)}
+            />
+          ))
           : null}
     </div>
   );

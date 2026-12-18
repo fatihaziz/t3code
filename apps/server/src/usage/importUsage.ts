@@ -282,7 +282,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
         if (
           source !== "omp" ||
           hash(JSON.stringify([upstream, { ...record, reportedCostUsd: priorCost }])) !==
-            earlier.fingerprint
+          earlier.fingerprint
         )
           throw new Error("Conflicting OMP session copies; import cancelled.");
         priceOnlyDuplicates.add(id);
@@ -312,7 +312,7 @@ export async function runUsageImport(options: Options, quotaHook?: QuotaHook) {
       } else {
         if (!NodeFS.statSync(sourcePath).isDirectory())
           throw new Error("OMP sessions directory missing.");
-        const { files, failedPaths } = await listTranscriptFiles(sourcePath, 0);
+        const { files, failedPaths } = await listTranscriptFiles([sourcePath], 0);
         if (failedPaths) throw new Error("Could not enumerate OMP sessions.");
         // Upgrade legacy session-local keys only if the complete set can be recovered.
         const missing = new Set(legacyAux.keys());

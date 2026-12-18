@@ -4,13 +4,13 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import * as session from "../state/session";
 import {
-  environmentContextRecord,
   environmentContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
 import {
+  environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
@@ -32,7 +32,7 @@ import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences } from "../lib/composerContextReferences";
+import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -672,7 +672,7 @@ describe("waitForRevertedMessage", () => {
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
-    const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {});
+    const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => { });
     await Promise.resolve();
     appAtomRegistry.set(state, {
       data: Option.some({
@@ -734,7 +734,7 @@ describe("waitForRevertedMessage", () => {
       };
       appAtomRegistry.set(state, { data: Option.some(bounded) });
       let outcome = "pending";
-      const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => {}).then(
+      const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => { }).then(
         () => {
           outcome = "reverted";
         },

@@ -55,7 +55,7 @@ import {
   isTerminalLinkActivation,
   isTerminalUrl,
   resolveTerminalLinkTarget,
-} from "./terminal-links";
+} from "@t3tools/terminal-ghostty/links";
 import {
   buildThreadRouteParams,
   isThreadRoutePathname,

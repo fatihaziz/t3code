@@ -6,7 +6,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
@@ -33,9 +35,10 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
+  composerDraftHasUserContent,
   queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerFileAttachment,
@@ -50,12 +53,12 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
-} from "../../lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
@@ -79,6 +82,7 @@ import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   attachmentContextIdsForRecord,
   discardQueuedEditDraft,
+  isQueuedFileAttachment,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
@@ -274,8 +278,8 @@ export function useQueuedRunEdit(input: {
     editing === null
       ? []
       : attachmentContextIdsForRecord(editing.context, attachment).filter((contextId) =>
-          originalReferencedContextIds!.has(contextId),
-        );
+        originalReferencedContextIds!.has(contextId),
+      );
   // A stash entry holds only the draft, so it must hold everything a save would keep: thread and
   // machine records and the referenced reply live in the draft; any other kept record does not.
   const canMoveEditToStash =
@@ -291,10 +295,10 @@ export function useQueuedRunEdit(input: {
     editing === null
       ? null
       : editing.existingAttachments.map((attachment) => ({
-          attachment,
-          url: urlByAttachmentId.get(attachment.id) ?? null,
-          contextIds: attachmentContextIds(attachment),
-        }));
+        attachment,
+        url: urlByAttachmentId.get(attachment.id) ?? null,
+        contextIds: attachmentContextIds(attachment),
+      }));
   const existingAttachmentIds = new Set(
     (editing?.existingAttachments ?? []).map((attachment) => attachment.id),
   );
@@ -302,11 +306,11 @@ export function useQueuedRunEdit(input: {
     editing === null
       ? []
       : editing.originalAttachments
-          .filter((attachment) => !existingAttachmentIds.has(attachment.id))
-          .map((attachment) => ({
-            attachment,
-            contextIds: attachmentContextIds(attachment),
-          }));
+        .filter((attachment) => !existingAttachmentIds.has(attachment.id))
+        .map((attachment) => ({
+          attachment,
+          contextIds: attachmentContextIds(attachment),
+        }));
 
   const focusComposerSoon = () => {
     window.requestAnimationFrame(() => {
@@ -323,10 +327,18 @@ export function useQueuedRunEdit(input: {
     } else discardQueuedEditDraft(target);
   };
 
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+  // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
+  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
     if (activeThreadId === null) return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
+    const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
+    // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
+    if (
+      resume &&
+      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
+    )
+      return;
+    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;
@@ -339,27 +351,46 @@ export function useQueuedRunEdit(input: {
       reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText,
       collectComposerPromptInlineTokens,
     );
-    const store = useComposerDraftStore.getState();
-    store.clearComposerContent(target);
-    store.clearDraftThread(target);
-    store.setPrompt(target, text);
-    if (context?.team) store.setTeam(target, context.team);
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
       ? serverProjection?.thread.modelSelection
       : run?.modelSelection;
-    if (run && !followsThreadSelection)
-      store.setModelSelection(target, run.modelSelection, { explicit: true, replaceOptions: true });
-    store.setThreadContexts(
-      target,
-      records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
-    );
-    store.setEnvironmentContexts(
-      target,
-      records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
-    );
-    if (reply) store.setReplyTo(target, reply);
+    if (!resume) {
+      const store = useComposerDraftStore.getState();
+      store.clearComposerContent(target);
+      store.clearDraftThread(target);
+      store.setPrompt(target, text);
+      if (context?.team) store.setTeam(target, context.team);
+      if (run && !followsThreadSelection)
+        store.setModelSelection(target, run.modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      store.setThreadContexts(
+        target,
+        records.filter((record): record is ThreadContextRecord => record.kind === "thread"),
+      );
+      store.setEnvironmentContexts(
+        target,
+        records.filter(
+          (record): record is EnvironmentContextRecord => record.kind === "environment",
+        ),
+      );
+      if (reply) store.setReplyTo(target, reply);
+    }
+    // Only the prompt was saved. As in the composer, a file goes with its last chip; an image stays.
+    const savedChipIds = resume ? new Set(collectInlineContextIds(savedDraft?.prompt ?? "")) : null;
+    const existingAttachments =
+      savedChipIds === null
+        ? request.attachments
+        : request.attachments.filter((attachment) => {
+          if (!isQueuedFileAttachment(attachment)) return true;
+          const chips = attachmentContextIdsForRecord(context, attachment).filter((contextId) =>
+            referenced.has(contextId),
+          );
+          return chips.length === 0 || chips.some((contextId) => savedChipIds.has(contextId));
+        });
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
@@ -371,7 +402,7 @@ export function useQueuedRunEdit(input: {
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
         originalAttachments: request.attachments,
-        existingAttachments: request.attachments,
+        existingAttachments,
         context,
         originalReplyContextId: reply?.contextId,
       },
@@ -427,8 +458,46 @@ export function useQueuedRunEdit(input: {
         },
       },
     );
-    focusComposerSoon();
-  });
+    if (!resume) focusComposerSoon();
+  };
+  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, false));
+  const resumeEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, true));
+
+  // The open edit lives in memory but its draft is saved, so after a reload or crash only the
+  // draft is left. Reopen its edit; a run that left the queue meanwhile settles it as usual.
+  const findMessage = (run: { readonly userMessageId: MessageId }) =>
+    serverProjection?.messages.find((message) => message.id === run.userMessageId);
+  // Only runs whose message is loaded: one that is not cannot reopen and must not hide one that can.
+  const savedEditRun = useComposerDraftStore((store) =>
+    storedEdit === null
+      ? serverProjection?.runs.find(
+        (run) =>
+          composerDraftHasUserContent(
+            store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)],
+          ) && findMessage(run) !== undefined,
+      )
+      : undefined,
+  );
+  const savedEditMessage = savedEditRun && findMessage(savedEditRun);
+  // Edit refuses to open while a question owns the composer, so the resume waits for its answer.
+  const resumeBlocked =
+    savedEditRun !== undefined &&
+    serverProjection !== null &&
+    queuedRunEditBlockedReason({
+      openQuestionCount: derivePendingThreadRequests(serverProjection).userInputs.length,
+    }) !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved draft and its message load from outside React
+  useEffect(() => {
+    if (savedEditRun === undefined || savedEditMessage === undefined) return;
+    if (activeThreadId === null || resumeBlocked) return;
+    resumeEdit({
+      runId: savedEditRun.id,
+      messageId: savedEditMessage.id,
+      text: savedEditMessage.text,
+      attachments: savedEditMessage.attachments,
+    });
+  }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
+
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);
@@ -578,7 +647,7 @@ export function useQueuedRunEdit(input: {
     const draftChanged = () =>
       appAtomRegistry.get(queuedRunEdits.atom)[editKey] !== editing ||
       draftBeforeSave?.modelSelectionByProvider !==
-        useComposerDraftStore.getState().getComposerDraft(draftTarget)?.modelSelectionByProvider ||
+      useComposerDraftStore.getState().getComposerDraft(draftTarget)?.modelSelectionByProvider ||
       composerDraftContentChanged(
         draftBeforeSave,
         useComposerDraftStore.getState().getComposerDraft(draftTarget),

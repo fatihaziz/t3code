@@ -86,7 +86,7 @@ const orchestrationLayer = (
     ProviderReplayHarness.layerWithRegistry(
       { name: "guest-share-service" },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
-      { databaseLayer: layerDatabase, runEffectWorker: false },
+      { databaseLayer: layerDatabase, runEffectWorker: false, settings: { guestSharingEnabled: true } },
     ),
   );
 

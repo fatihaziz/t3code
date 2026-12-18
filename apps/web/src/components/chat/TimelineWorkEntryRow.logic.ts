@@ -9,7 +9,7 @@ import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
-import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
+import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 
 export function toolGroupSummaryIconName(
   kind: Extract<TimelineRow, { kind: "work-toggle" }>["summaryKind"],
@@ -53,6 +53,12 @@ export function toolGroupSummaryIconName(
     case "mixed":
       return "hammer";
   }
+}
+
+export function workToneIconClassName(tone: TimelineWorkEntry["tone"]): string {
+  if (tone === "thinking") return "text-icon-muted";
+  if (tone === "info") return "text-muted-foreground";
+  return "text-foreground/92";
 }
 
 export function workToneIcon(tone: TimelineWorkEntry["tone"]): {
@@ -113,8 +119,8 @@ export function buildToolCallExpandedBody(
       workEntry.structuredPayload?.type === "dynamic_tool"
         ? workEntry.structuredPayload.input
         : workEntry.toolData !== null &&
-            typeof workEntry.toolData === "object" &&
-            "input" in workEntry.toolData
+          typeof workEntry.toolData === "object" &&
+          "input" in workEntry.toolData
           ? workEntry.toolData.input
           : undefined;
     if (input !== undefined) {

@@ -74,6 +74,7 @@ import { Badge } from "../ui/badge";
 import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
@@ -829,16 +830,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
-          (entry) =>
-            matchesLockedProvider(entry) &&
-            shouldOfferModelPickerSetup(
-              entry,
-              modelOptionsByInstance.get(entry.instanceId) ?? [],
-            ) &&
-            (selectedEntry
-              ? entry.instanceId === selectedEntry.instanceId
-              : filteredModels.length === 0),
-        )
+        (entry) =>
+          matchesLockedProvider(entry) &&
+          shouldOfferModelPickerSetup(
+            entry,
+            modelOptionsByInstance.get(entry.instanceId) ?? [],
+          ) &&
+          (selectedEntry
+            ? entry.instanceId === selectedEntry.instanceId
+            : filteredModels.length === 0),
+      )
       : [];
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
@@ -850,12 +851,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : null;
     return notice
       ? [
-          {
-            instanceId: entry.instanceId,
-            notice,
-            canUpdateInSettings: !providerUpdateChannelLags(entry.snapshot, searchQuery),
-          },
-        ]
+        {
+          instanceId: entry.instanceId,
+          notice,
+          canUpdateInSettings: !providerUpdateChannelLags(entry.snapshot, searchQuery),
+        },
+      ]
       : [];
   });
 
@@ -910,6 +911,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     instanceEntries
       .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
       .map((entry) => entry.instanceId),
+  );
+  const badgeTextByInstanceId = new Map(
+    instanceEntries
+      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .map(
+        (entry) =>
+          [entry.instanceId, resolveProviderInstanceInitials(entry, instanceEntries)] as const,
+      ),
   );
   const modelListExtraData = {
     badgedInstanceIds,
@@ -982,15 +991,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       onSelectInstance={handleSelectInstance}
       onFocusSearch={focusSearchInput}
       instanceEntries={sidebarInstanceEntries}
+      badgeTextByInstanceId={badgeTextByInstanceId}
       showFavorites
       {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
       {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
       {...(lockedDisabledInstanceIds
         ? {
-            disabledInstanceIds: lockedDisabledInstanceIds,
-            getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
-              gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
-          }
+          disabledInstanceIds: lockedDisabledInstanceIds,
+          getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
+            gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+        }
         : {})}
     />
   );
@@ -1011,8 +1021,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
-                }
+                minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+              }
         }
         data-model-picker-content="true"
       >
@@ -1255,9 +1265,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 const effort =
                   props.docked && !disabledReason && !model.isUnavailable
                     ? entryByInstanceId
-                        .get(model.instanceId)
-                        ?.models.find((candidate) => candidate.slug === model.slug)
-                        ?.capabilities?.optionDescriptors?.find(isReasoningControl)
+                      .get(model.instanceId)
+                      ?.models.find((candidate) => candidate.slug === model.slug)
+                      ?.capabilities?.optionDescriptors?.find(isReasoningControl)
                     : undefined;
                 return (
                   <ModelListRow
@@ -1285,18 +1295,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     {...(effort &&
-                    !(
-                      effort.type === "select" &&
-                      effort.promptInjectedValues?.length &&
-                      props.promptUltrathink !== "none"
-                    )
+                      !(
+                        effort.type === "select" &&
+                        effort.promptInjectedValues?.length &&
+                        props.promptUltrathink !== "none"
+                      )
                       ? {
-                          quickEffort: {
-                            descriptor: effort,
-                            onPick: (choice) =>
-                              handleModelSelect(model.slug, model.instanceId, false, true, choice),
-                          },
-                        }
+                        quickEffort: {
+                          descriptor: effort,
+                          onPick: (choice) =>
+                            handleModelSelect(model.slug, model.instanceId, false, true, choice),
+                        },
+                      }
                       : {})}
                     onToggleFavorite={toggleFavorite}
                   />

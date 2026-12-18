@@ -30,6 +30,7 @@ import {
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -231,6 +232,10 @@ function buildMcpTestLayer(options: {
       setWatching: () => Effect.die("Unexpected watch request in ci_logs"),
     }),
     gitManagerTestLayer(),
+    PullRequestSyncReactor.layer.pipe(
+      Layer.provide(gitManagerTestLayer()),
+      Layer.provide(pullRequests),
+    ),
     WorkspaceFolders.layer,
   );
 
@@ -250,7 +255,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
   it.effect(
     "T1: delivers compressed ci_logs with no duplicate original and preserves contract",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const resolved = yield* Effect.promise(() => resolvedBinaryPromise);
         expect(
           resolved.available,
@@ -298,7 +303,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
           checkLogsImpl,
         });
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const mcp = yield* McpServer.McpServer;
           const tokenSaver = yield* TokenSaverService.TokenSaverService;
 
@@ -378,7 +383,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
   it.effect(
     "T2: originating session recovers byte-for-byte after reconnect, second session denied, charged once + lossy bypass",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const resolved = yield* Effect.promise(() => resolvedBinaryPromise);
         if (!resolved.available) return;
 
@@ -409,7 +414,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
         let hash = "";
         let savedBeforeRetrieve = 0;
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const mcp = yield* McpServer.McpServer;
           const tokenSaver = yield* TokenSaverService.TokenSaverService;
           const callResult = yield* mcp
@@ -439,7 +444,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
           checkLogsImpl,
         });
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const mcp = yield* McpServer.McpServer;
           const tokenSaver = yield* TokenSaverService.TokenSaverService;
 
@@ -525,7 +530,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
   it.effect(
     "T3: replay adds zero credit, digest mismatch earns zero, unavailable helper falls back & distinguishes measured zero",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const resolved = yield* Effect.promise(() => resolvedBinaryPromise);
         if (!resolved.available) return;
 
@@ -539,7 +544,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
           stateDir,
         }).pipe(Layer.provide(sqlLayer));
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const tokenSaver = yield* TokenSaverService.TokenSaverService;
 
           // Fresh session with available helper -> measured zero
@@ -617,7 +622,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
             ]),
         });
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const mcp = yield* McpServer.McpServer;
           const tokenSaver = yield* TokenSaverService.TokenSaverService;
 
@@ -644,7 +649,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
   it.effect(
     "Regression properties: preserves upstream checkLogs errors (46b51ce6d/af284ac21) and invalid_hash handling (b3f84fd0a)",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const resolved = yield* Effect.promise(() => resolvedBinaryPromise);
         if (!resolved.available) return;
 
@@ -663,7 +668,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
             ),
         });
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const mcp = yield* McpServer.McpServer;
 
           const errResult = yield* mcp
@@ -691,7 +696,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
   );
 
   it.effect("publishes only owned parts and withholds retrieval until the debit succeeds", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const service = yield* TokenSaverService.TokenSaverService;
       const sql = yield* SqlClient.SqlClient;
       const check = (name: string) => ({
@@ -756,7 +761,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
   it.effect(
     "Invariant model check (bounded event orderings): at-most-once savings credit & session-scoped retrieval isolation",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const resolved = yield* Effect.promise(() => resolvedBinaryPromise);
         if (!resolved.available) return;
 
@@ -785,7 +790,7 @@ describe("TokenSaver v1 (Headroom protocol 2 on ci_logs)", () => {
           stateDir,
         }).pipe(Layer.provide(sqlLayer));
 
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const tokenSaver = yield* TokenSaverService.TokenSaverService;
 
           for (let traceIdx = 0; traceIdx < traces.length; traceIdx += 1) {

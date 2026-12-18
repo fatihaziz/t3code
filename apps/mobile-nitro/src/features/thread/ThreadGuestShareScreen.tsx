@@ -1,19 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  pendingGuestConnection,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type ThreadGuestShare,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -21,7 +17,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentServerConfigsAtom, useDeadlinePassed } from "../../state/threadList.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -48,6 +44,20 @@ export function useCanShareWithGuest(environmentId: EnvironmentId): boolean {
   );
 }
 
+/** Flips once `deadlineMs` passes, like apps/mobile's useDeadlinePassed. */
+function useDeadlinePassed(deadlineMs: number | null): boolean {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (deadlineMs === null || deadlineMs <= Date.now()) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(deadlineMs - Date.now() + 50, 2 ** 31 - 1),
+    );
+    return () => clearTimeout(timer);
+  }, [deadlineMs]);
+  return deadlineMs !== null && deadlineMs <= now;
+}
+
 /** apps/mobile's ThreadGuestShareSheet: a one-time guest link for the thread. */
 export function ThreadGuestShareScreen() {
   const theme = useTheme();
@@ -67,7 +77,6 @@ export function ThreadGuestShareScreen() {
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
-  const pending = pendingGuestConnection(activeShare);
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
@@ -183,7 +192,7 @@ export function ThreadGuestShareScreen() {
               <Text fontSize={14} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
                 {m(
                   msg(
-                    "You approve access once. The guest can then read this thread, including command output and agent reasoning, and send messages that run the agent here.",
+                    "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
                   ),
                 )}
               </Text>
@@ -197,17 +206,15 @@ export function ThreadGuestShareScreen() {
                 {!threadLoaded
                   ? threadDeleted
                     ? m(msg("This thread was deleted."))
-                    : (threadLoadError ?? m(msg("Checking for an active link…")))
+                    : threadLoadError !== null
+                      ? threadErrorText(threadLoadError, m)
+                      : m(msg("Checking for an active link…"))
                   : activeShare !== null
-                    ? pending !== undefined
+                    ? activeShare.guestName !== null
                       ? m(
-                          msg`${{ guestName: pending.guestName }} wants to join this thread. A new link cancels their request.`,
+                          msg`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`,
                         )
-                      : activeShare.guestName !== null
-                        ? m(
-                            msg`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`,
-                          )
-                        : m(msg("A guest link is active. A new link ends the current one."))
+                      : m(msg("A guest link is active. A new link ends the current one."))
                     : m(msg("The link works once and expires in 24 hours."))}
               </Text>
               {hasPendingMessages ? (
@@ -232,7 +239,6 @@ export function ThreadGuestShareScreen() {
                       ? m(msg("Create new link"))
                       : m(msg("Create link"))
               }
-              icon="link"
               tone="primary"
               fullWidth
               disabled={creating || !canCreate || !threadLoaded || hasPendingMessages}

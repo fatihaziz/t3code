@@ -1,11 +1,11 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, type UsageQuotaHistory } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  collectDisplayQuotaSources,
+  collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -21,7 +21,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
-import { Fragment, type ReactNode, use, useId, useMemo, useState } from "react";
+import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -38,25 +38,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
-import { UsageCycleHistorySection } from "./UsageCycleHistorySection";
-import {
-  UsageWindowEfficiencySection,
-  useDriverQuotaHistories,
-  type DriverQuotaHistoryState,
-} from "./UsageQuotaEfficiencyBlock";
-import {
-  collectDriverEnvironmentPairs,
-  collectScopeTargetsForAccount,
-  resolveAccountWindowEfficiencies,
-  resolvePoolWindowEfficiencies,
-  type ResolvedPoolEfficiencyEntry,
-} from "./usageCompareState";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
-
-const EMPTY_HISTORY_MAP: ReadonlyMap<
-  EnvironmentId,
-  { readonly history: UsageQuotaHistory | null }
-> = new Map();
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -151,10 +133,12 @@ function AccountSegment({
   remaining,
   color,
   refillPercent,
+  solid = false,
 }: {
   readonly remaining: number;
   readonly color: string;
   readonly refillPercent: number;
+  readonly solid?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const patternId = useId().replace(/:/g, "");
@@ -182,7 +166,7 @@ function AccountSegment({
             width={`${usageLimitDisplayPercent(remaining, showUsed)}%`}
             height="100%"
             fill={color}
-            opacity={0.35}
+            opacity={solid ? 0.85 : 0.35}
           />
           {refillPercent > 0 ? (
             <Rect
@@ -198,28 +182,26 @@ function AccountSegment({
   );
 }
 
-function PoolWindowCard({
+function PoolWindowRow({
   pool,
   color,
   now,
   environmentIds,
   label,
+  heading,
+  accountLabel,
   description,
   wide,
-  efficiencyEntries,
-  efficiencyHistoryState,
-  hasEfficiencyTargets,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
   readonly label?: string | null;
+  readonly heading?: ReactNode;
+  readonly accountLabel: string;
   readonly description?: string;
   readonly wide: boolean;
-  readonly efficiencyEntries: readonly ResolvedPoolEfficiencyEntry[];
-  readonly efficiencyHistoryState: DriverQuotaHistoryState | undefined;
-  readonly hasEfficiencyTargets: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const navigation = useNavigation();
@@ -239,45 +221,85 @@ function PoolWindowCard({
       windowKind: pool.kind,
       environmentIds,
     });
+  const single = pool.columns.length === 1 ? pool.members[0] : undefined;
+  const refill = nextRefill
+    ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
+    : null;
+  const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
+  const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
+  const quotaLabel = showUsed
+    ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
+    : gt`${{ remaining: pool.remainingPercent }}% left`;
   const summary = (
-    <>
-      <View className={wide ? "gap-1" : "flex-row items-start justify-between gap-3"}>
-        <View className="gap-1">
-          {label !== null ? (
-            <Text className="text-sm font-t3-medium text-foreground">{label ?? pool.label}</Text>
-          ) : null}
-          <View className="flex-row items-baseline gap-1.5">
-            <Text className="text-sm leading-(--text-3xl--line-height) text-foreground-muted">
-              {showUsed ? (
-                <T>
-                  <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                    <Var>{usageLimitDisplayPercent(pool.remainingPercent, true)}</Var>%
-                  </Text>{" "}
-                  used
-                </T>
-              ) : (
-                <T>
-                  <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                    <Var>{pool.remainingPercent}</Var>%
-                  </Text>{" "}
-                  left
-                </T>
-              )}
+    <View className="gap-1.5">
+      <View className="flex-row items-center gap-2">
+        {heading ??
+          (label !== null ? (
+            <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
+              {label ?? pool.label}
             </Text>
-          </View>
-        </View>
-        {pool.pace ? (
-          <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pool.pace])}</Text>
+          ) : null)}
+        <Text className="text-base font-t3-medium tabular-nums text-foreground">{quotaLabel}</Text>
+        {single ? (
+          <SymbolView
+            name="chevron.right"
+            size={12}
+            tintColorClassName="accent-foreground-tertiary"
+          />
         ) : null}
       </View>
-      {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
-      {nextRefill ? (
-        <Text className="text-xs tabular-nums text-foreground-muted">
-          {refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)}
-        </Text>
+      {description ? <Text className="text-sm text-foreground-muted">{description}</Text> : null}
+      {single ? (
+        <View className="h-2.5">
+          <PaceGap
+            timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+          >
+            <View className="absolute inset-0 overflow-hidden rounded-full bg-subtle">
+              <AccountSegment
+                remaining={pool.remainingPercent}
+                color={normalizeProviderAccentColor(single.account.accentColor) ?? color}
+                refillPercent={single.window.resetsAt ? single.refillPercent : 0}
+                solid
+              />
+            </View>
+          </PaceGap>
+        </View>
       ) : null}
-    </>
+      {reset || pool.pace ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          {reset ? (
+            <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
+          ) : null}
+          {pool.pace ? (
+            <Text className="text-sm text-foreground-muted">{m(PACE_LABEL[pool.pace])}</Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
   );
+  if (single) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          accountLabel,
+          label === null ? null : (label ?? pool.label),
+          description,
+          quotaLabel,
+          timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+          reset,
+          pool.pace && m(PACE_LABEL[pool.pace]),
+        ]
+          .filter(Boolean)
+          .join(", ")}
+        accessibilityHint={gt`Show account details`}
+        onPress={() => openAccount(single.account)}
+        className="min-h-[44px] justify-center active:opacity-60"
+      >
+        {summary}
+      </Pressable>
+    );
+  }
   const bar = (
     <View
       className="flex-row gap-1"
@@ -494,33 +516,22 @@ function PoolWindowCard({
       })}
     </View>
   );
-  const efficiencySection = (
-    <UsageWindowEfficiencySection
-      entries={efficiencyEntries}
-      historyState={efficiencyHistoryState}
-      hasTargets={hasEfficiencyTargets}
-      withTopDivider
-    />
-  );
-
   if (wide) {
     return (
-      <View className="flex-row items-center gap-6 rounded-[24px] border-continuous bg-grouped-card p-4">
+      <View className="flex-row items-center gap-6">
         <View className="w-44 gap-1">{summary}</View>
-        <View className="min-w-0 flex-1 gap-2">
+        <View className="min-w-0 flex-1 gap-1">
           {bar}
           {inlineLabels ? null : legend}
-          {efficiencySection}
         </View>
       </View>
     );
   }
   return (
-    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+    <View className="gap-2">
       {summary}
       {bar}
       {legend}
-      {efficiencySection}
     </View>
   );
 }
@@ -536,30 +547,24 @@ export function UsageLimitsSection({
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
 }) {
-  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
-    tabActive,
+    use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const driverPairs = useMemo(
-    () => collectDriverEnvironmentPairs(selected, pools),
-    [selected, pools],
-  );
-  const driverHistoryStates = useDriverQuotaHistories(driverPairs, tabActive);
-  const quotaSources = collectDisplayQuotaSources(selected);
+  const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
   return (
-    <View className="gap-6">
+    <View className="gap-4">
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
@@ -598,53 +603,65 @@ export function UsageLimitsSection({
       ))}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
-        return (
-          <Fragment key={pool.driver}>
-            <View className="gap-3">
-              <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
+        const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
+        const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
+        const account = single && accountName(single, m);
+        const count = single?.limits.resetCredits?.availableCount ?? 0;
+        const credits =
+          count > 0
+            ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
+            : undefined;
+        const accountLabel = [provider, account === provider ? null : account, credits]
+          .filter(Boolean)
+          .join(", ");
+        const heading = (
+          <View className="min-w-0 grow shrink flex-row items-center gap-2">
+            <ProviderIcon provider={pool.driver} size={20} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-base font-t3-medium text-foreground">{provider}</Text>
+              {account && account !== provider ? (
+                <Text numberOfLines={1} className="text-sm text-foreground-muted">
+                  {account}
                 </Text>
-              </View>
-              {windows.map((window) => {
-                const details =
-                  pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
-                    : undefined;
-                const driverHistoryState = driverHistoryStates.get(pool.driver);
-                const efficiencyEntries = resolvePoolWindowEfficiencies({
-                  presentations: selected,
-                  pool: window,
-                  quotaHistoryByEnvironment:
-                    driverHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
-                  formatAccountLabel: (acc) => accountName(acc, m),
-                });
-                const hasEfficiencyTargets = window.columns.some(
-                  (member) =>
-                    member.window !== null &&
-                    collectScopeTargetsForAccount(selected, member.account).length > 0,
-                );
-                return (
-                  <PoolWindowCard
-                    key={`${window.kind}:${window.id}`}
-                    pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                    now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
-                    label={details?.label}
-                    description={details?.description}
-                    wide={wide}
-                    efficiencyEntries={efficiencyEntries}
-                    efficiencyHistoryState={driverHistoryState}
-                    hasEfficiencyTargets={hasEfficiencyTargets}
-                  />
-                );
-              })}
+              ) : null}
             </View>
-          </Fragment>
+            {count > 0 ? (
+              <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
+                <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
+                <Text className="text-sm font-t3-medium tabular-nums text-foreground">{count}</Text>
+              </View>
+            ) : null}
+          </View>
+        );
+        const rows = windows.map((window) => ({
+          window,
+          details:
+            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
+        }));
+        const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+        return (
+          <View
+            key={pool.driver}
+            className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
+          >
+            {inlineHeading ? null : heading}
+            {rows.map(({ window, details }) => (
+              <PoolWindowRow
+                key={`${window.kind}:${window.id}`}
+                pool={window}
+                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                now={now}
+                environmentIds={
+                  selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
+                }
+                heading={inlineHeading ? heading : null}
+                accountLabel={accountLabel}
+                label={details?.label}
+                description={details?.description}
+                wide={wide}
+              />
+            ))}
+          </View>
         );
       })}
       {externalLinks.map((link) => (
@@ -730,23 +747,6 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
-  const m = useMessages();
-  const accountPairs =
-    account && pool
-      ? collectDriverEnvironmentPairs(selected, [{ driver: account.driver, windows: [pool] }])
-      : [];
-  const driverHistoryStates = useDriverQuotaHistories(accountPairs);
-  const accountHistoryState = account ? driverHistoryStates.get(account.driver) : undefined;
-  const accountEfficiencyEntries =
-    account && window
-      ? resolveAccountWindowEfficiencies({
-          presentations: selected,
-          account,
-          windowId,
-          quotaHistoryByEnvironment: accountHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
-          formatAccountLabel: (acc) => accountName(acc, m),
-        })
-      : [];
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -833,12 +833,6 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 </Text>
               ) : null}
-              <UsageWindowEfficiencySection
-                entries={accountEfficiencyEntries}
-                historyState={accountHistoryState}
-                hasTargets={accountPairs.length > 0}
-                withTopDivider
-              />
             </View>
             <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">
@@ -870,12 +864,6 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 />
               </View>
             ) : null}
-            <UsageCycleHistorySection
-              presentations={selected}
-              account={account}
-              windowId={windowId}
-              windowKind={windowKind}
-            />
           </>
         )}
       </ScrollView>

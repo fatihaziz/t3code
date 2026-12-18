@@ -5,12 +5,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  pendingGuestConnection,
-  type EnvironmentId,
-  type ThreadGuestShare,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
@@ -61,7 +57,6 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
-  const pending = pendingGuestConnection(activeShare);
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   // From the thread list the detail loads only now; until it does, an active link is unknown and a
@@ -191,7 +186,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               />
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
-              {gt`You approve access once. The guest can then read this thread, including command output and agent reasoning, and send messages that run the agent here.`}
+              <T>
+                The guest sees the thread as you do, including command output and the agent's
+                reasoning. Each message they send waits for you.
+              </T>
             </Text>
           </View>
           <View className="gap-1.5">
@@ -199,15 +197,15 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               <Text className="text-sm text-foreground-muted">
                 {threadDeleted
                   ? gt`This thread was deleted.`
-                  : (threadLoadError ?? gt`Checking for an active link…`)}
+                  : threadLoadError !== null
+                    ? threadErrorText(threadLoadError, m)
+                    : gt`Checking for an active link…`}
               </Text>
             ) : activeShare !== null ? (
               <Text className="text-sm text-foreground">
-                {pending !== undefined
-                  ? gt`${{ guestName: pending.guestName }} wants to join this thread. A new link cancels their request.`
-                  : activeShare.guestName !== null
-                    ? gt`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`
-                    : gt`A guest link is active. A new link ends the current one.`}
+                {activeShare.guestName !== null
+                  ? gt`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`
+                  : gt`A guest link is active. A new link ends the current one.`}
               </Text>
             ) : (
               <Text className="text-sm text-foreground">
@@ -233,7 +231,6 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
                     ? gt`Create new link`
                     : gt`Create link`
             }
-            icon="link"
             tone="primary"
             fullWidth
             loading={creating}

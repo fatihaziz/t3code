@@ -121,6 +121,7 @@ function RestoreBranchHarness(props: {
     canOperateThread: true,
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
+    nowMinute: "2026-01-01T00:00",
     threadDriver: null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
@@ -134,7 +135,6 @@ function RestoreBranchHarness(props: {
     activePendingApproval: null as never,
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },
-    nowMinute: "",
     composerRef: {
       current: {
         focusAtEnd: props.focusComposer,

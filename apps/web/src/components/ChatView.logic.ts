@@ -17,11 +17,6 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  latestUnheldRun,
-  usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
@@ -35,6 +30,11 @@ import {
   sanitizeThreadErrorMessage,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  latestUnheldRun,
+  usageLimitRunPresentedAsLatest,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import type {
   EnvironmentThread,
   EnvironmentThreadShell,
@@ -85,7 +85,9 @@ import {
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type ChatMessage,
+  isFileAttachment,
   isImageAttachment,
+  isVideoAttachment,
   type SessionPhase,
   type Thread,
   type TurnDiffSummary,
@@ -109,7 +111,7 @@ import {
   formatInlineContextReference,
   removeInlineContextReference,
   stripInlineContextReferences,
-} from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   previewAnnotationContextLabel,
   reviewCommentContextLabel,
@@ -503,7 +505,7 @@ export function resolveThreadMetadataUpdateForNextTurn(input: {
     (nextModelSelection.model !== input.currentModelSelection.model ||
       nextModelSelection.instanceId !== input.currentModelSelection.instanceId ||
       JSON.stringify(nextModelSelection.options ?? null) !==
-        JSON.stringify(input.currentModelSelection.options ?? null));
+      JSON.stringify(input.currentModelSelection.options ?? null));
   const branchChanged = input.nextBranch !== undefined && input.nextBranch !== input.currentBranch;
   if (!modelSelectionChanged && !branchChanged) {
     return null;
@@ -570,7 +572,7 @@ export function resolveComposerProviderSelection(input: {
     ProviderDriverKind.make("unconfigured");
   const lockedContinuationGroupKey = input.lockedProvider
     ? (input.entries.find((entry) => entry.instanceId === input.lockedInstanceId)
-        ?.continuationGroupKey ?? null)
+      ?.continuationGroupKey ?? null)
     : null;
   // Missing metadata must not move Antigravity history into another Google profile.
   const requiresExactInstance =
@@ -769,7 +771,12 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   const previewUrls: string[] = [];
   for (const attachment of message.attachments) {
-    if (!isImageAttachment(attachment)) continue;
+    if (
+      !isImageAttachment(attachment) &&
+      !(isFileAttachment(attachment) && isVideoAttachment(attachment))
+    ) {
+      continue;
+    }
     if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
     previewUrls.push(attachment.previewUrl);
   }
@@ -1045,7 +1052,7 @@ export async function waitForRevertedMessage(
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
     let accepted = false;
-    let unsubscribe = () => {};
+    let unsubscribe = () => { };
     let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
     const finish = (error?: unknown) => {
       if (settled) return;
@@ -1264,11 +1271,11 @@ export function mergeDirectPreviewAnnotation(input: {
   readonly fileCount: number;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly direct:
-    | {
-        readonly annotation: PreviewAnnotationPayload;
-        readonly image: ComposerImageAttachment | null;
-      }
-    | undefined;
+  | {
+    readonly annotation: PreviewAnnotationPayload;
+    readonly image: ComposerImageAttachment | null;
+  }
+  | undefined;
 }): {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
@@ -1287,15 +1294,15 @@ export function mergeDirectPreviewAnnotation(input: {
   )
     ? input.previewAnnotations
     : [
-        ...input.previewAnnotations,
-        {
-          ...direct.annotation,
-          screenshot:
-            direct.annotation.screenshot && (imageAppended || imageAlreadyAttached)
-              ? { ...direct.annotation.screenshot, dataUrl: "" }
-              : null,
-        },
-      ];
+      ...input.previewAnnotations,
+      {
+        ...direct.annotation,
+        screenshot:
+          direct.annotation.screenshot && (imageAppended || imageAlreadyAttached)
+            ? { ...direct.annotation.screenshot, dataUrl: "" }
+            : null,
+      },
+    ];
   return { images, previewAnnotations };
 }
 
@@ -1616,23 +1623,27 @@ export function optimisticMessageAttachments(
   return attachments.map((attachment) =>
     attachment.type === "image"
       ? {
-          type: "image" as const,
-          id: attachment.id,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-          previewUrl: attachment.previewUrl,
-          ...(attachment.source ? { source: attachment.source } : {}),
-        }
+        type: "image" as const,
+        id: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+        previewUrl: attachment.previewUrl,
+        ...(attachment.source ? { source: attachment.source } : {}),
+      }
       : {
-          type: "file" as const,
-          id: attachment.id,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-          downloadable: false,
-          ...(attachment.source ? { source: attachment.source } : {}),
-        },
+        type: "file" as const,
+        id: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+        downloadable: false,
+        // The send path tracks and revokes this blob with the image previews.
+        ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
+          ? { previewUrl: URL.createObjectURL(attachment.file) }
+          : {}),
+        ...(attachment.source ? { source: attachment.source } : {}),
+      },
   );
 }
 
@@ -1653,10 +1664,10 @@ export function deriveComposerSendTitle(
     terminalLabels.values().next().value,
     reviewComment
       ? resolve(
-          msg({
-            context: "title seed for a new thread started from a review comment",
-          })`Review: ${{ label: reviewCommentContextLabel(reviewComment, resolve) }}`,
-        )
+        msg({
+          context: "title seed for a new thread started from a review comment",
+        })`Review: ${{ label: reviewCommentContextLabel(reviewComment, resolve) }}`,
+      )
       : undefined,
     previewAnnotation ? previewAnnotationContextLabel(previewAnnotation, resolve) : undefined,
   ];
@@ -1720,7 +1731,87 @@ export function presentThreadShellFromProjection(
   };
 }
 
-// Excludes `waiting`: that is post-terminal checkpoint drain, so its agent turn is over.
+export function hasThreadStartCheckpoint(
+  projection: ThreadStructure | null,
+  hasMoreHistory: boolean,
+) {
+  if (!projection || !findRevertCheckpoint(projection, 0)) return false;
+  // The current fork's marker separates the paged parent prefix from all local runs.
+  return (
+    !hasMoreHistory ||
+    projection.visibleTurnItems.some(
+      (row) =>
+        row.visibility === "synthetic" &&
+        row.item.type === "fork" &&
+        row.item.targetThreadId === projection.thread.id,
+    )
+  );
+}
+
+/** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
+export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+  const available = new Map<RunId | null, number>();
+  const providerThread = projection?.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  if (
+    !providerThread?.providerSessionId ||
+    providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
+  )
+    return available;
+  available.set(null, 0);
+  const captured = new Set(
+    conversationRewindCheckpoints(projection).flatMap((checkpoint) =>
+      checkpoint.runId !== null &&
+        checkpoint.appRunOrdinal !== null &&
+        checkpoint.status !== "stale"
+        ? [checkpoint.runId]
+        : [],
+    ),
+  );
+  const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
+  const providerTurnsById = new Map<
+    OrchestrationV2ProviderTurn["id"],
+    OrchestrationV2ProviderTurn
+  >();
+  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
+  for (const turn of projection.providerTurns) {
+    providerTurnsById.set(turn.id, turn);
+    if (turn.runAttemptId === null) continue;
+    const latest = latestTurnByAttempt.get(turn.runAttemptId);
+    if (latest === undefined || turn.ordinal > latest.ordinal) {
+      latestTurnByAttempt.set(turn.runAttemptId, turn);
+    }
+  }
+  for (const run of projection.runs) {
+    if (
+      providerThread.firstRunOrdinal === run.ordinal + 1 &&
+      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
+        ?.status === "inline" &&
+      findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
+    ) {
+      available.set(run.id, run.ordinal);
+    }
+    if (run.activeAttemptId === null || !captured.has(run.id)) continue;
+    const attempt = attemptsById.get(run.activeAttemptId);
+    const providerTurn =
+      latestTurnByAttempt.get(run.activeAttemptId) ??
+      (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
+    // A ready file checkpoint alone cannot restore the provider conversation.
+    if (providerTurn?.providerThreadId === providerThread.id) available.set(run.id, run.ordinal);
+  }
+  return available;
+}
+
+/** An imported native session is bound before it has messages or runs, and its cwd is fixed. */
+export function isThreadEnvironmentLocked(input: {
+  readonly messageCount: number;
+  readonly hasRuntime: boolean;
+  readonly activeProviderThreadId: ProviderThreadId | null;
+}): boolean {
+  return input.messageCount > 0 || input.hasRuntime || input.activeProviderThreadId !== null;
+}
+
 const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]);
 
 /**
@@ -1768,86 +1859,5 @@ export function deriveThreadPendingBackgroundTasks(
     hasActiveRun: false,
     runs: projection.runs,
     pullRequests: projection.thread.pullRequests,
-  });
-}
-
-export function hasThreadStartCheckpoint(
-  projection: ThreadStructure | null,
-  hasMoreHistory: boolean,
-) {
-  if (!projection || !findRevertCheckpoint(projection, 0)) return false;
-  // The current fork's marker separates the paged parent prefix from all local runs.
-  return (
-    !hasMoreHistory ||
-    projection.visibleTurnItems.some(
-      (row) =>
-        row.visibility === "synthetic" &&
-        row.item.type === "fork" &&
-        row.item.targetThreadId === projection.thread.id,
-    )
-  );
-}
-
-/** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
-export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
-  const available = new Map<RunId | null, number>();
-  const providerThread = projection?.providerThreads.find(
-    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-  );
-  if (
-    !providerThread?.providerSessionId ||
-    providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
-  )
-    return available;
-  available.set(null, 0);
-  const captured = new Set(
-    conversationRewindCheckpoints(projection).flatMap((checkpoint) =>
-      checkpoint.runId !== null &&
-      checkpoint.appRunOrdinal !== null &&
-      checkpoint.status !== "stale"
-        ? [checkpoint.runId]
-        : [],
-    ),
-  );
-  const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
-  const providerTurnsById = new Map<
-    OrchestrationV2ProviderTurn["id"],
-    OrchestrationV2ProviderTurn
-  >();
-  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
-  for (const turn of projection.providerTurns) {
-    providerTurnsById.set(turn.id, turn);
-    if (turn.runAttemptId === null) continue;
-    const latest = latestTurnByAttempt.get(turn.runAttemptId);
-    if (latest === undefined || turn.ordinal > latest.ordinal) {
-      latestTurnByAttempt.set(turn.runAttemptId, turn);
-    }
-  }
-  for (const run of projection.runs) {
-    if (
-      providerThread.firstRunOrdinal === run.ordinal + 1 &&
-      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
-        ?.status === "inline" &&
-      findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
-    ) {
-      available.set(run.id, run.ordinal);
-    }
-    if (run.activeAttemptId === null || !captured.has(run.id)) continue;
-    const attempt = attemptsById.get(run.activeAttemptId);
-    const providerTurn =
-      latestTurnByAttempt.get(run.activeAttemptId) ??
-      (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
-    // A ready file checkpoint alone cannot restore the provider conversation.
-    if (providerTurn?.providerThreadId === providerThread.id) available.set(run.id, run.ordinal);
-  }
-  return available;
-}
-
-/** An imported native session is bound before it has messages or runs, and its cwd is fixed. */
-export function isThreadEnvironmentLocked(input: {
-  readonly messageCount: number;
-  readonly hasRuntime: boolean;
-  readonly activeProviderThreadId: ProviderThreadId | null;
-}): boolean {
-  return input.messageCount > 0 || input.hasRuntime || input.activeProviderThreadId !== null;
+  }).map(({ runId: _runId, ...task }) => task);
 }

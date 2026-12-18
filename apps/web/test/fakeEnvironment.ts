@@ -288,7 +288,7 @@ export function threadWithHistory(
         `${name}-assistant-${turn}`,
         turn * 2 + 1,
         `Answer ${turn} for ${name}.\n\n- checked \`Sidebar.tsx\`\n- ran the tests\n\n` +
-          "The width is now `clamp(next, MIN_WIDTH, MAX_WIDTH)`, so the layout no longer jumps.",
+        "The width is now `clamp(next, MIN_WIDTH, MAX_WIDTH)`, so the layout no longer jumps.",
       ),
     );
   }
@@ -460,7 +460,7 @@ let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const queue = yield* Queue.unbounded<A>();
       yield* Queue.offerAll(queue, first);
       if (register) {
@@ -604,11 +604,11 @@ export type FakeDriver = typeof fakeDriver;
 const realFetch = globalThis.fetch;
 // The app polls for its environment from import, before a test installs one. Hold that
 // first discovery until then, so it neither asks the dev server nor waits for the next poll.
-let releaseFirstDiscovery = () => {};
+let releaseFirstDiscovery = () => { };
 const firstInstall = new Promise<void>((resolve) => (releaseFirstDiscovery = resolve));
 globalThis.fetch = (input, init) =>
   new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname ===
-  "/.well-known/t3/environment"
+    "/.well-known/t3/environment"
     ? firstInstall.then(() => globalThis.fetch(input, init))
     : realFetch(input, init);
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(

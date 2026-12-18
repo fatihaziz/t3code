@@ -268,15 +268,36 @@ function useMarkThreadUnread() {
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
   return (target: ScopedThreadRef) => {
-    if (readEnvironmentServerConfigLoaded(target.environmentId)) {
+    const thread = readThreadShell(target);
+    if (
+      readEnvironmentServerConfigLoaded(target.environmentId) &&
+      (thread === null || thread.lastVisitedAt !== undefined)
+    ) {
       void markThreadUnreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
       return;
     }
-    const thread = readThreadShell(target);
     markThreadUnreadLocal(scopedThreadKey(target), thread?.latestRun?.completedAt);
+  };
+}
+
+export function useMarkThreadVisited() {
+  const visitThreadMutation = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const markThreadVisited = useUiStateStore((state) => state.markThreadVisited);
+  return (target: ScopedThreadRef, visitedAt: string) => {
+    if (
+      readEnvironmentServerConfigLoaded(target.environmentId) &&
+      readThreadShell(target)?.lastVisitedAt !== undefined
+    ) {
+      void visitThreadMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, visitedAt },
+      });
+      return;
+    }
+    markThreadVisited(scopedThreadKey(target), visitedAt);
   };
 }
 
@@ -328,13 +349,13 @@ function threadOperationFailure(target: ScopedThreadRef, m: M) {
   return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
     ? null
     : AsyncResult.failure(
-        Cause.fail(
-          new EnvironmentAuthorizationError({
-            message: m(msg("This connection cannot change threads.")),
-            requiredScope: AuthOrchestrationOperateScope,
-          }),
-        ),
-      );
+      Cause.fail(
+        new EnvironmentAuthorizationError({
+          message: m(msg("This connection cannot change threads.")),
+          requiredScope: AuthOrchestrationOperateScope,
+        }),
+      ),
+    );
 }
 
 export function useThreadActions() {
@@ -594,18 +615,18 @@ export function useThreadActions() {
       }) ??
       (archivedThread !== null
         ? readArchivedProject({
-            environmentId: threadRef.environmentId,
-            projectId: thread.projectId,
-          })
+          environmentId: threadRef.environmentId,
+          projectId: thread.projectId,
+        })
         : null);
     const deletedIds =
       opts.deletedThreadKeys && opts.deletedThreadKeys.size > 0
         ? new Set<ThreadId>(
-            [...opts.deletedThreadKeys].flatMap((threadKey) => {
-              const ref = parseScopedThreadKey(threadKey);
-              return ref && ref.environmentId === threadRef.environmentId ? [ref.threadId] : [];
-            }),
-          )
+          [...opts.deletedThreadKeys].flatMap((threadKey) => {
+            const ref = parseScopedThreadKey(threadKey);
+            return ref && ref.environmentId === threadRef.environmentId ? [ref.threadId] : [];
+          }),
+        )
         : undefined;
     const environmentConfig = appAtomRegistry
       .get(environmentServerConfigsAtom)
@@ -613,9 +634,9 @@ export function useThreadActions() {
     const family =
       environmentConfig?.shellThreadFamilies === true && thread.worktreePath !== null
         ? await loadThreadFamily({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId },
-          })
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
         : null;
     const entries =
       family?._tag === "Success" ? [...knownThreads, ...family.value.threads] : knownThreads;
@@ -805,12 +826,12 @@ export function useThreadActions() {
       await navigateAfterThreadDeletion(() =>
         fallbackThread
           ? router.navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(
-                scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
-              ),
-              replace: true,
-            })
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(
+              scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
+            ),
+            replace: true,
+          })
           : router.navigate({ to: "/", replace: true }),
       );
     }
@@ -823,8 +844,8 @@ export function useThreadActions() {
     const survivingArchivedThreads =
       archivedThread !== null
         ? readArchivedThreadShells(threadRef.environmentId).filter(
-            (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
-          )
+          (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
+        )
         : [];
     const stillOrphaned = await findOrphanedWorktreePath([
       { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
@@ -837,27 +858,27 @@ export function useThreadActions() {
 
     const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
       ? await removeWorktree({
-          environmentId: threadRef.environmentId,
-          input: {
-            cwd: threadProject.workspaceRoot,
-            path: orphanedWorktreePath,
-            force: true,
-          },
-        })
+        environmentId: threadRef.environmentId,
+        input: {
+          cwd: threadProject.workspaceRoot,
+          path: orphanedWorktreePath,
+          force: true,
+        },
+      })
       : AsyncResult.failure(
-          Cause.fail(
-            new EnvironmentAuthorizationError({
-              message: m(msg("This connection can no longer remove worktrees.")),
-              requiredScope: AuthSourceControlWriteScope,
-            }),
-          ),
-        );
+        Cause.fail(
+          new EnvironmentAuthorizationError({
+            message: m(msg("This connection can no longer remove worktrees.")),
+            requiredScope: AuthSourceControlWriteScope,
+          }),
+        ),
+      );
     const refreshResult =
       removeResult._tag === "Success"
         ? await refreshVcsStatus({
-            environmentId: threadRef.environmentId,
-            input: { cwd: threadProject.workspaceRoot },
-          })
+          environmentId: threadRef.environmentId,
+          input: { cwd: threadProject.workspaceRoot },
+        })
         : null;
     const cleanupFailure =
       removeResult._tag === "Failure"
@@ -883,8 +904,8 @@ export function useThreadActions() {
             : m(msg("Worktree deleted, but Git status refresh failed")),
           description: removalFailed
             ? m(
-                msg`Could not remove ${{ path: displayWorktreePath ?? orphanedWorktreePath }}. ${{ message }}`,
-              )
+              msg`Could not remove ${{ path: displayWorktreePath ?? orphanedWorktreePath }}. ${{ message }}`,
+            )
             : message,
         }),
       );

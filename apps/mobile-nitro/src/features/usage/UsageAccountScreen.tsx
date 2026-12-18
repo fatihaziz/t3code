@@ -8,7 +8,6 @@ import {
   type ProviderConsumeResetCreditInput,
   type ProviderConsumeResetCreditOutcome,
   type ServerProviderResetCredits,
-  type UsageQuotaHistory,
 } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
@@ -38,21 +37,7 @@ import {
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { UsageCycleHistorySection } from "./UsageCycleHistorySection.tsx";
-import {
-  UsageWindowEfficiencySection,
-  useDriverQuotaHistories,
-} from "./UsageQuotaEfficiencyBlock.tsx";
-import { accountName, selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
-import {
-  collectDriverEnvironmentPairs,
-  resolveAccountWindowEfficiencies,
-} from "./usageCompareState.ts";
-
-const EMPTY_HISTORY_MAP: ReadonlyMap<
-  EnvironmentId,
-  { readonly history: UsageQuotaHistory | null }
-> = new Map();
+import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
 
 const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   reset: msg("Reset applied. Your windows have cleared."),
@@ -81,9 +66,8 @@ function PillButton(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (props.disabled !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         minHeight: 36,
         justifyContent: "center",
@@ -206,22 +190,6 @@ export function UsageAccountScreen() {
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
-  const accountPairs =
-    account && pool
-      ? collectDriverEnvironmentPairs(selected, [{ driver: account.driver, windows: [pool] }])
-      : [];
-  const driverHistoryStates = useDriverQuotaHistories(accountPairs);
-  const accountHistoryState = account ? driverHistoryStates.get(account.driver) : undefined;
-  const accountEfficiencyEntries =
-    account && window
-      ? resolveAccountWindowEfficiencies({
-          presentations: selected,
-          account,
-          windowId,
-          quotaHistoryByEnvironment: accountHistoryState?.historyByEnvironment ?? EMPTY_HISTORY_MAP,
-          formatAccountLabel: (acc) => accountName(acc, m),
-        })
-      : [];
 
   return (
     <ScrollPage
@@ -294,12 +262,6 @@ export function UsageAccountScreen() {
                 {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
               </Text>
             ) : null}
-            <UsageWindowEfficiencySection
-              entries={accountEfficiencyEntries}
-              historyState={accountHistoryState}
-              hasTargets={accountPairs.length > 0}
-              withTopDivider
-            />
           </Card>
           <Card gap={8}>
             <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
@@ -337,12 +299,6 @@ export function UsageAccountScreen() {
               />
             </Card>
           ) : null}
-          <UsageCycleHistorySection
-            presentations={selected}
-            account={account}
-            windowId={windowId}
-            windowKind={windowKind}
-          />
         </>
       )}
     </ScrollPage>
