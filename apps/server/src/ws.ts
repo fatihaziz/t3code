@@ -233,6 +233,7 @@ import {
   readThreadSpend,
   readUsageQuotaHistoryWithEfficiency,
 } from "./usage/quotaEfficiencyAttribution.ts";
+import { readSoulEras } from "./usage/soulEras.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -4376,6 +4377,7 @@ const layerWsRpc = (
               usageLimitSources,
               serverSettings,
             }),
+          [WS_METHODS.serverGetSoulEras]: (input) => readSoulEras(input),
           [WS_METHODS.tokenSaverGetThreadStats]: (input) =>
             Option.isSome(tokenSaverOption)
               ? tokenSaverOption.value

@@ -116,6 +116,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageCompareBar, UsageDeltaBadge, type UsageComparePreset } from "./UsageCompareBar";
 import { UsageLimitsSection } from "./UsageLimits";
+import { UsageSoulErasSection } from "./UsageSoulEras";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import {
@@ -379,10 +380,12 @@ export function UsagePage() {
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
+  const showingSoul = metric === "soul";
+  const hideUsagePeriod = showingLimits || showingSoul;
   const comparePreset: UsageComparePreset = preferences.comparePreset ?? "off";
   const todayMode: UsageComparisonTodayMode = preferences.compareTodayMode ?? "elapsed";
   const completedDaysOnly = preferences.compareCompletedDaysOnly === true;
-  const comparing = !showingLimits && comparePreset !== "off";
+  const comparing = !hideUsagePeriod && comparePreset !== "off";
 
   const [compareNowMs, setCompareNowMs] = useState(() => Date.now());
   const [customRange, setCustomRange] = useState<UsageDayRange>(() => {
@@ -393,6 +396,7 @@ export function UsagePage() {
   const [customBaseline, setCustomBaseline] = useState<UsageDayRange | undefined>(undefined);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [soulRefreshNonce, setSoulRefreshNonce] = useState(0);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
@@ -511,7 +515,7 @@ export function UsagePage() {
       ? quotaHistoryB.byEnvironment
       : new Map([...quotaHistoryB.byEnvironment.entries()].filter(([id]) => comparableIds.has(id)));
   const shownHourly = shownWindow.resolution === "hour";
-  const refreshingUsage = isRefreshing && !showingLimits;
+  const refreshingUsage = isRefreshing && !hideUsagePeriod;
   const showingKept = comparing
     ? !isTooEarly && comparisonUsage.showingKept
     : singleUsage.shown !== null && singleUsage.shown.window !== window;
@@ -639,7 +643,7 @@ export function UsagePage() {
     event.preventDefault();
     event.stopPropagation();
     if (metricOption) selectMetric(metricOption.value);
-    if (periodOption && !showingLimits) selectWindow(periodOption.days);
+    if (periodOption && !hideUsagePeriod) selectWindow(periodOption.days);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
@@ -651,6 +655,10 @@ export function UsagePage() {
   const refreshWindow = () => {
     if (refreshingRef.current) return;
 
+    if (showingSoul) {
+      setSoulRefreshNonce((n) => n + 1);
+      return;
+    }
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
@@ -773,7 +781,7 @@ export function UsagePage() {
             selectedEnvironments={selectedEnvironments}
             selectedEnvironmentIds={selectedEnvironmentIds}
             onSelectionChange={setSelectedEnvironmentIds}
-            showUsageStatus={!showingLimits}
+            showUsageStatus={!hideUsagePeriod}
             refreshing={refreshingUsage}
             isPartial={isPartial}
             duplicateSources={merged.duplicateSources}
@@ -789,15 +797,15 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {!showingLimits ? (
+      {!hideUsagePeriod ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
           {windowLabel}
         </span>
       ) : null}
       <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-        {/* Limits are always current, so they have no period. The period sits before the metric
+        {/* Limits and SOUL eras manage their own period controls. The period sits before the metric
             tabs so dropping it never moves them. */}
-        {showingLimits ? null : (
+        {hideUsagePeriod ? null : (
           <ToggleGroup
             aria-label={gt`Usage period`}
             variant="segmented"
@@ -847,9 +855,15 @@ export function UsagePage() {
         </ToggleGroup>
         <Button
           onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
+          aria-label={
+            showingSoul
+              ? gt`Refresh SOUL eras`
+              : showingLimits
+                ? gt`Refresh limits`
+                : gt`Refresh usage`
+          }
           aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+          disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
           size="icon-sm"
           variant="ghost"
         >
@@ -857,7 +871,7 @@ export function UsagePage() {
         </Button>
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
+        {hideUsagePeriod ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
               aria-label={gt`Usage period`}
@@ -929,9 +943,15 @@ export function UsagePage() {
         ) : null}
         <Button
           onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
+          aria-label={
+            showingSoul
+              ? gt`Refresh SOUL eras`
+              : showingLimits
+                ? gt`Refresh limits`
+                : gt`Refresh usage`
+          }
           aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+          disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
           size="icon-sm"
           variant="ghost"
         >
@@ -963,6 +983,12 @@ export function UsagePage() {
                     ? gt`Select an environment to see limits.`
                     : gt`Select an environment to see usage.`}
               </p>
+            ) : showingSoul ? (
+              <UsageSoulErasSection
+                environmentId={selectedEnvironments[0]!.environmentId}
+                refreshNonce={soulRefreshNonce}
+                onForceRefresh={() => setSoulRefreshNonce((n) => n + 1)}
+              />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
@@ -1080,7 +1106,7 @@ export function UsagePage() {
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {showingLimits ? null : (
+      {hideUsagePeriod ? null : (
         <UsageModelDialogHost
           models={merged.models}
           environments={

@@ -452,6 +452,7 @@ import {
   UsageSummary,
   UsageSummaryInput,
 } from "./usage.ts";
+import { SoulErasInput, SoulErasReport } from "./soulEras.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -694,6 +695,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
   serverGetThreadSpend: "server.getThreadSpend",
+  serverGetSoulEras: "server.getSoulEras",
   serverRefreshUsageRates: "server.refreshUsageRates",
   tokenSaverGetThreadStats: "tokenSaver.getThreadStats",
 
@@ -1343,6 +1345,12 @@ const WsServerGetUsageQuotaHistoryRpc = Rpc.make(WS_METHODS.serverGetUsageQuotaH
 const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
   payload: ThreadSpendInput,
   success: ThreadSpend,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetSoulErasRpc = Rpc.make(WS_METHODS.serverGetSoulEras, {
+  payload: SoulErasInput,
+  success: SoulErasReport,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -2826,6 +2834,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerGetUsageQuotaHistoryRpc,
   WsServerGetThreadSpendRpc,
+  WsServerGetSoulErasRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

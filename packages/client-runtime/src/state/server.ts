@@ -2523,6 +2523,12 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) =>
         Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
     }),
+    soulEras: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:soul-eras",
+      tag: WS_METHODS.serverGetSoulEras,
+      staleTimeMs: 60_000,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,
