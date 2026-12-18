@@ -3341,8 +3341,10 @@ const make = Effect.gen(function* () {
         }
         const supplied = input.target;
         const pinnedOptions = pin?.options ?? [];
+        const allowExplicitTarget = !helper && team.autoSize && team.helpers.length === 0;
         if (
           supplied &&
+          !allowExplicitTarget &&
           (!pin ||
             supplied.environmentId !== undefined ||
             (supplied.providerInstanceId !== undefined &&
@@ -3401,7 +3403,9 @@ const make = Effect.gen(function* () {
             options: pin.options,
           }
         : team && !isRetryOfAcceptedDelegation
-          ? "review"
+          ? input.target !== undefined
+            ? input.target
+            : "review"
           : assistantRoute({
               workflow: parent.thread.workflowState,
               main:

@@ -20,7 +20,9 @@ export function teamPrompt(text: string, team: SwarmTeam): string {
     );
   } else {
     lines.push(
-      "The user explicitly requests parallel T3 delegation. Use T3 Code delegate_task, not native subagents. Do not pass target; T3 binds each pin or routes Auto. Report unavailable assignments without substituting.",
+      team.helpers.length
+        ? "The user explicitly requests parallel T3 delegation. Use T3 Code delegate_task, not native subagents. Do not pass target; T3 binds each pin or routes Auto. Report unavailable assignments without substituting."
+        : "The user explicitly requests parallel T3 delegation (Swarm Auto). Use T3 Code delegate_task, not native subagents. Pass target when following the user's or active skill's model/role pipeline; omit target only to let T3 route Auto. Report unavailable assignments without substituting.",
     );
     if (team.mode === "compare") {
       lines.push(
