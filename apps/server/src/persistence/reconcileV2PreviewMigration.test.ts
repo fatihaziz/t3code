@@ -9,7 +9,7 @@ import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 import OrchestrationV2 from "./Migrations/055_OrchestrationV2.ts";
 
-const seedPreview = Effect.gen(function* () {
+const seedPreview = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient;
   yield* runMigrations({ toMigrationInclusive: 52 });
   yield* Migrator.make({})({
@@ -27,7 +27,7 @@ const seedPreview = Effect.gen(function* () {
 
 describe("V2 preview upgrade", () => {
   it.effect("upgrades a published preview without replaying V2 or losing import progress", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* seedPreview;
       const imports = yield* sql`SELECT * FROM orchestration_v2_legacy_imports`;
@@ -146,7 +146,7 @@ describe("V2 preview upgrade", () => {
   );
 
   it.effect.each([true])("upgrades preview migration 54 with index cleanup %s", (withIndexes) =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 52 });
       yield* Migrator.make({})({

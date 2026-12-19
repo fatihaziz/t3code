@@ -25,7 +25,7 @@ import activeShellIndex from "./Migrations/143_ActiveShellIndexDelegatedFrom.ts"
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
 
-const history = Effect.gen(function* () {
+const history = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
     SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
@@ -33,7 +33,7 @@ const history = Effect.gen(function* () {
   return rows.map((row) => [row.migration_id, row.name] as const);
 });
 
-const v2TableCount = Effect.gen(function* () {
+const v2TableCount = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'orchestration_v2_%'
@@ -61,13 +61,13 @@ describe("runMigrations", () => {
           : origin === "upstream"
             ? [...main, ...indexes, ...fork, "UsageImports", ...added]
             : [
-                ...(upstream ? [...main, ...fork] : [...fork, ...main]),
-                "UsageImports",
-                ...indexes,
-                ...added,
-              ];
+              ...(upstream ? [...main, ...fork] : [...fork, ...main]),
+              "UsageImports",
+              ...indexes,
+              ...added,
+            ];
       const tail = order.map((name, index) => [134 + index, name] as const);
-      return Effect.gen(function* () {
+      return Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 133 });
         const before = yield* history;
@@ -123,8 +123,48 @@ describe("runMigrations", () => {
     },
   );
 
+  it.effect("resumes the prior native-upstream fork history at migration 169", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 168 });
+      const shared = migrationManifest.filter(([id]) => id >= 55 && id <= 133);
+      const convergenceNames = migrationManifest
+        .filter(([id]) => id >= 143 && id <= 152)
+        .map(([, name]) => name);
+      const upstreamNextNames = migrationManifest
+        .filter(([id]) => id >= 153 && id <= 168)
+        .map(([, name]) => name);
+      const previousNativeHistory = [
+        ...shared,
+        ...[
+          "RefreshLinkLabelSearchText",
+          "ScheduledTaskGateScript",
+          "DropUnusedNodeAndTurnItemIndexes",
+          "EffectClaimIndex",
+          ...convergenceNames,
+          ...upstreamNextNames,
+          "PendingGuestConnections",
+          "UsageQuotaSnapshots",
+          "ThreadWorkflowPhase",
+          "TokenSaverHashOwners",
+          "UsageImports",
+        ].map((name, index) => [134 + index, name] as const),
+      ];
+      yield* sql`DELETE FROM effect_sql_migrations`;
+      for (const [id, name] of previousNativeHistory) {
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
+      }
+      assert.deepStrictEqual(yield* runMigrations(), [[169, "ProviderThreadNativeIdIndex"]]);
+      assert.deepStrictEqual(yield* history, [
+        ...previousNativeHistory,
+        [169, "ProviderThreadNativeIdIndex"],
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("rejects a mixed ledger before running any missing transform", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 134 });
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (135, 'ScheduledTaskGateScript')`;
@@ -137,7 +177,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("rejects a missing fork migration below a complete head", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 136`;
@@ -150,7 +190,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("rolls back quota tables created before a later index fails", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 134 });
       yield* sql`CREATE TABLE usage_quota_snapshots (invalid TEXT)`;
@@ -168,7 +208,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("rolls back a failed gate migration and resumes at the same id", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 138 });
       const before = yield* history;
@@ -183,7 +223,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("refuses to start when another migration took a V2 id", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 54 });
       yield* sql`
@@ -202,7 +242,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("upgrades a database at exactly 54, then rechecks it without a write lock", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 54 });
       const current = yield* Ref.make<Progress | null>(null);
@@ -255,7 +295,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("keeps the migrations that finished before a later one failed", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 81 });
       yield* sql`CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT)`;
@@ -277,7 +317,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("rejects unknown migrations but permits a lower partial target", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
       assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
@@ -293,7 +333,7 @@ describe("runMigrations", () => {
   );
 
   it.effect("seeks one webhook task's claimed deliveries in delivery order", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
       const rows = yield* sql<{ readonly detail: string }>`
@@ -317,8 +357,39 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("seeks the provider thread that owns a native id, past malformed payloads", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 163 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, status, updated_at, payload_json, driver, provider_instance_id)
+        VALUES
+          ('owned', 'thread-a', 'codex', 'idle', '2026-01-01', '{"nativeThreadRef":{"nativeId":"n1"}}', 'codex', 'codex'),
+          ('broken', 'thread-b', 'codex', 'idle', '2026-01-01', 'not json', 'codex', 'codex')
+      `;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT 1 FROM orchestration_v2_projection_provider_threads
+        WHERE driver = 'codex'
+          AND provider_instance_id = 'codex'
+          AND thread_id IS NOT 'thread-c'
+          AND (
+            CASE
+              WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+            END
+          ) = 'n1'
+        LIMIT 1
+      `;
+      const details = rows.map((row) => row.detail).join("\n");
+      assert.include(details, "orchestration_v2_projection_provider_threads_native_id_idx");
+      assert.include(details, "<expr>=?");
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 131 });
       const data = "iVBORw0KGgo".padEnd(4096, "A");
@@ -375,7 +446,7 @@ describe("runMigrations", () => {
 
 // The npm launcher reads the highest migration id from these file names.
 it.effect("registers every migration file", () =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = path.join(import.meta.dirname, "Migrations");
