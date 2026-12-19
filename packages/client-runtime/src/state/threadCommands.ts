@@ -147,7 +147,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
-  const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function*(
+  const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -165,11 +165,22 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   });
 
+  const saveLatestPage = Effect.fn("ThreadCommands.saveLatestPage")(function* (input: {
+    readonly threadId: ThreadId;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    yield* threads.saveLatestPage({
+      environmentId: supervisor.target.environmentId,
+      threadId: input.threadId,
+    });
+  });
+
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
   // closing the thread cancels the repair, not the Stop that triggered it.
-  const interruptTurn = Effect.fn("ThreadCommands.interruptTurn")(function*(
+  const interruptTurn = Effect.fn("ThreadCommands.interruptTurn")(function* (
     input: InterruptThreadTurnInput,
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -186,7 +197,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   });
 
-  const armTitleRegeneration = Effect.fn("ThreadCommands.armTitleRegeneration")(function*(input: {
+  const armTitleRegeneration = Effect.fn("ThreadCommands.armTitleRegeneration")(function* (input: {
     readonly threadId: ThreadId;
   }) {
     const random = yield* SecureRandom.SecureRandom;
@@ -325,6 +336,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       retryWorkspacePreparation,
     ),
     editQueuedRun: threadCommand("edit-queued-run", editQueuedRun),
+    // One page at a time per environment, so a burst of finished threads cannot crowd the socket.
+    saveLatestPage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-latest-page",
+      execute: saveLatestPage,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `latest-page:${environmentId}`,
+      },
+    }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:load-earlier-history",
       execute: loadEarlierHistory,
