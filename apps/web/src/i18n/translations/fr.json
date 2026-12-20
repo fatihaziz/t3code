@@ -12549,6 +12549,8 @@
   "80bbda74ee500b82": "Machine",
   "80c048a9aa342fd6": "déplacer",
   "80c1884a08d542b2": "interrompu",
+  "39320fc88ee25f55": "Aucun assistant n’a encore démarré.",
+  "e54ef49ac9f2b3ab": "En attente du responsable.",
   "80cd3498537b75c5": "Palette de commandes",
   "80d426b3ede86087": "Clé de requête en double",
   "80d58a3fd4e4212a": "Projet",
@@ -13790,6 +13792,7 @@
   "8e52844c1ee827e5": ["La connexion à ", ["host"], " a échoué de manière inattendue."],
   "8e581086faee8a75": "Lit le texte et les identifiants en ligne sans lire les blocs de code.",
   "8e5b367231bc051f": "Impossible de lire les préréglages locaux. Les données existantes sont restées intactes.",
+  "be895fd0df2e54f4": "Équipe et rôles",
   "8e68e7854bab1b9f": "Fermer l’aperçu détaché",
   "8e69f303e7e62311": "Appuyez sur votre raccourci. Esc pour annuler.",
   "8e6ecb76d11c9279": [["ready"], " sur ", ["total"], " prêts"],
@@ -15375,6 +15378,7 @@
   "9fd5e1a67eef8abb": "Texte et images. La mise en page et les objets incorporés peuvent différer de l’original.",
   "9fe662d0d3580421": ["Chargement des règles et des skills de ", ["provider"]],
   "9fe7655a1ba90344": "Aucun autre modèle correspondant.",
+  "ae041ddde218c3c3": "Sources, compétences et évaluation",
   "9fe8ab688d5a67b8": "Chemin CODEX_HOME",
   "9ff3645f0472c778": [
     [
@@ -19652,6 +19656,7 @@
   "cab08d42617e77cc": "Saisissez le chemin du checkout où exécuter la tâche.",
   "caba0d2991f8a230": "Avancé",
   "cabbff16f1271118": "Chargement de la chronologie",
+  "99c6f31b71ac593e": "Swarm reste actif jusqu’à son retrait. Consultez l’activité sous chaque message envoyé.",
   "98506146d52042d6": "Remove All Hands from draft",
   "cabd8a3de13ec801": "Tous les fichiers locaux",
   "cac09e9841b2fb51": "Aperçu du plan indisponible.",

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
+import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 import {
   ProviderInstanceId,
@@ -200,12 +201,62 @@ function presetModels(team: ForumTeam, providers: readonly ProviderInstanceEntry
   return Array.from(groups, ([key, group]) => ({ key, ...group }));
 }
 
+function PresetModels({
+  groups,
+  counts = false,
+}: {
+  groups: ReturnType<typeof presetModels>;
+  counts?: boolean;
+}) {
+  return (
+    <span className={styles["preset-models"]} data-counted={counts || undefined} aria-hidden="true">
+      {groups.slice(0, 3).map(({ key, provider, name, slug, count }) => (
+        <Fragment key={key}>
+          <span className={styles["preset-avatar"]} data-model={slug}>
+            {provider ? (
+              <ProviderInstanceIcon
+                driverKind={provider.driverKind}
+                displayName={provider.displayName}
+                accentColor={provider.accentColor}
+                acpRegistryAgentId={provider.acpRegistryAgentId}
+                acpRegistryIconUrl={provider.acpRegistryIconUrl}
+                size="compact"
+                iconClassName="size-4"
+              />
+            ) : (
+              name.slice(0, 1).toUpperCase()
+            )}
+            {provider && (slug === "gemini-4-neon" || slug === "gemini-helium") && (
+              <sup>{name[0]}</sup>
+            )}
+          </span>
+          {counts && <span>×{count}</span>}
+        </Fragment>
+      ))}
+      {groups.length > 3 && <span className={styles["preset-avatar"]}>+{groups.length - 3}</span>}
+    </span>
+  );
+}
+
 type Action =
   | { kind: "new" }
   | { kind: "edit"; item: ForumPreset; previous: ForumDraftState }
   | { kind: "delete"; item: ForumPreset };
 
+// Starter seat IDs change when the dialog reopens. Permissions are never part of a preset.
+function presetSettings(draft: ForumDraftState) {
+  const { kind, chair, evaluator, maxPostsInput, helpers } = draft;
+  return {
+    kind,
+    chair,
+    evaluator,
+    maxPostsInput,
+    helpers: helpers.map(({ role, instructions, target }) => ({ role, instructions, target })),
+  };
+}
+
 export function ForumPresetMenu(props: {
+  controls: ReactNode;
   presets: readonly ForumPreset[] | null | undefined;
   providers: readonly ProviderInstanceEntry[];
   onSave: ((items: readonly ForumPreset[]) => Promise<void>) | undefined;
@@ -218,6 +269,13 @@ export function ForumPresetMenu(props: {
   const gt = useGT();
   const [starters] = useState(() => starterTeams(gt));
   const items = props.presets ?? starters;
+  const selected = presetSettings(props.draft);
+  const current = items.find(
+    ({ team }) =>
+      isForumTeam(team) &&
+      team.helpers.length === props.draft.helpers.length &&
+      Equal.equals(presetSettings(forumDraftFromTeam(team)), selected),
+  );
   const [open, setOpen] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
   const [name, setName] = useState("");
@@ -287,16 +345,26 @@ export function ForumPresetMenu(props: {
   return (
     <div className={styles["team-stack"]} role="group" aria-label={gt`Presets`}>
       {!action && (
-        <div className={styles["team-row"]}>
-          <button type="button" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>
-            <Bookmark />
-            {gt`Presets`} · {items.length}
+        <div className={styles["team-wrap"]}>
+          <button
+            type="button"
+            aria-label={gt`Presets` + " · " + items.length}
+            aria-expanded={open}
+            disabled={busy}
+            onClick={() => setOpen(!open)}
+          >
+            {isForumTeam(props.team) ? (
+              <PresetModels groups={presetModels(props.team, props.providers)} counts />
+            ) : (
+              <Bookmark />
+            )}
+            <b>{current?.name ?? gt`Presets`}</b>
             {open ? <ChevronDown /> : <ChevronRight />}
           </button>
           {props.onSave && (
             <button
               type="button"
-              className={styles["team-end"] + " " + styles["forum-ghost"]}
+              className={styles["forum-ghost"]}
               disabled={busy || !props.team}
               onClick={() => begin({ kind: "new" })}
             >
@@ -304,6 +372,7 @@ export function ForumPresetMenu(props: {
               {gt`Save preset`}
             </button>
           )}
+          {props.controls}
         </div>
       )}
       {action ? (
@@ -366,6 +435,7 @@ export function ForumPresetMenu(props: {
                     : gt`Save preset`}
             </button>
           </div>
+          {!removing && props.controls}
           {failed && (
             <div role="alert" className={styles["forum-recovery"]}>
               <CircleAlert />
@@ -408,38 +478,7 @@ export function ForumPresetMenu(props: {
                           onClick={() => load(item)}
                         >
                           <span className={styles["preset-heading"]}>
-                            <span className={styles["preset-models"]} aria-hidden="true">
-                              {groups.slice(0, 3).map(({ key, provider, name, slug }) => (
-                                <span
-                                  key={key}
-                                  className={styles["preset-avatar"]}
-                                  data-model={slug}
-                                >
-                                  {provider ? (
-                                    <ProviderInstanceIcon
-                                      driverKind={provider.driverKind}
-                                      displayName={provider.displayName}
-                                      accentColor={provider.accentColor}
-                                      acpRegistryAgentId={provider.acpRegistryAgentId}
-                                      acpRegistryIconUrl={provider.acpRegistryIconUrl}
-                                      size="compact"
-                                      iconClassName="size-4"
-                                    />
-                                  ) : (
-                                    name.slice(0, 1).toUpperCase()
-                                  )}
-                                  {provider &&
-                                    (slug === "gemini-4-neon" || slug === "gemini-helium") && (
-                                      <sup>{name[0]}</sup>
-                                    )}
-                                </span>
-                              ))}
-                              {groups.length > 3 && (
-                                <span className={styles["preset-avatar"]}>
-                                  +{groups.length - 3}
-                                </span>
-                              )}
-                            </span>
+                            <PresetModels groups={groups} />
                             <b>{label}</b>
                             <small>{gt`${{ posts }} posts`}</small>
                           </span>

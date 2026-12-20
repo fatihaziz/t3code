@@ -135,7 +135,8 @@ it("keeps unavailable All Hands pins, saves separately, and applies exactly once
   await custom.hover();
   await custom.getByRole("button", { name: "Reasoning: Low" }).click();
   await expect.element(search).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Custom model", exact: true }).click();
+  await button("Gemini Decision 2").click();
+  await page.getByRole("menuitem", { name: "Custom model", exact: true }).click();
   await page.getByRole("button", { name: "Evaluator model" }).click();
   await search.fill("GPT 5.4");
   const evaluator = page.getByRole("option", { name: /GPT 5.4/ }).first();
@@ -323,6 +324,43 @@ it("loads three All Hands starter teams without writing the default or starting 
   await expect.element(limit()).toHaveValue(24);
   expect(page.getByRole("textbox", { name: "Member role" }).elements()).toHaveLength(8);
   expect(button("Chair model").element().textContent).toMatch(/Astra\s*Extra High/);
+  const members = Array.from(document.querySelectorAll<HTMLElement>("[data-forum-member]"));
+  const chair = document.querySelector<HTMLElement>("[data-forum-chair]")!;
+  expect(members).toHaveLength(8);
+  for (const [width, columns] of [
+    [390, 1],
+    [630, 2],
+    [1068, 3],
+  ] as const) {
+    await page.viewport(width, 850);
+    await expect
+      .poll(() => new Set([chair, ...members].map((node) => node.offsetLeft)).size)
+      .toBe(columns);
+    await page.screenshot({ path: `__screenshots__/roster-${width}.png` });
+    for (const card of [chair, ...members])
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+  }
+  expect(chair.offsetTop).toBe(members[1]?.offsetTop);
+  expect(new Set(members.map((m) => m.offsetTop)).size).toBe(3);
+  const instructions = page.getByRole("textbox", { name: "Member instructions" });
+  await expect.element(instructions).not.toBeInTheDocument();
+  await button("Instructions: Architecture").click();
+  await expect.element(instructions).toBeVisible();
+  const editor = instructions.element().getBoundingClientRect();
+  expect(editor.width).toBeGreaterThan(chair.clientWidth * 2);
+  expect(editor.top).toBeGreaterThan(chair.getBoundingClientRect().bottom);
+  expect(editor.bottom).toBeLessThan(members[2]!.getBoundingClientRect().top);
+  await page.screenshot({ path: "__screenshots__/roster-edit.png" });
+  await instructions.fill("Trace the interfaces first.");
+  await button("Instructions: Data integrity").click();
+  await expect
+    .element(instructions)
+    .toHaveValue(
+      "Trace writes and retries. Identify where data could be lost, duplicated or made inconsistent.",
+    );
+  await button("Instructions: Architecture").click();
+  await expect.element(instructions).toHaveValue("Trace the interfaces first.");
+  await button("Instructions: Architecture").click();
   expect(apply).not.toHaveBeenCalled();
   await button("Apply once").click();
   expect(apply).toHaveBeenCalledWith(
@@ -336,6 +374,7 @@ it("loads three All Hands starter teams without writing the default or starting 
     }),
   );
   const seats = apply.mock.calls[0]?.[0]?.helpers ?? [];
+  expect(seats[0]?.instructions).toBe("Trace the interfaces first.");
   expect(new Set(seats.map((seat) => seat.id)).size).toBe(8);
   expect(new Set(seats.map((seat) => seat.role)).size).toBe(8);
   expect(new Set(seats.map((seat) => seat.instructions)).size).toBe(8);

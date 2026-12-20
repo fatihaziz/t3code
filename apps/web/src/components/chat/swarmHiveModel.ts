@@ -38,6 +38,23 @@ function hiveRequestKey(taskId: string) {
   }
 }
 
+// Count reported tasks, never requested seats or selections.
+export function swarmRunSummary(tasks: readonly OrchestrationV2Subagent[], runId: RunId) {
+  const counts = new Map<Status, number>();
+  let latest: OrchestrationV2Subagent | undefined;
+  for (const task of tasks) {
+    if (task.runId !== runId) continue;
+    const status = task.parked ? "waiting" : task.status;
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+    if (
+      (task.progress?.trim() || task.title?.trim() || task.workerRole) &&
+      (!latest || DateTime.toEpochMillis(task.updatedAt) > DateTime.toEpochMillis(latest.updatedAt))
+    )
+      latest = task;
+  }
+  return { counts, latest };
+}
+
 export function hiveTeamRows(
   team: SwarmTeam,
   runId: RunId,

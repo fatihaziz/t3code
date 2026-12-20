@@ -64,9 +64,19 @@ disclosure reachable by keyboard, even when every item is hidden.
 
 ## Composer and team controls
 
-Keep the common action one click away. Swarm turns on automatic routing for
-the draft. Its chevron opens the team editor. Hive shows what actually ran.
-Opening a picker, saving a preset or reviewing a request never sends a task.
+Keep the common action one click away. Swarm turns on automatic routing
+until removed. Its chevron opens quick setup. Keep team size, assignments,
+sources and evaluation available without expanding them by default.
+Applying a setup, saving a preset or reviewing a request never sends a task.
+
+Under each sent Swarm request, show the lead separately from recorded
+helpers. Never count a requested seat as a running helper. Show when no
+helper started and let Hive open on that request, not the latest turn.
+
+All Hands puts the chair first in a responsive three-, two- or one-column
+roster. Keep each seat's role, model and effort visible. Open one full-row
+instruction editor below its seat's row. Group matching models only in the
+preset summary; the chair and every member retain independent assignments.
 
 ### Model and reasoning
 

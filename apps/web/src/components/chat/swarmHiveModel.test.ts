@@ -13,6 +13,7 @@ import {
   hiveEvents,
   hiveFrame,
   hiveTeamRows,
+  swarmRunSummary,
   swarmGroups,
   verifier,
   workerHiveEvents,
@@ -68,6 +69,29 @@ it("joins by run and request key, never by title or requested model", () => {
     projection,
     [{ ...task, runId: RunId.make("old") }, task],
   );
+  const live = {
+    ...task,
+    id: NodeId.make("live"),
+    status: "running",
+    progress: "Testing the fix",
+    updatedAt: DateTime.add(task.updatedAt, { seconds: 1 }),
+  } as const;
+  const summary = swarmRunSummary(
+    [
+      task,
+      live,
+      { ...task, runId: RunId.make("old"), status: "completed" },
+      { ...task, id: NodeId.make("waiting"), status: "idle", parked: true },
+    ],
+    runId,
+  );
+  expect([...summary.counts]).toEqual([
+    ["cancelled", 1],
+    ["running", 1],
+    ["waiting", 1],
+  ]);
+  expect(summary.latest).toBe(live);
+  expect(swarmRunSummary([task], RunId.make("unrelated")).counts.size).toBe(0);
   expect(rows.missing).toEqual([other]);
   expect(rows.observed).toHaveLength(1);
   expect(rows.observed[0]?.helper).toBe(helper);

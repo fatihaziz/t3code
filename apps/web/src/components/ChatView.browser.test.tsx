@@ -1202,6 +1202,91 @@ it("keeps All Hands on a refused send and consumes it only after a successful re
     .toHaveAttribute("aria-pressed", "false");
 });
 
+it("shows only observed activity under its Swarm request and opens that run in Hive", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = threadWithHistory("request-activity", 2);
+  const latest = thread.runs[1]!;
+  const team = {
+    mode: "swarm",
+    autoSize: true,
+    helpers: [],
+    kind: "code",
+    pool: [],
+    skills: [],
+    sources: [],
+    evaluation: "lead",
+    synthesis: true,
+  } as const;
+  using _environment = installFakeEnvironment(
+    [
+      {
+        ...thread,
+        items: thread.items.map((item) =>
+          item.type === "user_message"
+            ? { ...item, context: { version: 1 as const, records: [], team } }
+            : item,
+        ),
+      },
+    ],
+    { acceptCommands: true },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("No helper tasks recorded for this turn.")).toHaveLength(2);
+  const agent = {
+    id: NodeId.make("observed-worker"),
+    threadId: thread.id,
+    runId: latest.id,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned" as const,
+    createdBy: "agent" as const,
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: latest.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make("observed-worker-thread"),
+    nativeTaskRef: null,
+    prompt: "",
+    title: "Check imports",
+    model: null,
+    status: "running" as const,
+    result: null,
+    startedAt: latest.requestedAt,
+    completedAt: null,
+    updatedAt: latest.requestedAt,
+  };
+
+  await act(() => emitThreadEvent(thread.id, { type: "subagent.updated", payload: agent }));
+  await expect.element(page.getByText("1 Running", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("No helper tasks recorded for this turn.")).toHaveLength(1);
+  const rows = document.querySelectorAll("[data-swarm-request]");
+  expect(rows[0]?.textContent).not.toContain("Check imports");
+  expect(rows[1]?.textContent).toContain("Check imports");
+  await page.screenshot({ path: "__screenshots__/swarm-inline.png" });
+  await page.elementLocator(rows[1]!).getByRole("button", { name: "Hive" }).click();
+  const hive = page.getByRole("dialog", { name: "Swarm" });
+  await expect.element(hive.getByText("Check imports", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "subagent.updated",
+      payload: { ...agent, status: "failed" },
+    }),
+  );
+  await expect.element(page.getByText("1 Failed", { exact: true })).toBeVisible();
+  expect(rows[1]!.scrollWidth).toBeLessThanOrEqual(rows[1]!.clientWidth);
+});
+
 it("allows toggling Swarm Auto off and keeps it on across Enter when enabled", async () => {
   const thread = threadWithHistory("sticky-swarm", 0);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
@@ -1400,10 +1485,21 @@ it.each([390, 920])("keeps workflow and Swarm on drafts and threads at %i px", a
   };
   const height = await checkBar("draft");
   const hive = page.getByRole("button", { name: "Hive", exact: true });
-  await page.getByRole("button", { name: "Use automatic swarm" }).click();
-  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.team?.autoSize).toBe(true);
   await page.getByRole("button", { name: "Configure swarm" }).click();
   const panel = page.getByRole("dialog", { name: "Swarm composer" });
+  await expect.element(panel.getByText("Team & roles")).toBeVisible();
+  const size = panel.getByRole("slider", { name: "Number of helpers" });
+  expect(panel.getByText("Team & roles").element().closest("details")?.open).toBe(false);
+  expect(panel.element().scrollWidth).toBeLessThanOrEqual(panel.element().clientWidth + 1);
+  await page.screenshot({ path: `__screenshots__/swarm-quick-${width}.png` });
+  await panel.getByText("Team & roles").click();
+  await expect.element(size).toBeVisible();
+  await panel.getByRole("button", { name: "Apply to draft" }).click();
+  await expect.element(page.getByRole("button", { name: "Remove team from draft" })).toBeVisible();
+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.team?.autoSize).toBe(true);
+  await page.screenshot({ path: `__screenshots__/swarm-ready-${width}.png` });
+  await page.getByRole("button", { name: "Configure swarm" }).click();
   await expect.element(panel).toBeVisible();
   await panel.getByRole("button", { name: "Compare", exact: true }).click();
   await panel.getByText("Assignments", { exact: true }).click();

@@ -76,6 +76,7 @@ import {
   isWorkingStatus,
   normalizeMemberHandle,
   swarmGroups,
+  swarmRunSummary,
   verifier,
   workerHiveEvents,
   type HiveBoardPost,
@@ -132,7 +133,90 @@ function renderInlineMentions(text: string) {
   });
 }
 
+function useHiveTasks(threadRef: ScopedThreadRef, requestRunId?: RunId) {
+  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const hidden = useHiddenThreadKeys();
+  const visibleTasks = (projection?.subagents ?? []).filter(
+    (agent) =>
+      (!requestRunId || agent.runId === requestRunId) &&
+      (!agent.childThreadId ||
+        !hidden.has(threadKey(scopeThreadRef(threadRef.environmentId, agent.childThreadId)))),
+  );
+  return { projection, visibleTasks };
+}
+
+export function SwarmRequestStatus({
+  threadRef,
+  runId,
+}: {
+  threadRef: ScopedThreadRef;
+  runId: RunId;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { projection, visibleTasks } = useHiveTasks(threadRef, runId);
+  const run = projection?.runs.find((item) => item.id === runId);
+  const { counts, latest } = swarmRunSummary(visibleTasks, runId);
+  const detail = latest?.progress?.trim() || latest?.title?.trim() || latest?.workerRole;
+  const empty =
+    run?.status === "running" || run?.status === "waiting"
+      ? gt`No helpers started yet.`
+      : run?.status === "preparing" || run?.status === "queued" || run?.status === "starting"
+        ? gt`Waiting for the lead.`
+        : gt`No helper tasks recorded for this turn.`;
+  return (
+    <div
+      data-swarm-request=""
+      className="mt-2 flex min-w-0 items-start gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-xs"
+    >
+      <NetworkIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0 flex-1" role="status" aria-live="polite">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+          <b className="font-semibold">{gt`Swarm`}</b>
+          {Array.from(counts, ([status, n]) => (
+            <span
+              key={status}
+              className={cn(
+                status === "failed"
+                  ? "text-destructive"
+                  : status === "running"
+                    ? "text-primary"
+                    : "text-muted-foreground",
+              )}
+            >
+              {n} {threadRelationshipStatusLabel(status, m)}
+            </span>
+          ))}
+          <span className={run?.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+            {gt`Lead`}: {threadRelationshipStatusLabel(run?.status ?? null, m)}
+          </span>
+        </div>
+        {detail ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <p dir="auto" className="mt-1 truncate text-muted-foreground">
+                  {detail}
+                </p>
+              }
+            />
+            <TooltipPopup>{detail}</TooltipPopup>
+          </Tooltip>
+        ) : (
+          !counts.size && (
+            <p className="mt-1 text-muted-foreground">
+              {projection ? empty : gt`Loading timeline`}
+            </p>
+          )
+        )}
+      </div>
+      <SwarmHive threadRef={threadRef} requestRunId={runId} />
+    </div>
+  );
+}
+
 export function SwarmHive(props: {
+  requestRunId?: RunId;
   threadRef: ScopedThreadRef | null;
   onFocusComposer?: () => void;
   openRef?: Ref<() => void>;
@@ -146,6 +230,7 @@ export function SwarmHive(props: {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button type="button" size="xs" variant="ghost-muted" />}>
         <HexagonIcon aria-hidden /> {gt`Hive`}
+        {props.requestRunId && <ChevronRightIcon aria-hidden />}
       </DialogTrigger>
       <DialogPopup
         className="max-w-3xl"
@@ -168,7 +253,11 @@ export function SwarmHive(props: {
           <DialogPanel>
             <div className="space-y-4">
               {props.threadRef ? (
-                <ThreadHive threadRef={props.threadRef} onClose={() => setOpen(false)} />
+                <ThreadHive
+                  requestRunId={props.requestRunId}
+                  threadRef={props.threadRef}
+                  onClose={() => setOpen(false)}
+                />
               ) : (
                 <IdleHive />
               )}
@@ -207,19 +296,21 @@ function IdleHive() {
   );
 }
 
-function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClose: () => void }) {
+function ThreadHive({
+  threadRef,
+  onClose,
+  requestRunId,
+}: {
+  threadRef: ScopedThreadRef;
+  onClose: () => void;
+  requestRunId: RunId | undefined;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
-  const projection = useQuietThreadProjection(threadRef)?.projection;
-  const hidden = useHiddenThreadKeys();
+  const { projection, visibleTasks } = useHiveTasks(threadRef, requestRunId);
   const shells = useThreadRelationshipShells(threadRef);
   const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
 
-  const visibleTasks = (projection?.subagents ?? []).filter(
-    (agent) =>
-      !agent.childThreadId ||
-      !hidden.has(threadKey(scopeThreadRef(threadRef.environmentId, agent.childThreadId))),
-  );
   const agents = visibleTasks.filter((agent) => agent.childThreadId);
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
   const missing = agents.flatMap((agent) =>
@@ -230,9 +321,9 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
   const lookup = useEnvironmentQuery(
     missing.length
       ? orchestrationEnvironment.threadTitles({
-        environmentId: threadRef.environmentId,
-        input: { threadIds: missing },
-      })
+          environmentId: threadRef.environmentId,
+          input: { threadIds: missing },
+        })
       : null,
   );
   const groups = swarmGroups(agents);
@@ -265,7 +356,10 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
     (item) => item.type === "user_message" && !item.senderThreadId && !item.idleCompaction,
   );
   const requests = projection.turnItems.flatMap((item) =>
-    item.type === "user_message" && item.context?.team && item.runId
+    item.type === "user_message" &&
+    item.context?.team &&
+    item.runId &&
+    (!requestRunId || item.runId === requestRunId)
       ? [{ team: item.context.team, runId: item.runId, ordinal: item.ordinal }]
       : [],
   );
@@ -292,7 +386,8 @@ function ThreadHive({ threadRef, onClose }: { threadRef: ScopedThreadRef; onClos
 
   // A team is a run-scoped view. The original timelines remain separate for replay.
   const current = choices.find(
-    (choice) => choice.kind === "team" && choice.request.runId === latestUser?.runId,
+    (choice) =>
+      choice.kind === "team" && choice.request.runId === (requestRunId ?? latestUser?.runId),
   );
   const resolvedKey =
     activeGroupKey && choices.some((c) => c.key === activeGroupKey)
@@ -506,11 +601,11 @@ function TeamReport({
   const detail = useTurnItemDetail(
     item && ((showAssignment && task.promptOmitted) || (showResult && task.resultOmitted))
       ? {
-        environmentId,
-        threadId: task.threadId,
-        itemId: item.id,
-        revision: turnItemDetailRevision(item),
-      }
+          environmentId,
+          threadId: task.threadId,
+          itemId: item.id,
+          revision: turnItemDetailRevision(item),
+        }
       : null,
   );
   const full = detail.data?.item;

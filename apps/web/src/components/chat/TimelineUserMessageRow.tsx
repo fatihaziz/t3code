@@ -96,6 +96,8 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
+import { SwarmRequestStatus } from "./SwarmHive";
+import { delegationPrompt, parseComposerTaskCommand } from "./composerTaskCommand";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
@@ -395,6 +397,16 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
+  const swarmRun =
+    item?.type === "user_message" &&
+    !item.senderThreadId &&
+    !item.idleCompaction &&
+    (item.context?.team?.mode === "swarm" ||
+      (!item.context?.team &&
+        (parseComposerTaskCommand(row.message.text)?.name === "swarm" ||
+          row.message.text.startsWith(delegationPrompt("swarm", "")))))
+      ? item.runId
+      : null;
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock
@@ -422,6 +434,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
         <AutomationMessageRow row={row} note={note} />
       ) : (
         <UserTimelineRow row={row} note={note} />
+      )}
+      {swarmRun && ctx.threadRef && (
+        <SwarmRequestStatus threadRef={ctx.threadRef} runId={swarmRun} />
       )}
     </>
   );

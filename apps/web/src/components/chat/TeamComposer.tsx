@@ -47,6 +47,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { ComposerEffortColumn } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
@@ -257,7 +258,7 @@ function ModelField({
           : {})}
       triggerSuffix={
         !automatic && selected !== undefined ? (
-          <span>
+          <span className={styles["team-effort"]}>
             {effort?.type === "select"
               ? (effort.options.find((o) => o.id === selected)?.label ?? String(selected))
               : String(selected)}
@@ -346,30 +347,40 @@ export function TeamComposer(props: Props) {
   const [open, setOpen] = useState(false);
   const gt = useGT();
   const active = props.value;
+  const hint =
+    active?.mode === "swarm"
+      ? gt`Swarm stays on until removed. See activity below each sent message.`
+      : undefined;
   return (
     <div className={styles["team-launch"]}>
-      <ComposerControl
-        disabled={props.disabled || (!active && props.maxHelpers < 1)}
-        aria-pressed={!!active}
-        aria-label={
-          active
-            ? active.mode === "forum"
-              ? gt`Remove All Hands from draft`
-              : gt`Remove team from draft`
-            : gt`Use automatic swarm`
-        }
-        onClick={() => props.onChange(active ? null : automatic())}
-      >
-        {active?.mode === "forum" ? <MessagesSquare /> : <Network />}
-        {active?.mode === "one"
-          ? gt`One`
-          : active?.mode === "compare"
-            ? gt`Compare`
-            : active?.mode === "forum"
-              ? gt`All Hands`
-              : gt`Swarm`}
-        {active && <span>{active.autoSize ? gt`Auto` : active.helpers.length + 1}</span>}
-      </ComposerControl>
+      <Tooltip disabled={!hint}>
+        <TooltipTrigger
+          render={<ComposerControl />}
+          disabled={props.disabled || (!active && props.maxHelpers < 1)}
+          aria-pressed={!!active}
+          aria-description={hint}
+          aria-label={
+            active
+              ? active.mode === "forum"
+                ? gt`Remove All Hands from draft`
+                : gt`Remove team from draft`
+              : gt`Use automatic swarm`
+          }
+          onClick={() => props.onChange(active ? null : automatic())}
+        >
+          {active?.mode === "forum" ? <MessagesSquare /> : <Network />}
+          {active?.mode === "one"
+            ? gt`One`
+            : active?.mode === "compare"
+              ? gt`Compare`
+              : active?.mode === "forum"
+                ? gt`All Hands`
+                : gt`Swarm`}
+          {active && <span>{active.autoSize ? gt`Auto` : active.helpers.length + 1}</span>}
+          {active?.mode === "swarm" && <X aria-hidden="true" className="size-3" />}
+        </TooltipTrigger>
+        {hint && <TooltipPopup>{hint}</TooltipPopup>}
+      </Tooltip>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger
           render={<ComposerControl disabled={props.disabled} aria-label={gt`Configure swarm`} />}
@@ -418,6 +429,7 @@ function Editor(props: Props & { close: () => void }) {
   const [saved, setSaved] = useState(() => readPresets(key));
   const { helpers, mode, pool, skills, sources, autoSize, evaluation, synthesis } = team;
   const isForum = activeTab === "forum";
+  const quickSetup = activeTab === "swarm";
   const count = helpers.length;
   const min = mode === "compare" ? 2 : 0;
   const pair = pairFor(picker);
@@ -722,9 +734,240 @@ function Editor(props: Props & { close: () => void }) {
     ],
   ] as const;
 
+  const kindTabs = (
+    <div className={styles["team-tabs"]}>
+      {kinds.map(([value, label, Icon]) => (
+        <button
+          type="button"
+          key={value}
+          aria-pressed={team.kind === value}
+          onClick={() => patch({ kind: value })}
+        >
+          <Icon />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const teamSize = (
+    <div>
+      <div className={styles["team-row"]}>
+        <b>{gt`Team size`}</b>
+        <button
+          type="button"
+          className={styles["team-end"]}
+          aria-pressed={autoSize}
+          disabled={!max}
+          onClick={() => {
+            if (autoSize) resize(Math.min(max, reserve.length || 2), false);
+            else {
+              setReserve([...helpers, ...reserve]);
+              patch({ mode: "swarm", autoSize: true, helpers: [] });
+            }
+          }}
+        >
+          <Wand2 />
+          {gt`Auto`}
+        </button>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={Math.max(min, max)}
+        disabled={!max}
+        aria-label={gt`Number of helpers`}
+        value={count}
+        onChange={(e) => resize(e.target.valueAsNumber)}
+      />
+      <div className={styles["team-row"] + " " + styles["team-scale"]}>
+        <button type="button" onClick={() => resize(0, false)}>
+          <User />
+          {gt`Solo`}
+        </button>
+        <button type="button" disabled={!max} onClick={() => resize(Math.min(2, max))}>
+          <Users />
+          {gt`Parallel`}
+        </button>
+        <button type="button" disabled={max < 3} onClick={() => resize(Math.min(4, max), false)}>
+          <Network />
+          {gt`Swarm`}
+        </button>
+        <small>{max}</small>
+      </div>
+      <div className={styles["team-row"]}>
+        <b>
+          {size} · {assignments}
+        </b>
+      </div>
+    </div>
+  );
+  const sourceOptions = (
+    <>
+      {" "}
+      <div className={styles["team-sources"]}>
+        {channels.map(([id, label, Icon]) => {
+          const off = !props.sources.includes(id);
+          return (
+            <button
+              type="button"
+              key={id}
+              disabled={off}
+              aria-pressed={sources.includes(id)}
+              aria-label={off ? label + ": " + gt`Not connected in this environment` : label}
+              onClick={() => patch({ sources: toggle(sources, id) })}
+            >
+              <Icon />
+              {label}
+              {sources.includes(id) && <Check />}
+            </button>
+          );
+        })}
+      </div>
+      {channels.some(([id]) => !props.sources.includes(id)) && (
+        <small>{gt`Dimmed sources aren’t connected in this environment.`}</small>
+      )}
+    </>
+  );
+  const roleOptions = (
+    <>
+      <div className={styles["team-row"]}>
+        <b>{gt`Lead`}</b>
+        <ModelField
+          picker={picker}
+          label={gt`Lead model`}
+          disabled={disabled}
+          value={lead}
+          change={setLead}
+          locked={team.context === "current"}
+        />
+      </div>
+      {autoSize && (
+        <small>{gt`The lead requests helpers as needed. Pin a model to require it for that assignment.`}</small>
+      )}
+      {helpers.map((h, i) => {
+        function update(next: Helper) {
+          patch({ helpers: helpers.map((item) => (item.id === h.id ? next : item)) });
+        }
+        return (
+          <div className={styles["team-helper"] + " " + styles["team-stack"]} key={h.id}>
+            <div className={styles["team-row"]}>
+              <b>{i + 1}</b>
+              <input
+                aria-label={gt`Role`}
+                maxLength={512}
+                value={h.role}
+                placeholder={gt`Role`}
+                onChange={(e) => update({ ...h, role: e.target.value })}
+              />
+              <button
+                type="button"
+                disabled={!i}
+                aria-label={gt`Move up`}
+                onClick={() => reorder(i, i - 1)}
+              >
+                <ArrowUp />
+              </button>
+              <button
+                type="button"
+                disabled={i === count - 1}
+                aria-label={gt`Move down`}
+                onClick={() => reorder(i, i + 1)}
+              >
+                <ArrowDown />
+              </button>
+              <button
+                type="button"
+                disabled={count >= max}
+                aria-label={gt`Duplicate helper`}
+                onClick={() => patch({ helpers: [...helpers, { ...h, id: randomUUID() }] })}
+              >
+                <Copy />
+              </button>
+              <button
+                type="button"
+                disabled={count <= min}
+                aria-label={gt`Remove helper`}
+                onClick={() =>
+                  count === 1
+                    ? patch({ mode: "one", helpers: [], autoSize: false })
+                    : patch({ helpers: helpers.filter((item) => item.id !== h.id) })
+                }
+              >
+                <Trash2 />
+              </button>
+            </div>
+            <textarea
+              rows={2}
+              aria-label={gt`Instructions`}
+              placeholder={gt`Instructions for this helper`}
+              value={h.instructions}
+              onChange={(e) => update({ ...h, instructions: e.target.value })}
+            />
+            <div className={styles["team-row"]}>
+              <button
+                type="button"
+                aria-pressed={!h.target}
+                onClick={() => update({ id: h.id, role: h.role, instructions: h.instructions })}
+              >
+                <Wand2 />
+                {auto}
+              </button>
+              <ModelField
+                picker={picker}
+                label={gt`Choose helper model`}
+                disabled={disabled}
+                automatic={!h.target}
+                value={h.target ?? pool[0] ?? lead}
+                change={(target) => update({ ...h, target })}
+              />
+            </div>
+          </div>
+        );
+      })}
+      <button type="button" disabled={count >= max} onClick={() => resize(count + 1)}>
+        <Plus />
+        {gt`Add helper`}
+      </button>
+    </>
+  );
+  const modeTabs = (
+    <div className={styles["team-tabs"]}>
+      {modes.map(([value, label, Icon]) => (
+        <button
+          type="button"
+          key={value}
+          aria-pressed={activeTab === value}
+          disabled={
+            saveState === "saving" ||
+            presetMode !== "idle" ||
+            (value === "compare" && max < 2) ||
+            (value === "swarm" && max < 1)
+          }
+          onClick={() => {
+            if (activeTab === value) return;
+            if (value === "forum") {
+              enterForum();
+              return;
+            }
+            setActiveTab(value);
+            setSaveState("idle");
+            setSaveError("");
+            if (value === "one") resize(0, false);
+            else if (value === "compare") resize(Math.max(2, count), true);
+            else patch({ mode: value, autoSize: !count });
+          }}
+        >
+          <Icon />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <DialogPopup
       data-swarm-panel=""
+      data-forum-panel={isForum || undefined}
+      data-quick-setup={quickSetup || undefined}
       bottomStickOnMobile={false}
       showCloseButton={false}
       onKeyDown={(e) => {
@@ -736,7 +979,10 @@ function Editor(props: Props & { close: () => void }) {
         <DialogTitle>
           {isForum ? gt`All Hands` : review ? gt`Review request` : gt`Swarm composer`}
         </DialogTitle>
-        {isForum && <small className={styles["forum-header-note"]}>{gt`Draft · not sent`}</small>}
+        {(isForum || quickSetup) && (
+          <small className={styles["forum-header-note"]}>{gt`Draft · not sent`}</small>
+        )}
+        {isForum && modeTabs}
         <button
           type="button"
           className={styles["team-end"]}
@@ -782,68 +1028,29 @@ function Editor(props: Props & { close: () => void }) {
         </div>
       ) : (
         <div className={styles["team-scroll"] + " " + styles["team-stack"]} key="edit">
-          {!isForum && (
-            <div className={styles["team-tabs"]}>
-              {kinds.map(([value, label, Icon]) => (
-                <button
-                  type="button"
-                  key={value}
-                  aria-pressed={team.kind === value}
-                  onClick={() => patch({ kind: value })}
-                >
-                  <Icon />
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          <div className={styles["team-tabs"]}>
-            {modes.map(([value, label, Icon]) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={activeTab === value}
-                disabled={
-                  saveState === "saving" ||
-                  presetMode !== "idle" ||
-                  (value === "compare" && max < 2) ||
-                  (value === "swarm" && max < 1)
-                }
-                onClick={() => {
-                  if (activeTab === value) return;
-                  if (value === "forum") {
-                    enterForum();
-                    return;
-                  }
-                  setActiveTab(value);
-                  setSaveState("idle");
-                  setSaveError("");
-                  if (value === "one") resize(0, false);
-                  else if (value === "compare") resize(Math.max(2, count), true);
-                  else patch({ mode: value, autoSize: !count });
-                }}
-              >
-                <Icon />
-                {label}
-              </button>
-            ))}
-          </div>
+          {!isForum && !quickSetup && kindTabs}
+          {!isForum && modeTabs}
           {isForum && activeForumDraft && forumValidation ? (
             <>
-              <ForumPresetMenu
-                presets={props.forumPresets}
-                providers={picker.instanceEntries}
-                onSave={props.onSaveForumPresets}
-                onModeChange={setPresetMode}
-                draft={activeForumDraft}
-                team={forumValidation.team}
-                disabled={disabled || saveState === "saving" || presetBusy}
-                onLoad={(draft) => {
-                  updateForum(draft);
-                  setLastCustomEvaluator(draft.evaluator === "decision" ? null : draft.evaluator);
-                }}
-              />
               <ForumSetup
+                renderPresets={(controls) => (
+                  <ForumPresetMenu
+                    controls={controls}
+                    presets={props.forumPresets}
+                    providers={picker.instanceEntries}
+                    onSave={props.onSaveForumPresets}
+                    onModeChange={setPresetMode}
+                    draft={activeForumDraft}
+                    team={forumValidation.team}
+                    disabled={disabled || saveState === "saving" || presetBusy}
+                    onLoad={(draft) => {
+                      updateForum(draft);
+                      setLastCustomEvaluator(
+                        draft.evaluator === "decision" ? null : draft.evaluator,
+                      );
+                    }}
+                  />
+                )}
                 draft={activeForumDraft}
                 onChange={updateForum}
                 disabled={disabled || presetBusy}
@@ -964,90 +1171,80 @@ function Editor(props: Props & { close: () => void }) {
                   )}
                 </div>
               )}
-              <div>
+              {!quickSetup && (
+                <>
+                  {teamSize}
+                  {sourceOptions}
+                </>
+              )}
+              {quickSetup && (
                 <div className={styles["team-row"]}>
-                  <b>{gt`Team size`}</b>
-                  <button
-                    type="button"
-                    className={styles["team-end"]}
-                    aria-pressed={autoSize}
-                    disabled={!max}
-                    onClick={() => {
-                      if (autoSize) resize(Math.min(max, reserve.length || 2), false);
-                      else {
-                        setReserve([...helpers, ...reserve]);
-                        patch({ mode: "swarm", autoSize: true, helpers: [] });
-                      }
-                    }}
-                  >
-                    <Wand2 />
-                    {gt`Auto`}
-                  </button>
+                  <Wand2 className={styles["forum-icon"]} />
+                  <b>{size}</b>
+                  <small>{assignments}</small>
                 </div>
-                <input
-                  type="range"
-                  min={min}
-                  max={Math.max(min, max)}
-                  disabled={!max}
-                  aria-label={gt`Number of helpers`}
-                  value={count}
-                  onChange={(e) => resize(e.target.valueAsNumber)}
-                />
-                <div className={styles["team-row"] + " " + styles["team-scale"]}>
-                  <button type="button" onClick={() => resize(0, false)}>
-                    <User />
-                    {gt`Solo`}
-                  </button>
-                  <button type="button" disabled={!max} onClick={() => resize(Math.min(2, max))}>
-                    <Users />
-                    {gt`Parallel`}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={max < 3}
-                    onClick={() => resize(Math.min(4, max), false)}
-                  >
-                    <Network />
-                    {gt`Swarm`}
-                  </button>
-                  <small>{max}</small>
-                </div>
-                <div className={styles["team-row"]}>
-                  <b>
-                    {size} · {assignments}
-                  </b>
-                </div>
-              </div>
-              <div className={styles["team-sources"]}>
-                {channels.map(([id, label, Icon]) => {
-                  const off = !props.sources.includes(id);
-                  return (
-                    <button
-                      type="button"
-                      key={id}
-                      disabled={off}
-                      aria-pressed={sources.includes(id)}
-                      aria-label={
-                        off ? label + ": " + gt`Not connected in this environment` : label
-                      }
-                      onClick={() => patch({ sources: toggle(sources, id) })}
-                    >
-                      <Icon />
-                      {label}
-                      {sources.includes(id) && <Check />}
-                    </button>
-                  );
-                })}
-              </div>
-              {channels.some(([id]) => !props.sources.includes(id)) && (
-                <small>{gt`Dimmed sources aren’t connected in this environment.`}</small>
               )}
               <div className={styles["team-card"]}>
+                {quickSetup && (
+                  <Section
+                    icon={<Users />}
+                    title={gt`Team & roles`}
+                    detail={kinds.find(([v]) => v === team.kind)?.[1] ?? ""}
+                  >
+                    {kindTabs}
+                    {teamSize}
+                    {roleOptions}
+                  </Section>
+                )}
+                <Section
+                  icon={<Bot />}
+                  title={gt`Models`}
+                  detail={gt`${{ ready }} of ${{ total }} ready`}
+                >
+                  <b>{gt`Eligible pool`}</b>
+                  {!pool.length && (
+                    <small>{gt`Decision 2 can choose from all available models.`}</small>
+                  )}
+                  <small>{gt`Decision 2 chooses effort for automatic routes. Set exact effort in Assignments.`}</small>
+                  {pool.map((model, i) => (
+                    <div className={styles["team-row"]} key={JSON.stringify(model)}>
+                      <span>{describe(picker, model)}</span>
+                      <button
+                        type="button"
+                        aria-label={gt`Remove model`}
+                        onClick={() => patch({ pool: pool.filter((_, j) => j !== i) })}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                  ))}
+                  <input
+                    type="search"
+                    aria-label={gt`Search eligible models`}
+                    placeholder={gt`Search eligible models`}
+                    value={modelQuery}
+                    onChange={(e) => setModelQuery(e.target.value)}
+                  />
+                  <div className={styles["team-results"]}>
+                    {poolChoices.map((model) => (
+                      <button
+                        type="button"
+                        key={JSON.stringify(model)}
+                        onClick={() => patch({ pool: [...pool, model] })}
+                      >
+                        <Plus />
+                        {describe(picker, model)}
+                      </button>
+                    ))}
+                    {!poolChoices.length && <small>{gt`No more matching models.`}</small>}
+                  </div>
+                </Section>
                 <Section
                   icon={<ShieldCheck />}
-                  title={gt`Skills & evaluation`}
+                  title={quickSetup ? gt`Sources, skills & evaluation` : gt`Skills & evaluation`}
                   detail={evaluations.find(([v]) => v === evaluation)?.[1] + " · " + skills.length}
                 >
+                  {quickSetup && sourceOptions}
                   <div className={styles["team-tabs"]}>
                     {evaluations.map(([v, label, Icon]) => (
                       <button
@@ -1115,156 +1312,11 @@ function Editor(props: Props & { close: () => void }) {
                     <small>{gt`No skills available in this environment.`}</small>
                   )}
                 </Section>
-                <Section
-                  icon={<Bot />}
-                  title={gt`Models`}
-                  detail={gt`${{ ready }} of ${{ total }} ready`}
-                >
-                  <b>{gt`Eligible pool`}</b>
-                  {!pool.length && (
-                    <small>{gt`Decision 2 can choose from all available models.`}</small>
-                  )}
-                  <small>{gt`Decision 2 chooses effort for automatic routes. Set exact effort in Assignments.`}</small>
-                  {pool.map((model, i) => (
-                    <div className={styles["team-row"]} key={JSON.stringify(model)}>
-                      <span>{describe(picker, model)}</span>
-                      <button
-                        type="button"
-                        aria-label={gt`Remove model`}
-                        onClick={() => patch({ pool: pool.filter((_, j) => j !== i) })}
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                  ))}
-                  <input
-                    type="search"
-                    aria-label={gt`Search eligible models`}
-                    placeholder={gt`Search eligible models`}
-                    value={modelQuery}
-                    onChange={(e) => setModelQuery(e.target.value)}
-                  />
-                  <div className={styles["team-results"]}>
-                    {poolChoices.map((model) => (
-                      <button
-                        type="button"
-                        key={JSON.stringify(model)}
-                        onClick={() => patch({ pool: [...pool, model] })}
-                      >
-                        <Plus />
-                        {describe(picker, model)}
-                      </button>
-                    ))}
-                    {!poolChoices.length && <small>{gt`No more matching models.`}</small>}
-                  </div>
-                </Section>
-                <Section icon={<Users />} title={gt`Assignments`} detail={assignments}>
-                  <div className={styles["team-row"]}>
-                    <b>{gt`Lead`}</b>
-                    <ModelField
-                      picker={picker}
-                      label={gt`Lead model`}
-                      disabled={disabled}
-                      value={lead}
-                      change={setLead}
-                      locked={team.context === "current"}
-                    />
-                  </div>
-                  {autoSize && (
-                    <small>{gt`The lead requests helpers as needed. Pin a model to require it for that assignment.`}</small>
-                  )}
-                  {helpers.map((h, i) => {
-                    function update(next: Helper) {
-                      patch({ helpers: helpers.map((item) => (item.id === h.id ? next : item)) });
-                    }
-                    return (
-                      <div
-                        className={styles["team-helper"] + " " + styles["team-stack"]}
-                        key={h.id}
-                      >
-                        <div className={styles["team-row"]}>
-                          <b>{i + 1}</b>
-                          <input
-                            aria-label={gt`Role`}
-                            maxLength={512}
-                            value={h.role}
-                            placeholder={gt`Role`}
-                            onChange={(e) => update({ ...h, role: e.target.value })}
-                          />
-                          <button
-                            type="button"
-                            disabled={!i}
-                            aria-label={gt`Move up`}
-                            onClick={() => reorder(i, i - 1)}
-                          >
-                            <ArrowUp />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={i === count - 1}
-                            aria-label={gt`Move down`}
-                            onClick={() => reorder(i, i + 1)}
-                          >
-                            <ArrowDown />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={count >= max}
-                            aria-label={gt`Duplicate helper`}
-                            onClick={() =>
-                              patch({ helpers: [...helpers, { ...h, id: randomUUID() }] })
-                            }
-                          >
-                            <Copy />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={count <= min}
-                            aria-label={gt`Remove helper`}
-                            onClick={() =>
-                              count === 1
-                                ? patch({ mode: "one", helpers: [], autoSize: false })
-                                : patch({ helpers: helpers.filter((item) => item.id !== h.id) })
-                            }
-                          >
-                            <Trash2 />
-                          </button>
-                        </div>
-                        <textarea
-                          rows={2}
-                          aria-label={gt`Instructions`}
-                          placeholder={gt`Instructions for this helper`}
-                          value={h.instructions}
-                          onChange={(e) => update({ ...h, instructions: e.target.value })}
-                        />
-                        <div className={styles["team-row"]}>
-                          <button
-                            type="button"
-                            aria-pressed={!h.target}
-                            onClick={() =>
-                              update({ id: h.id, role: h.role, instructions: h.instructions })
-                            }
-                          >
-                            <Wand2 />
-                            {auto}
-                          </button>
-                          <ModelField
-                            picker={picker}
-                            label={gt`Choose helper model`}
-                            disabled={disabled}
-                            automatic={!h.target}
-                            value={h.target ?? pool[0] ?? lead}
-                            change={(target) => update({ ...h, target })}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <button type="button" disabled={count >= max} onClick={() => resize(count + 1)}>
-                    <Plus />
-                    {gt`Add helper`}
-                  </button>
-                </Section>
+                {!quickSetup && (
+                  <Section icon={<Users />} title={gt`Assignments`} detail={assignments}>
+                    {roleOptions}
+                  </Section>
+                )}
               </div>
             </>
           )}
@@ -1343,6 +1395,11 @@ function Editor(props: Props & { close: () => void }) {
                 <ArrowLeft />
                 {gt`Edit`}
               </button>
+            ) : quickSetup ? (
+              <button type="button" disabled={disabled || !!error} onClick={() => setReview(true)}>
+                <FileText />
+                {gt`Review request`}
+              </button>
             ) : (
               <small>{gt`Adds to draft`}</small>
             )}
@@ -1351,7 +1408,7 @@ function Editor(props: Props & { close: () => void }) {
               className={styles["team-end"] + " " + styles["team-primary"]}
               disabled={disabled || !!error}
               onClick={() => {
-                if (!review) {
+                if (!review && !quickSetup) {
                   setReview(true);
                   return;
                 }
@@ -1359,8 +1416,8 @@ function Editor(props: Props & { close: () => void }) {
                 close();
               }}
             >
-              {review ? gt`Apply to draft` : gt`Review request`}
-              {review ? <Check /> : <ArrowRight />}
+              {review || quickSetup ? gt`Apply to draft` : gt`Review request`}
+              {review || quickSetup ? <Check /> : <ArrowRight />}
             </button>
           </>
         )}

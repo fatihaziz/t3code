@@ -13286,6 +13286,8 @@
   "80bbda74ee500b82": "Komputer",
   "80c048a9aa342fd6": "przesuń",
   "80c1884a08d542b2": "przerwane",
+  "39320fc88ee25f55": "Nie uruchomiono jeszcze żadnych pomocników.",
+  "e54ef49ac9f2b3ab": "Oczekiwanie na lidera.",
   "80cd3498537b75c5": "Paleta poleceń",
   "80d426b3ede86087": "Klucz duplikowania żądań",
   "80d58a3fd4e4212a": "Projekt",
@@ -14591,6 +14593,7 @@
   "8e52844c1ee827e5": ["Połączenie z ", ["host"], " nieoczekiwanie się nie powiodło."],
   "8e581086faee8a75": "Czytaj tekst i identyfikatory w treści bez odczytywania bloków kodu.",
   "8e5b367231bc051f": "Nie udało się odczytać lokalnych ustawień wstępnych. Istniejące dane pozostały bez zmian.",
+  "be895fd0df2e54f4": "Zespół i role",
   "8e68e7854bab1b9f": "Zamknij odpięty podgląd",
   "8e69f303e7e62311": "Naciśnij swój skrót. Esc anuluje.",
   "8e6ecb76d11c9279": ["Gotowe: ", ["ready"], " z ", ["total"]],
@@ -16259,6 +16262,7 @@
   "9fd5e1a67eef8abb": "Tekst i obrazy. Układ i osadzone obiekty mogą różnić się od oryginału.",
   "9fe662d0d3580421": ["Ładowanie reguł i umiejętności ", ["provider"]],
   "9fe7655a1ba90344": "Nie ma więcej pasujących modeli.",
+  "ae041ddde218c3c3": "Źródła, umiejętności i ocena",
   "9fe8ab688d5a67b8": "Ścieżka CODEX_HOME",
   "9ff3645f0472c778": [
     [
@@ -20928,6 +20932,7 @@
   "cab08d42617e77cc": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
   "caba0d2991f8a230": "Zaawansowane",
   "cabbff16f1271118": "Ładowanie osi czasu",
+  "99c6f31b71ac593e": "Swarm pozostaje aktywny do momentu usunięcia. Aktywność widać pod każdą wysłaną wiadomością.",
   "98506146d52042d6": "Remove All Hands from draft",
   "cabd8a3de13ec801": "Dowolne lokalne pliki",
   "cac09e9841b2fb51": "Podgląd planu jest niedostępny.",

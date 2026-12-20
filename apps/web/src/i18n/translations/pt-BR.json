@@ -12479,6 +12479,8 @@
   "80bbda74ee500b82": "Máquina",
   "80c048a9aa342fd6": "mover",
   "80c1884a08d542b2": "interrompido",
+  "39320fc88ee25f55": "Nenhum auxiliar foi iniciado ainda.",
+  "e54ef49ac9f2b3ab": "Aguardando o líder.",
   "80cd3498537b75c5": "Paleta de comandos",
   "80d426b3ede86087": "Chave de requisição duplicada",
   "80d58a3fd4e4212a": "Projeto",
@@ -13731,6 +13733,7 @@
   "8e52844c1ee827e5": ["A conexão com ", ["host"], " falhou inesperadamente."],
   "8e581086faee8a75": "Lê o texto e os identificadores em linha sem narrar os blocos de código.",
   "8e5b367231bc051f": "Não foi possível ler as predefinições locais. Os dados existentes foram preservados.",
+  "be895fd0df2e54f4": "Equipe e funções",
   "8e68e7854bab1b9f": "Fechar a pré-visualização destacada",
   "8e69f303e7e62311": "Pressione seu atalho. Esc cancela.",
   "8e6ecb76d11c9279": [["ready"], " de ", ["total"], " prontos"],
@@ -15312,6 +15315,7 @@
   "9fd5e1a67eef8abb": "Texto e imagens. O layout e os objetos incorporados podem ser diferentes do original.",
   "9fe662d0d3580421": ["Carregando regras e skills do ", ["provider"]],
   "9fe7655a1ba90344": "Nenhum outro modelo correspondente.",
+  "ae041ddde218c3c3": "Fontes, habilidades e avaliação",
   "9fe8ab688d5a67b8": "Caminho do CODEX_HOME",
   "9ff3645f0472c778": [
     [
@@ -19569,6 +19573,7 @@
   "cab08d42617e77cc": "Informe o caminho do checkout em que executar.",
   "caba0d2991f8a230": "Avançado",
   "cabbff16f1271118": "Carregando linha do tempo",
+  "99c6f31b71ac593e": "O Swarm continua ativo até você removê-lo. Veja a atividade abaixo de cada mensagem enviada.",
   "98506146d52042d6": "Remove All Hands from draft",
   "cabd8a3de13ec801": "Quaisquer arquivos locais",
   "cac09e9841b2fb51": "Pré-visualização do plano indisponível.",

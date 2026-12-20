@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { ForumSwarmTeam, type ModelSelection, type SwarmTeam } from "@t3tools/contracts";
@@ -7,7 +7,10 @@ import {
   ArrowUp,
   Bot,
   Check,
-  ChevronRight,
+  ChevronDown,
+  Crown,
+  Ellipsis,
+  X,
   CircleAlert,
   FileText,
   Gauge,
@@ -21,6 +24,8 @@ import {
   Users,
   Wand2,
 } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { randomUUID } from "../../lib/utils";
 import styles from "./TeamComposer.module.css";
@@ -220,7 +225,12 @@ export function validateForumDraft(
   };
 }
 
+function focusEditor(node: HTMLTextAreaElement | null) {
+  node?.focus();
+}
+
 export function ForumSetup(props: {
+  renderPresets: (controls: ReactNode) => ReactNode;
   draft: ForumDraftState;
   onChange: (next: ForumDraftState) => void;
   disabled: boolean;
@@ -240,6 +250,13 @@ export function ForumSetup(props: {
 }) {
   const gt = useGT();
   const { draft, validation, disabled } = props;
+  const [editing, setEditing] = useState<string | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const editorId = useId();
+  function closeEditor() {
+    setEditing(null);
+    opener.current?.focus();
+  }
   const count = draft.helpers.length;
   const busy = disabled || props.saveState === "saving";
   const customEvaluator = draft.evaluator !== "decision" ? draft.evaluator : null;
@@ -267,288 +284,345 @@ export function ForumSetup(props: {
 
   return (
     <div className={styles["team-stack"]} data-forum-setup="">
-      <div className={styles["team-card"] + " " + styles["forum-group"]}>
-        <div className={styles["forum-row"]}>
-          <div className={styles["forum-role-meta"]}>
+      {props.renderPresets(
+        <div className={styles["team-row"] + " " + styles["forum-count"]}>
+          <Users aria-hidden="true" className={styles["forum-icon"]} />
+          <b>{gt`Members`}</b>
+          <small>
+            {count} / {MAX_FORUM_MEMBERS}
+          </small>
+          <button
+            type="button"
+            aria-label={gt`Add member`}
+            className={styles["forum-ghost"]}
+            disabled={busy || count >= MAX_FORUM_MEMBERS}
+            onClick={() =>
+              patch({
+                helpers: [
+                  ...draft.helpers,
+                  {
+                    id: randomUUID(),
+                    role: gt`Member ${{ number: count + 1 }}`,
+                    instructions: "",
+                    target: draft.chair,
+                  },
+                ],
+              })
+            }
+          >
+            <Plus aria-hidden="true" />
+          </button>
+        </div>,
+      )}
+      <div className={styles["forum-layout"]}>
+        <div className={styles["forum-seats"]}>
+          <div data-forum-chair="" className={styles["forum-seat"] + " " + styles["forum-chair"]}>
             <div className={styles["team-row"]}>
-              <ShieldCheck aria-hidden="true" className={styles["forum-icon"]} />
+              <Crown aria-hidden="true" className={styles["forum-icon"]} />
               <b>{gt`Chair`}</b>
             </div>
-            <small>{gt`Final call`}</small>
+            <div className={styles["forum-control"]}>
+              {props.renderModelField({
+                value: draft.chair,
+                label: gt`Chair model`,
+                unavailable: validation.chairUnavailable,
+                onChange: (chair) => patch({ chair }),
+              })}
+            </div>
+            <small className={styles["team-row"]}>
+              <ShieldCheck aria-hidden="true" className={styles["forum-icon"]} />
+              {gt`Final call`}
+            </small>
+            {validation.chairUnavailable && (
+              <div className={styles["forum-recovery"]} role="alert">
+                <CircleAlert aria-hidden="true" />
+                <span>
+                  <b>{props.describeModel(draft.chair)}</b>{" "}
+                  {gt`is unavailable. Your saved selection is retained. Choose a replacement.`}
+                </span>
+              </div>
+            )}
           </div>
-          <div className={styles["forum-control"]}>
-            {props.renderModelField({
-              value: draft.chair,
-              label: gt`Chair model`,
-              unavailable: validation.chairUnavailable,
-              onChange: (chair) => patch({ chair }),
-            })}
-          </div>
+          {draft.helpers.map((member, index) => {
+            const isUnavailable = validation.unavailableMemberIds.has(member.id);
+            const expanded = editing === member.id;
+            return (
+              <Fragment key={member.id}>
+                <div data-forum-member="" className={styles["forum-seat"]}>
+                  <div className={styles["team-row"]}>
+                    <span className={styles["forum-index"]}>{index + 1}</span>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <input
+                            aria-label={gt`Member role`}
+                            maxLength={512}
+                            disabled={busy}
+                            value={member.role}
+                            placeholder={gt`Role`}
+                            onChange={(event) =>
+                              updateMember(member.id, { ...member, role: event.target.value })
+                            }
+                          />
+                        }
+                      />
+                      <TooltipPopup>{member.role || gt`Role`}</TooltipPopup>
+                    </Tooltip>
+                    <Menu>
+                      <MenuTrigger disabled={busy} aria-label={gt`Actions` + ": " + member.role}>
+                        <Ellipsis aria-hidden="true" />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        <MenuItem
+                          disabled={busy || index === 0}
+                          onClick={() => reorder(index, index - 1)}
+                        >
+                          <ArrowUp />
+                          {gt`Move member up`}
+                        </MenuItem>
+                        <MenuItem
+                          disabled={busy || index === count - 1}
+                          onClick={() => reorder(index, index + 1)}
+                        >
+                          <ArrowDown />
+                          {gt`Move member down`}
+                        </MenuItem>
+                        <MenuItem
+                          disabled={busy || count <= MIN_FORUM_MEMBERS}
+                          onClick={() => {
+                            if (expanded) setEditing(null);
+                            patch({
+                              helpers: draft.helpers.filter((item) => item.id !== member.id),
+                            });
+                          }}
+                        >
+                          <Trash2 />
+                          {gt`Remove member`}
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </div>
+                  <div className={styles["forum-control"]}>
+                    {props.renderModelField({
+                      value: member.target,
+                      label: gt`Member model`,
+                      unavailable: isUnavailable,
+                      onChange: (target) => updateMember(member.id, { ...member, target }),
+                    })}
+                  </div>
+                  {isUnavailable && (
+                    <div className={styles["forum-recovery"]} role="alert">
+                      <CircleAlert aria-hidden="true" />
+                      <span>
+                        <b>{props.describeModel(member.target)}</b>{" "}
+                        {gt`is unavailable. Your saved selection is retained. Choose a replacement.`}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className={styles["forum-instructions"]}
+                    aria-label={gt`Instructions` + ": " + member.role}
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? editorId : undefined}
+                    onClick={(event) => {
+                      opener.current = event.currentTarget;
+                      setEditing(expanded ? null : member.id);
+                    }}
+                  >
+                    <FileText aria-hidden="true" />
+                    <span>{member.instructions.trim() || gt`Instructions`}</span>
+                    <ChevronDown aria-hidden="true" />
+                  </button>
+                </div>
+                {expanded && (
+                  <div
+                    className={styles["forum-editor"]}
+                    id={editorId}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeEditor();
+                      }
+                    }}
+                  >
+                    <div className={styles["team-row"]}>
+                      <FileText className={styles["forum-icon"]} />
+                      <b>{member.role}</b>
+                      <small>{gt`Instructions`}</small>
+                      <button
+                        className={styles["team-end"]}
+                        type="button"
+                        aria-label={gt`Close`}
+                        onClick={closeEditor}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      ref={focusEditor}
+                      disabled={busy}
+                      aria-label={gt`Member instructions`}
+                      placeholder={gt`Optional focus for this member`}
+                      value={member.instructions}
+                      onChange={(event) =>
+                        updateMember(member.id, { ...member, instructions: event.target.value })
+                      }
+                    />
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
         </div>
-        {validation.chairUnavailable && (
-          <div className={styles["forum-recovery"]} role="alert">
-            <CircleAlert aria-hidden="true" />
-            <span>
-              <b>{props.describeModel(draft.chair)}</b>{" "}
-              {gt`is unavailable. Your saved selection is retained. Choose a replacement.`}
-            </span>
-          </div>
-        )}
-
-        <div className={styles["forum-row"]}>
-          <div className={styles["forum-role-meta"]}>
+        <div className={styles["forum-settings"]}>
+          <div className={styles["forum-evaluator"]}>
             <div className={styles["team-row"]}>
               <Scale aria-hidden="true" className={styles["forum-icon"]} />
               <b>{gt`Evaluator`}</b>
+              <small className={styles["team-end"]}>{gt`Advice only`}</small>
             </div>
-            <small>{gt`Advice only`}</small>
-          </div>
-          <div className={styles["forum-evaluator-controls"]}>
-            <div className={styles["team-tabs"] + " " + styles["forum-mini-tabs"]}>
-              <button
-                type="button"
-                disabled={busy}
-                aria-pressed={draft.evaluator === "decision"}
-                onClick={() => {
-                  if (draft.evaluator !== "decision") {
-                    props.onRememberEvaluator(draft.evaluator);
-                    patch({ evaluator: "decision" });
-                  }
-                }}
-              >
-                <Wand2 aria-hidden="true" />
-                {gt`Gemini Decision 2`}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                aria-pressed={draft.evaluator !== "decision"}
-                onClick={() => {
-                  if (draft.evaluator === "decision") {
-                    patch({ evaluator: props.lastCustomEvaluator ?? draft.chair });
-                  }
-                }}
-              >
-                <Bot aria-hidden="true" />
-                {gt`Custom model`}
-              </button>
-            </div>
-            {customEvaluator &&
-              props.renderModelField({
-                value: customEvaluator,
-                label: gt`Evaluator model`,
-                unavailable: validation.evaluatorUnavailable,
-                onChange: (evaluator) => {
-                  props.onRememberEvaluator(evaluator);
-                  patch({ evaluator });
-                },
-              })}
-          </div>
-        </div>
-        {customEvaluator && validation.evaluatorUnavailable && (
-          <div className={styles["forum-recovery"]} role="alert">
-            <CircleAlert aria-hidden="true" />
-            <span>
-              <b>{props.describeModel(customEvaluator)}</b>{" "}
-              {gt`is unavailable. Your saved selection is retained. Choose a replacement or Gemini Decision 2.`}
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div className={styles["team-card"] + " " + styles["team-stack"]}>
-        <div className={styles["team-row"]}>
-          <Users aria-hidden="true" className={styles["forum-icon"]} />
-          <b>{gt`Members`}</b>
-          <small className={styles["team-end"] + " " + styles["forum-count"]}>
-            {count} / {MAX_FORUM_MEMBERS}
-          </small>
-        </div>
-
-        {draft.helpers.map((member, index) => {
-          const isUnavailable = validation.unavailableMemberIds.has(member.id);
-          return (
-            <div className={styles["team-helper"] + " " + styles["team-stack"]} key={member.id}>
-              <div className={styles["team-row"]}>
-                <b className={styles["forum-index"]}>{index + 1}</b>
-                <input
-                  aria-label={gt`Member role`}
-                  maxLength={512}
-                  disabled={busy}
-                  value={member.role}
-                  placeholder={gt`Role`}
-                  onChange={(event) =>
-                    updateMember(member.id, { ...member, role: event.target.value })
-                  }
-                />
-                <button
-                  type="button"
-                  disabled={busy || index === 0}
-                  aria-label={gt`Move member up`}
-                  onClick={() => reorder(index, index - 1)}
+            <Menu>
+              <MenuTrigger disabled={busy}>
+                {customEvaluator ? (
+                  <>
+                    <Bot />
+                    {gt`Custom model`}
+                  </>
+                ) : (
+                  <>
+                    <Wand2 />
+                    {gt`Gemini Decision 2`}
+                  </>
+                )}
+                <ChevronDown className={styles["team-end"]} />
+              </MenuTrigger>
+              <MenuPopup align="start">
+                <MenuItem
+                  onClick={() => {
+                    if (customEvaluator) {
+                      props.onRememberEvaluator(customEvaluator);
+                      patch({ evaluator: "decision" });
+                    }
+                  }}
                 >
-                  <ArrowUp aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || index === count - 1}
-                  aria-label={gt`Move member down`}
-                  onClick={() => reorder(index, index + 1)}
+                  <Wand2 />
+                  {gt`Gemini Decision 2`}
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    if (!customEvaluator)
+                      patch({ evaluator: props.lastCustomEvaluator ?? draft.chair });
+                  }}
                 >
-                  <ArrowDown aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || count <= MIN_FORUM_MEMBERS}
-                  aria-label={gt`Remove member`}
-                  onClick={() =>
-                    patch({ helpers: draft.helpers.filter((item) => item.id !== member.id) })
-                  }
-                >
-                  <Trash2 aria-hidden="true" />
-                </button>
-              </div>
-              <div className={styles["team-row"]}>
+                  <Bot />
+                  {gt`Custom model`}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+            {customEvaluator && (
+              <div className={styles["forum-control"]}>
                 {props.renderModelField({
-                  value: member.target,
-                  label: gt`Member model`,
-                  unavailable: isUnavailable,
-                  onChange: (target) => updateMember(member.id, { ...member, target }),
+                  value: customEvaluator,
+                  label: gt`Evaluator model`,
+                  unavailable: validation.evaluatorUnavailable,
+                  onChange: (evaluator) => {
+                    props.onRememberEvaluator(evaluator);
+                    patch({ evaluator });
+                  },
                 })}
               </div>
-              {isUnavailable && (
-                <div className={styles["forum-recovery"]} role="alert">
-                  <CircleAlert aria-hidden="true" />
-                  <span>
-                    <b>{props.describeModel(member.target)}</b>{" "}
-                    {gt`is unavailable. Your saved selection is retained. Choose a replacement.`}
-                  </span>
-                </div>
-              )}
-              <details
-                className={styles["forum-instructions"]}
-                open={member.instructions.length > 0 ? true : undefined}
-              >
-                <summary>
-                  <FileText aria-hidden="true" />
-                  <span>{gt`Instructions`}</span>
-                  <ChevronRight aria-hidden="true" />
-                </summary>
-                <textarea
-                  rows={2}
-                  disabled={busy}
-                  aria-label={gt`Member instructions`}
-                  placeholder={gt`Optional focus for this member`}
-                  value={member.instructions}
-                  onChange={(event) =>
-                    updateMember(member.id, { ...member, instructions: event.target.value })
-                  }
-                />
-              </details>
-            </div>
-          );
-        })}
-
-        <button
-          type="button"
-          disabled={busy || count >= MAX_FORUM_MEMBERS}
-          onClick={() =>
-            patch({
-              helpers: [
-                ...draft.helpers,
-                {
-                  id: randomUUID(),
-                  role: gt`Member ${{ number: count + 1 }}`,
-                  instructions: "",
-                  target: draft.chair,
-                },
-              ],
-            })
-          }
-        >
-          <Plus aria-hidden="true" />
-          {gt`Add member`}
-        </button>
-      </div>
-
-      <div className={styles["team-card"] + " " + styles["forum-group"]}>
-        <div className={styles["forum-row"]}>
-          <div className={styles["forum-role-meta"]}>
-            <div className={styles["team-row"]}>
-              <MessagesSquare aria-hidden="true" className={styles["forum-icon"]} />
-              <b>{gt`Allow agents to open an All Hands`}</b>
-            </div>
-            <small>{gt`Requires Save as default. Agents use the saved roster without prompting.`}</small>
+            )}
+            {customEvaluator && validation.evaluatorUnavailable && (
+              <div className={styles["forum-recovery"]} role="alert">
+                <CircleAlert aria-hidden="true" />
+                <span>
+                  <b>{props.describeModel(customEvaluator)}</b>{" "}
+                  {gt`is unavailable. Your saved selection is retained. Choose a replacement or Gemini Decision 2.`}
+                </span>
+              </div>
+            )}
           </div>
-          <Switch
-            size="sm"
-            disabled={busy}
-            checked={draft.autonomous}
-            aria-label={gt`Allow agents to open an All Hands`}
-            onCheckedChange={(autonomous) => patch({ autonomous })}
-          />
-        </div>
-
-        <div className={styles["forum-row"]}>
-          <div className={styles["forum-role-meta"]}>
-            <div className={styles["team-row"]}>
-              <Gauge aria-hidden="true" className={styles["forum-icon"]} />
-              <b>{gt`Discussion limit`}</b>
+          <div className={styles["forum-row"]}>
+            <div className={styles["forum-role-meta"]}>
+              <div className={styles["team-row"]}>
+                <MessagesSquare aria-hidden="true" className={styles["forum-icon"]} />
+                <b>{gt`Allow agents to open an All Hands`}</b>
+              </div>
+              <small>{gt`Requires Save as default. Agents use the saved roster without prompting.`}</small>
             </div>
-            <small>{gt`${{ min: validation.minPosts }} to 64 posts`}</small>
-          </div>
-          <div className={styles["forum-budget"]}>
-            <button
-              type="button"
-              disabled={
-                busy ||
-                (validation.parsedPosts !== null && validation.parsedPosts <= validation.minPosts)
-              }
-              aria-label={gt`Decrease discussion limit`}
-              onClick={() => stepPosts(-1)}
-            >
-              <Minus aria-hidden="true" />
-            </button>
-            <input
-              type="number"
-              min={validation.minPosts}
-              max={MAX_FORUM_POSTS}
-              step={1}
-              inputMode="numeric"
+            <Switch
+              size="sm"
               disabled={busy}
-              aria-label={gt`Discussion limit`}
-              value={draft.maxPostsInput}
-              onChange={(event) => patch({ maxPostsInput: event.target.value })}
+              checked={draft.autonomous}
+              aria-label={gt`Allow agents to open an All Hands`}
+              onCheckedChange={(autonomous) => patch({ autonomous })}
             />
-            <button
-              type="button"
-              disabled={
-                busy ||
-                (validation.parsedPosts !== null && validation.parsedPosts >= MAX_FORUM_POSTS)
-              }
-              aria-label={gt`Increase discussion limit`}
-              onClick={() => stepPosts(1)}
-            >
-              <Plus aria-hidden="true" />
-            </button>
-            <small>{gt`posts`}</small>
+          </div>
+
+          <div className={styles["forum-row"]}>
+            <div className={styles["forum-role-meta"]}>
+              <div className={styles["team-row"]}>
+                <Gauge aria-hidden="true" className={styles["forum-icon"]} />
+                <b>{gt`Discussion limit`}</b>
+              </div>
+              <small>{gt`${{ min: validation.minPosts }} to 64 posts`}</small>
+            </div>
+            <div className={styles["forum-budget"]}>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  (validation.parsedPosts !== null && validation.parsedPosts <= validation.minPosts)
+                }
+                aria-label={gt`Decrease discussion limit`}
+                onClick={() => stepPosts(-1)}
+              >
+                <Minus aria-hidden="true" />
+              </button>
+              <input
+                type="number"
+                min={validation.minPosts}
+                max={MAX_FORUM_POSTS}
+                step={1}
+                inputMode="numeric"
+                disabled={busy}
+                aria-label={gt`Discussion limit`}
+                value={draft.maxPostsInput}
+                onChange={(event) => patch({ maxPostsInput: event.target.value })}
+              />
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  (validation.parsedPosts !== null && validation.parsedPosts >= MAX_FORUM_POSTS)
+                }
+                aria-label={gt`Increase discussion limit`}
+                onClick={() => stepPosts(1)}
+              >
+                <Plus aria-hidden="true" />
+              </button>
+              <small>{gt`posts`}</small>
+            </div>
           </div>
         </div>
-        {validation.code === "budget-low" && (
-          <div className={styles["team-row"]}>
-            <small>{gt`Needs at least ${{ min: validation.minPosts }} posts for ${{ count }} members.`}</small>
-            <button
-              type="button"
-              className={styles["team-end"]}
-              disabled={busy}
-              onClick={() => patch({ maxPostsInput: String(validation.minPosts) })}
-            >
-              <ArrowUp aria-hidden="true" />
-              {gt`Set to ${{ min: validation.minPosts }}`}
-            </button>
-          </div>
-        )}
       </div>
+      {validation.code === "budget-low" && (
+        <div className={styles["team-row"]}>
+          <small>{gt`Needs at least ${{ min: validation.minPosts }} posts for ${{ count }} members.`}</small>
+          <button
+            type="button"
+            className={styles["team-end"]}
+            disabled={busy}
+            onClick={() => patch({ maxPostsInput: String(validation.minPosts) })}
+          >
+            <ArrowUp aria-hidden="true" />
+            {gt`Set to ${{ min: validation.minPosts }}`}
+          </button>
+        </div>
+      )}
 
       {!props.canSave && <small>{gt`Saving defaults is unavailable here.`}</small>}
       {props.saveState === "saving" && (

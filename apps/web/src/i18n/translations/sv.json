@@ -12399,6 +12399,8 @@
   "80bbda74ee500b82": "Dator",
   "80c048a9aa342fd6": "flytta",
   "80c1884a08d542b2": "avbruten",
+  "39320fc88ee25f55": "Inga hjälpare har startat än.",
+  "e54ef49ac9f2b3ab": "Väntar på ledaren.",
   "80cd3498537b75c5": "Kommandopalett",
   "80d426b3ede86087": "Nyckel för dubblettbegäran",
   "80d58a3fd4e4212a": "Projekt",
@@ -13630,6 +13632,7 @@
   "8e52844c1ee827e5": ["Anslutningen till ", ["host"], " misslyckades oväntat."],
   "8e581086faee8a75": "Läser upp text och inbäddade identifierare utan att läsa upp kodblock.",
   "8e5b367231bc051f": "Det gick inte att läsa lokala förinställningar. Befintliga data lämnades orörda.",
+  "be895fd0df2e54f4": "Team och roller",
   "8e68e7854bab1b9f": "Stäng utbruten förhandsvisning",
   "8e69f303e7e62311": "Tryck på ditt kortkommando. Esc avbryter.",
   "8e6ecb76d11c9279": [["ready"], " av ", ["total"], " redo"],
@@ -15204,6 +15207,7 @@
   "9fd5e1a67eef8abb": "Text och bilder. Layout och inbäddade objekt kan skilja sig från originalet.",
   "9fe662d0d3580421": ["Läser in regler och färdigheter för ", ["provider"]],
   "9fe7655a1ba90344": "Inga fler matchande modeller.",
+  "ae041ddde218c3c3": "Källor, färdigheter och utvärdering",
   "9fe8ab688d5a67b8": "CODEX_HOME-sökväg",
   "9ff3645f0472c778": [
     [
@@ -19428,6 +19432,7 @@
   "cab08d42617e77cc": "Ange sökvägen till utcheckningen som ska köras i.",
   "caba0d2991f8a230": "Avancerat",
   "cabbff16f1271118": "Läser in tidslinje",
+  "99c6f31b71ac593e": "Swarm är aktivt tills du tar bort det. Se aktiviteten under varje skickat meddelande.",
   "98506146d52042d6": "Remove All Hands from draft",
   "cabd8a3de13ec801": "Alla lokala filer",
   "cac09e9841b2fb51": "Förhandsvisning av planen är inte tillgänglig.",
