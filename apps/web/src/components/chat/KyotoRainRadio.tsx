@@ -30,6 +30,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Slider } from "../ui/slider";
 import {
   KYOTO_RAIN_RADIO_TRACKS_PATH,
+  DEFAULT_KYOTO_RADIO_PREFS,
   clampSeekTime,
   clampVolume,
   decodeKyotoRadioCatalog,
@@ -98,6 +99,7 @@ function RadioControls({
   const [prefs, setPrefs] = useState<KyotoRadioPrefs>(() => loadKyotoRadioPrefs());
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRainPlaying, setIsRainPlaying] = useState(false);
+  const rainAttempt = useRef<symbol | null>(null);
   const playableTracks = catalog.tracks.filter((track) => track.available);
   const [trackIndex, setTrackIndex] = useState(() =>
     Math.max(
@@ -143,6 +145,55 @@ function RadioControls({
     }
   };
 
+  const rainFailed = () => {
+    rainAttempt.current = null;
+    failedSourcesRef.current.rain = true;
+    setIsRainPlaying(false);
+    setErrorMessage(gt`Playback failed. Check audio availability and try again.`);
+  };
+
+  const startRain = (reload = false) => {
+    const rain = rainRef.current;
+    if (!rain || !rainUrl || isRainPlaying || rainAttempt.current) return;
+    const attempt = Symbol();
+    rainAttempt.current = attempt;
+    failedSourcesRef.current.rain = false;
+    if (!failedSourcesRef.current.music) setErrorMessage(null);
+    if (reload || rain.error || rain.getAttribute("src") !== rainUrl) {
+      rain.setAttribute("src", rainUrl);
+      rain.load();
+    }
+    void rain.play().then(
+      () => {
+        if (rainAttempt.current !== attempt || rainRef.current !== rain) return;
+        rainAttempt.current = null;
+        setIsRainPlaying(true);
+      },
+      () => {
+        if (rainAttempt.current === attempt && rainRef.current === rain) rainFailed();
+      },
+    );
+  };
+
+  const setRain = (enabled: boolean, volume = prefs.rainVolume) => {
+    updatePrefs((prev) => ({ ...prev, rainEnabled: enabled, rainVolume: volume }));
+    if (enabled) {
+      startRain();
+      return;
+    }
+    rainAttempt.current = null;
+    rainRef.current?.pause();
+    setIsRainPlaying(false);
+    failedSourcesRef.current.rain = false;
+    if (!failedSourcesRef.current.music) setErrorMessage(null);
+  };
+
+  const toggleRain = () =>
+    setRain(
+      !isRainPlaying && !rainAttempt.current,
+      prefs.rainVolume || DEFAULT_KYOTO_RADIO_PREFS.rainVolume,
+    );
+
   const startTrackAt = (index: number, autoPlay: boolean) => {
     const target = playableTracks[index];
     if (!target) return;
@@ -171,6 +222,7 @@ function RadioControls({
           setIsPlaying(true);
         }
       });
+      if (prefs.rainEnabled) startRain();
     }
   };
 
@@ -200,49 +252,7 @@ function RadioControls({
         setIsPlaying(true);
       }
     });
-    if (prefs.rainEnabled && rainUrl && rainRef.current && !isRainPlaying) {
-      const rain = rainRef.current;
-      if (rain.getAttribute("src") !== rainUrl) {
-        rain.setAttribute("src", rainUrl);
-        rain.load();
-      }
-      rain.volume = effectiveAudioVolume(prefs.rainVolume, prefs.muted);
-      void playElementSafe(rain, () => setIsRainPlaying(false)).then((ok) => {
-        if (ok) setIsRainPlaying(true);
-      });
-    }
-  };
-
-  const toggleRain = () => {
-    const rain = rainRef.current;
-    const nextEnabled = !prefs.rainEnabled;
-    updatePrefs((prev) => ({ ...prev, rainEnabled: nextEnabled }));
-    if (!rain || !rainUrl) {
-      setIsRainPlaying(false);
-      return;
-    }
-    if (!nextEnabled) {
-      rain.pause();
-      setIsRainPlaying(false);
-      return;
-    }
-    failedSourcesRef.current.rain = false;
-    setErrorMessage(null);
-    if (rain.getAttribute("src") !== rainUrl) {
-      rain.setAttribute("src", rainUrl);
-      rain.load();
-    }
-    rain.volume = effectiveAudioVolume(prefs.rainVolume, prefs.muted);
-    void playElementSafe(rain, () => {
-      failedSourcesRef.current.rain = true;
-      setIsRainPlaying(false);
-      setErrorMessage(gt`Playback failed. Check audio availability and try again.`);
-    }).then((ok) => {
-      if (ok) {
-        failedSourcesRef.current.rain = false;
-        setIsRainPlaying(true);
-      }
-    });
+    if (prefs.rainEnabled) startRain();
   };
 
   const handleNext = () => {
@@ -319,18 +329,7 @@ function RadioControls({
         if (ok) setIsPlaying(true);
       });
     }
-    if (retryRain && rainUrl && rainRef.current) {
-      const rain = rainRef.current;
-      rain.setAttribute("src", rainUrl);
-      rain.load();
-      void playElementSafe(rain, () => {
-        failedSourcesRef.current.rain = true;
-        setIsRainPlaying(false);
-        setErrorMessage(gt`Playback failed. Check audio availability and try again.`);
-      }).then((ok) => {
-        if (ok) setIsRainPlaying(true);
-      });
-    }
+    if (retryRain) startRain(true);
   };
 
   const effectiveDuration = duration > 0 ? duration : (currentTrack?.duration ?? 0);
@@ -385,16 +384,7 @@ function RadioControls({
         onEnded={handleTrackEnded}
         onError={handleAudioError}
       />
-      <audio
-        ref={attachRain}
-        loop
-        preload="metadata"
-        onError={() => {
-          failedSourcesRef.current.rain = true;
-          setIsRainPlaying(false);
-          setErrorMessage(gt`Playback failed. Check audio availability and try again.`);
-        }}
-      />
+      <audio ref={attachRain} loop preload="metadata" onError={rainFailed} />
 
       <SharedTooltipTrigger
         label={isPlaying ? gt`Pause radio` : gt`Play radio`}
@@ -432,19 +422,17 @@ function RadioControls({
 
       {rainAvailable ? (
         <SharedTooltipTrigger
-          label={prefs.rainEnabled ? gt`Disable rain` : gt`Enable rain`}
+          label={isRainPlaying ? gt`Disable rain` : gt`Enable rain`}
           side="top"
           render={
             <button
               type="button"
               aria-label={gt`Toggle rain ambience`}
-              aria-pressed={prefs.rainEnabled}
+              aria-pressed={isRainPlaying}
               onClick={toggleRain}
               className={cn(
                 "inline-flex size-4.5 items-center justify-center rounded-full transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-inset focus-visible:ring-1 focus-visible:ring-ring",
-                isRainPlaying || (prefs.rainEnabled && isPlaying)
-                  ? "text-warning"
-                  : "text-muted-foreground",
+                isRainPlaying ? "text-warning" : "text-muted-foreground",
               )}
             />
           }
@@ -645,20 +633,28 @@ function RadioControls({
 
               <div className={cn("flex flex-col gap-0.5", prefs.muted && "opacity-45")}>
                 <div className="flex items-center justify-between text-3xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={isRainPlaying}
+                    disabled={!rainAvailable}
+                    onClick={toggleRain}
+                    className="inline-flex items-center gap-1 rounded-sm hover:text-foreground aria-pressed:text-warning focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
+                  >
                     <CloudRainIcon aria-hidden className="size-3" />
                     <span>{gt`Kyoto Rain`}</span>
-                  </span>
+                  </button>
                   <span className="tabular-nums">{prefs.rainVolume}%</span>
                 </div>
                 <Slider
                   min={0}
                   max={100}
                   value={prefs.rainVolume}
+                  disabled={!rainAvailable}
                   thumbLabel={gt`Rain volume`}
                   onValueChange={(value) => {
                     const next = Array.isArray(value) ? (value[0] ?? 0) : value;
-                    updatePrefs((prev) => ({ ...prev, rainVolume: clampVolume(next) }));
+                    const volume = clampVolume(next);
+                    setRain(volume > 0, volume);
                   }}
                 />
               </div>

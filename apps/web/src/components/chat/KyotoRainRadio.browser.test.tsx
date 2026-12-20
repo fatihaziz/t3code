@@ -94,6 +94,55 @@ describe("KyotoRainRadioMiniPlayer", () => {
     },
   );
 
+  it("starts both channels from a playlist, retries rain alone and re-enables it from the slider", async () => {
+    using _style = mountStylesheet();
+    await page.viewport(920, 720);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(SAMPLE_CATALOG));
+    await using screen = await render(
+      <TooltipProvider>
+        <KyotoRainRadioMiniPlayer httpBaseUrl="http://127.0.0.1:3773" />
+      </TooltipProvider>,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Open radio controls" }));
+    const music = document.querySelector<HTMLAudioElement>("audio:not([loop])");
+    const rain = document.querySelector<HTMLAudioElement>("audio[loop]");
+    if (!music || !rain) throw new Error("Expected both audio channels");
+    for (const audio of [music, rain]) {
+      vi.spyOn(audio, "load").mockImplementation(() => {});
+      vi.spyOn(audio, "setAttribute").mockImplementation(() => {});
+    }
+    const musicPlay = vi.spyOn(music, "play").mockResolvedValue(undefined);
+    const rainPlay = vi
+      .spyOn(rain, "play")
+      .mockRejectedValueOnce(new Error("denied"))
+      .mockResolvedValue(undefined);
+    const rainButton = page.getByRole("button", { name: "Kyoto Rain", exact: true });
+    await userEvent.click(page.getByRole("button", { name: /Cherry Blossom Koto/ }));
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(rainButton).toHaveAttribute("aria-pressed", "false");
+    expect(rain.setAttribute).toHaveBeenCalledWith(
+      "src",
+      expect.stringContaining("rain-chishakuin-temple-kyoto.ogg"),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Retry" }));
+    await expect.element(rainButton).toHaveAttribute("aria-pressed", "true");
+    expect(musicPlay).toHaveBeenCalledTimes(1);
+    expect(rainPlay).toHaveBeenCalledTimes(2);
+    await userEvent.click(page.getByRole("button", { name: /Night of Sakura/ }));
+    expect(rainPlay).toHaveBeenCalledTimes(2);
+    await userEvent.click(rainButton);
+    await expect.element(rainButton).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(page.getByRole("button", { name: /Cherry Blossom Koto/ }));
+    expect(rainPlay).toHaveBeenCalledTimes(2);
+    document.querySelector<HTMLElement>('[aria-label="Rain volume"]')?.focus();
+    await userEvent.keyboard("{End}");
+    await expect.element(rainButton).toHaveAttribute("aria-pressed", "true");
+    expect(rainPlay).toHaveBeenCalledTimes(3);
+    expect(rain.volume).toBe(1);
+    expect(music.volume).toBe(0.78);
+    await screen.unmount();
+  });
+
   it("supports play/pause, rain-only mode, popover controls, mute preservation, error retry, and unmount cleanup", async () => {
     using _style = mountStylesheet();
     document.documentElement.classList.add("dark");

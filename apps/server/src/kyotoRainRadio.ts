@@ -219,27 +219,33 @@ export const resolveKyotoRainRadioDir = Effect.fn("KyotoRainRadio.resolveDir")(f
   return null;
 });
 
-const inspectTrackFile = Effect.fn("KyotoRainRadio.inspectTrackFile")(function* (
+// Keep one public rain URL. Both catalog size and byte-range reads must use
+// the same mix, including for installations with only the original recording.
+const openRadioTrack = Effect.fn("KyotoRainRadio.openTrack")(function* (
   canonicalDir: string,
   meta: KyotoRainRadioTrackMeta,
 ) {
   const path = yield* Path.Path;
-  const filePath = path.join(canonicalDir, meta.file);
-  if (!isWithinRoot(path, filePath, canonicalDir)) {
+  const candidates = meta.role === "rain" ? ["rain-chishakuin-t3.ogg", meta.file] : [meta.file];
+  for (const name of candidates) {
+    const filePath = path.join(canonicalDir, name);
+    if (!isWithinRoot(path, filePath, canonicalDir)) continue;
+    const file = yield* openMediaFile(filePath).pipe(Effect.orElseSucceed(() => null));
+    if (file && (name === meta.file || Number(file.info.size) > 0)) return { file, filePath };
+  }
+  return null;
+});
+
+const inspectTrackFile = Effect.fn("KyotoRainRadio.inspectTrackFile")(function* (
+  canonicalDir: string,
+  meta: KyotoRainRadioTrackMeta,
+) {
+  const opened = yield* Effect.scoped(openRadioTrack(canonicalDir, meta));
+  const size = Number(opened?.file.info.size);
+  if (!Number.isSafeInteger(size) || size < 0) {
     return toCatalogEntry(meta, false, 0);
   }
-  const opened = yield* Effect.scoped(
-    openMediaFile(filePath).pipe(
-      Effect.map((file) =>
-        file ? { available: true as const, size: Number(file.info.size) } : null,
-      ),
-      Effect.orElseSucceed(() => null),
-    ),
-  );
-  if (!opened || !Number.isSafeInteger(opened.size) || opened.size < 0) {
-    return toCatalogEntry(meta, false, 0);
-  }
-  return toCatalogEntry(meta, true, opened.size);
+  return toCatalogEntry(meta, true, size);
 });
 
 const resolveAllowlistedTrack = (rawFile: string): KyotoRainRadioTrackMeta | undefined => {
@@ -333,24 +339,18 @@ export const makeLayerRoutes = (options?: KyotoRainRadioRouteOptions) => {
         return notFoundResponse();
       }
 
-      const path = yield* Path.Path;
-      const filePath = path.join(canonicalDir, meta.file);
-      if (!isWithinRoot(path, filePath, canonicalDir)) {
-        return notFoundResponse();
-      }
-
       // Let the request scope own `opened` so the file descriptor stays valid until streaming ends.
-      const opened = yield* openMediaFile(filePath).pipe(Effect.orElseSucceed(() => null));
+      const opened = yield* openRadioTrack(canonicalDir, meta);
       if (!opened) {
         return notFoundResponse();
       }
       const method = request.method === "HEAD" ? "HEAD" : "GET";
       return yield* assetFileResponse(
         {
-          path: filePath,
+          path: opened.filePath,
           fileName: meta.file,
           mimeType: meta.mime,
-          file: opened,
+          file: opened.file,
         },
         method === "GET" ? request.headers.range : undefined,
         request.headers["if-range"],

@@ -180,6 +180,39 @@ describe("Kyoto Rain Radio HTTP routes", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "uses the matched rain mix for catalog size and seeking without adding a public URL",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kyoto-mix-" });
+        yield* populateAllTracks(dir);
+        yield* fs.writeFileString(path.join(dir, "rain-chishakuin-t3.ogg"), "mixed");
+        yield* withRadioServer({ dirOverride: dir }, dir, (client) =>
+          Effect.gen(function* () {
+            const res = yield* client.execute(
+              HttpClientRequest.get(KyotoRainRadio.KYOTO_RAIN_RADIO_TRACKS_PATH),
+            );
+            const catalog = JSON.parse(yield* res.text) as KyotoRainRadio.KyotoRainRadioCatalog;
+            expect(catalog.rain.size).toBe(5);
+            expect(catalog.rain.file).toBe(KyotoRainRadio.KYOTO_RAIN_RADIO_RAIN_TRACK.file);
+            const range = yield* client.execute(
+              HttpClientRequest.get(catalog.rain.url, { headers: { range: "bytes=0-2" } }),
+            );
+            expect(range.status).toBe(206);
+            expect(yield* range.text).toBe("mix");
+            const other = yield* client.execute(
+              HttpClientRequest.get(
+                `${KyotoRainRadio.KYOTO_RAIN_RADIO_AUDIO_PREFIX}/rain-chishakuin-t3.ogg`,
+              ),
+            );
+            expect(other.status).toBe(404);
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("serves full MP3 and OGG GET responses uncompressed with security headers", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
