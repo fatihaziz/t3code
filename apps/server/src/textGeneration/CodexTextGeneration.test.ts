@@ -220,6 +220,12 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       expected: "gpt-6-astra",
     },
     { selectedModel: "gpt-6-luna", models: [], expected: "gpt-6-luna" },
+    {
+      selectedModel: "gpt-6.3-astra",
+      models: ["gpt-6-luna"],
+      defaultModel: "gpt-6-luna",
+      expected: "gpt-6.3-astra",
+    },
   ])(
     "dispatches $expected for $selectedModel from $models",
     ({ selectedModel, models, defaultModel, expected }) =>

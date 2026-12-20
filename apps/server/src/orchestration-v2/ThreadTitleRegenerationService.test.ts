@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -438,11 +439,17 @@ describe("ThreadTitleRegenerationService", () => {
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const settings = yield* ServerSettings.ServerSettingsService;
         const cases = [
           { name: "removed", worktreePath: "/repo-worktrees/removed-by-cleanup", cwd: "/repo" },
           { name: "existing", worktreePath: existingWorktree, cwd: existingWorktree },
         ];
         for (const [index, testCase] of cases.entries()) {
+          const generator = {
+            instanceId: ProviderInstanceId.make(index === 0 ? "codex" : "claudeAgent"),
+            model: index === 0 ? "first-model" : "replacement-model",
+          };
+          yield* settings.updateSettings({ textGenerationModelSelection: generator });
           const threadId = yield* createThread({
             command: `command:title:landing:${testCase.name}:create`,
             thread: `thread:title:landing:${testCase.name}`,
@@ -461,6 +468,7 @@ describe("ThreadTitleRegenerationService", () => {
           yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
 
           const call = harness.generateThreadTitle.mock.calls[index]?.[0];
+          assert.deepEqual(call?.modelSelection, generator);
           assert.equal(call?.previousTitle, "Seed title");
           assert.equal(call?.cwd, testCase.cwd);
           assert.include(call?.message, "USER:\nInvestigate the flaky login test");

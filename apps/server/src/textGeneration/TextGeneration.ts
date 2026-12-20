@@ -90,16 +90,13 @@ export const make = Effect.gen(function* () {
   ) {
     const background =
       operation !== "generateReviewGuide" && operation !== "generateTranscriptionPostProcessing";
-    let failure: TextGenerationError | undefined;
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
-      const generated = yield* Effect.result(
-        invoke(TextGenerationOperations.fromRunner("TextGenerator", textGenerator), selection),
+      return yield* invoke(
+        TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
+        selection,
       );
-      if (Result.isSuccess(generated)) return generated.success;
-      if (!background) return yield* generated.failure;
-      failure = generated.failure;
     }
     const instances = yield* registry.listInstances;
     const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
@@ -160,20 +157,31 @@ export const make = Effect.gen(function* () {
           !exhaustedUsageWindow(provider, now, model)
         );
       };
-      const automatic = isDefaultBackgroundSelection(
-        settings,
-        projectId ?? null,
-        selection,
-        operation !== "generateThreadTitle",
-      );
-      const order = automatic ? ["deepseek", "primary"] : ["primary", "deepseek"];
-      for (const route of background ? order : []) {
-        if (route === "primary") {
-          if (needsFallback || failure) continue;
-          const primary = yield* Effect.result(runProvider(selection));
-          if (Result.isSuccess(primary)) return primary.success;
-          failure = primary.failure;
-          continue;
+      let failure: TextGenerationError | undefined;
+      if (background) {
+        // Only automatic routing may send the same conversation or diff to another provider.
+        if (
+          !isDefaultBackgroundSelection(
+            settings,
+            projectId ?? null,
+            selection,
+            operation !== "generateThreadTitle",
+          )
+        ) {
+          if (
+            needsFallback ||
+            !resolveProjectProviderInstanceEnabled(
+              settings,
+              projectId ?? null,
+              selection.instanceId,
+            )
+          ) {
+            return yield* new TextGenerationError({
+              operation,
+              detail: `The selected text model '${selection.instanceId}/${selection.model}' is unavailable. Check its provider and usage limits.`,
+            });
+          }
+          return yield* runProvider(selection);
         }
         const generator = yield* TextGenerators.deepSeekSelection(
           textGenerators,
@@ -201,6 +209,11 @@ export const make = Effect.gen(function* () {
             runProvider({ instanceId: router.instanceId, model: model.slug }),
           );
           if (Result.isSuccess(result)) return result.success;
+        }
+        if (!needsFallback) {
+          const primary = yield* Effect.result(runProvider(selection));
+          if (Result.isSuccess(primary)) return primary.success;
+          failure = primary.failure;
         }
       }
       const fallbackWhere = (sameInstance: boolean) =>

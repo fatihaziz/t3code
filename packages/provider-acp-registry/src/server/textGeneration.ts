@@ -68,20 +68,30 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         const isCustomModel = readCustomModelEntries(input.settings.customModels).some(
           (entry) => entry.slug === model,
         );
+        const unavailable = new TextGenerationError({
+          operation: request.operation,
+          detail: `The ACP agent could not select text model '${model}'. Check the provider's model list.`,
+        });
         if (modelOption !== undefined) {
           if (
-            isCustomModel ||
-            flattenSelectChoices(modelOption.options).some((choice) => choice.value === model)
+            !isCustomModel &&
+            !flattenSelectChoices(modelOption.options).some((choice) => choice.value === model)
           ) {
-            yield* runtime.setConfigOption(modelOption.id, model, {
-              allowUnlistedValue: isCustomModel,
-            });
+            return yield* unavailable;
           }
-        } else if (
-          modelState != null &&
-          modelState.currentModelId !== model &&
-          (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
-        ) {
+          yield* runtime.setConfigOption(modelOption.id, model, {
+            allowUnlistedValue: isCustomModel,
+          });
+          const applied = findModelConfigOption(yield* runtime.getConfigOptions);
+          if (applied !== undefined && applied.currentValue !== model) return yield* unavailable;
+        } else if (modelState?.currentModelId !== model) {
+          if (
+            !modelState ||
+            (!isCustomModel &&
+              !modelState.availableModels.some((choice) => choice.modelId === model))
+          ) {
+            return yield* unavailable;
+          }
           yield* runtime.setSessionModel(model);
         }
       }
@@ -107,7 +117,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             Effect.fail(
               new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP agent did not answer in time.",
+                detail: `The selected ACP text model '${request.modelSelection.model}' did not answer in time.`,
               }),
             ),
         }),
@@ -116,7 +126,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP text generation request failed.",
+                detail: `The ACP text generation request for '${request.modelSelection.model}' failed.`,
                 cause,
               }),
         ),

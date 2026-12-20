@@ -9,6 +9,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   type CodexSettings,
+  DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   type ServerProvider,
   TextGenerationError,
@@ -297,9 +298,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const models = snapshot.models;
       const requestedModel = modelSelection.model;
       const listed = models.filter((candidate) => !candidate.isCustom);
-      // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
+      // Only the factory default can be substituted. A stale catalog must not redirect a pin.
       const requestedFamily = codexModelFamily(requestedModel);
       const matchedModel =
+        (requestedModel !== DEFAULT_TEXT_GENERATION_MODEL ? requestedModel : undefined) ??
         models.find((candidate) => candidate.slug === requestedModel)?.slug ??
         // Managed snapshots omit configured custom models; send those as requested.
         readCustomModelEntries(codexConfig.customModels).find(

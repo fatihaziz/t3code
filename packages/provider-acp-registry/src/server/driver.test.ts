@@ -899,6 +899,22 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
       }),
     );
+  it.effect("does not prompt the ACP default when a pinned text model disappears", () =>
+    Effect.gen(function* () {
+      const agent = yield* makePerModelEffortAgent({ default: null });
+      const instance = yield* createRegistryInstance(identity.instanceId, agent.spawn, "1.0.0");
+      const failure = yield* Effect.flip(
+        instance.textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Describe this change",
+          modelSelection: { instanceId: instance.instanceId, model: "missing-model" },
+        }),
+      );
+      expect(failure.detail).toContain("missing-model");
+      expect(yield* agent.modelSwitches).toEqual([]);
+    }),
+  );
+
   const effortLevels = (snapshot: ServerProvider) =>
     snapshot.models
       .map((model) => {

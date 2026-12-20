@@ -100,6 +100,9 @@ const PREFLIGHT_PRIMARY_STATES = [
   "automatic",
   "project pinned",
   "primary failed",
+  "pinned generator failed",
+  "pinned agent failed",
+  "pinned provider exhausted",
   "generator disabled",
   "generator failed",
   "router",
@@ -130,11 +133,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     };
     const automatic = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection;
     const projectId = ProjectId.make("project-a");
-    const selection = {
+    const pinned = {
       instanceId: primary,
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
+    const selection = ["ready", "pending", "primary failed", "pinned provider exhausted"].includes(
+      primaryState,
+    )
+      ? pinned
+      : automatic;
     const threadDefault = {
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
@@ -204,7 +212,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...((primaryState === "exhausted" || primaryState === "pinned provider exhausted") &&
+        instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -223,7 +232,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration: makeRecordingTextGeneration(
           calls,
-          primaryState === "primary failed" && instanceId === primary
+          (primaryState === "primary failed" && instanceId === primary) ||
+            (primaryState === "pinned agent failed" && instanceId === fallback)
             ? "invalid"
             : JSON.stringify({ title: "Generated title" }),
         ),
@@ -241,6 +251,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 "automatic",
                 "project pinned",
                 "primary failed",
+                "pinned generator failed",
                 "generator failed",
                 "ready",
               ].includes(primaryState),
@@ -287,7 +298,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                     }
                     calls.push(deepSeek);
                     const content =
-                      primaryState === "generator failed"
+                      primaryState === "generator failed" ||
+                      primaryState === "pinned generator failed"
                         ? "invalid"
                         : JSON.stringify({ title: "Generated title" });
                     return HttpClientResponse.fromWeb(
@@ -312,27 +324,55 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         message: "hello",
         linkedContext: "",
         modelSelection:
-          router ||
-          ["automatic", "project pinned", "generator disabled", "generator failed"].includes(
-            primaryState,
-          )
-            ? automatic
-            : primaryState === "disabled, thread default model cannot generate text"
+          primaryState === "pinned generator failed"
+            ? deepSeek
+            : primaryState === "pinned agent failed"
               ? threadDefault
               : selection,
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
+    if (primaryState === "pinned agent failed") {
+      expect(Exit.isFailure(generated)).toBe(true);
+      const input = { cwd: "/tmp", projectId, modelSelection: threadDefault };
+      yield* Effect.flip(service.generateBranchName({ ...input, message: "a change" }));
+      yield* Effect.flip(
+        service.generateCommitMessage({
+          ...input,
+          branch: "feature",
+          stagedSummary: "one file",
+          stagedPatch: "+change",
+        }),
+      );
+      yield* Effect.flip(
+        service.generatePrContent({
+          ...input,
+          baseBranch: "main",
+          headBranch: "feature",
+          commitSummary: "a change",
+          diffSummary: "one file",
+          diffPatch: "+change",
+        }),
+      );
+      expect(calls).toEqual([threadDefault, threadDefault, threadDefault, threadDefault]);
+      return;
+    }
+    if (primaryState === "primary failed" || primaryState === "pinned generator failed") {
+      expect(Exit.isFailure(generated)).toBe(true);
+      expect(calls).toEqual([primaryState === "primary failed" ? pinned : deepSeek]);
+      return;
+    }
+    if (
+      primaryState === "disabled, fallback disabled for project" ||
+      primaryState === "pinned provider exhausted"
+    ) {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
-    if (primaryState === "primary failed" || primaryState === "generator failed") {
-      expect(calls).toEqual(
-        primaryState === "primary failed" ? [selection, deepSeek] : [deepSeek, automatic],
-      );
+    if (primaryState === "generator failed") {
+      expect(calls).toEqual([deepSeek, automatic]);
       return;
     }
     if (router || ["automatic", "project pinned", "generator disabled"].includes(primaryState)) {
