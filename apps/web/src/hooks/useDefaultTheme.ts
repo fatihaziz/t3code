@@ -8,7 +8,7 @@ import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
 import { getClientSettings, persistClientSettingsUpdate } from "./useSettings";
-import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
+import { setDeviceAppearanceMode, setDeviceTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "t3code:default-theme-applied:v2:";
 const APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX = "t3code:default-appearance-applied:v1:";
@@ -83,15 +83,15 @@ function adoptDefaultTheme(): void {
   if (generation === null) return;
   if (definition === null) {
     // The stock theme keeps the client's own light, dark, or system mode.
-    if (setTheme(getThemeSnapshot().appearanceMode)) writeAppliedGeneration(storageKey, generation);
+    if (setDeviceTheme(null)) writeAppliedGeneration(storageKey, generation);
     return;
   }
 
   // A single-appearance theme needs both preference and appearance writes to take effect.
-  if (!setTheme(defaultTheme)) return;
+  if (!setDeviceTheme(defaultTheme)) return;
   const half = singleAppearanceOf(definition);
   // Only record adoption after both writes succeed, so an appearance failure remains retryable.
-  if (half !== null && themeSetsOwnMode(settings) && !setAppearanceMode(half)) return;
+  if (half !== null && themeSetsOwnMode(settings) && !setDeviceAppearanceMode(half)) return;
   writeAppliedGeneration(storageKey, generation);
 }
 
@@ -110,7 +110,9 @@ function adoptDefaultAppearance(): boolean {
     resolves: true,
   });
   if (generation === null || defaultAppearance === "") return true;
-  return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
+  return (
+    setDeviceAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation)
+  );
 }
 
 // The newest set queued, so repeated config pushes do not queue it again while it saves.

@@ -1,4 +1,3 @@
-import { pipe } from "effect/Function";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
@@ -58,7 +57,7 @@ const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
 };
 
 export function readThemeHalves(): ThemeHalves | null {
-  return readStoredThemeHalves();
+  return readStoredThemeHalves(readActiveSidebarProfile()?.appearance);
 }
 
 /** Capture before setTheme clears the mix; unresolved published ids may still be valid. */
@@ -69,9 +68,11 @@ export function readThemeHalvesRaw(): MutableThemeHalves {
   return readStoredThemeHalvesRaw();
 }
 
-function readStoredThemeHalves(onReadFailure?: () => void): ThemeHalves | null {
+function readStoredThemeHalves(
+  appearance?: SidebarProfileAppearance,
+  onReadFailure?: () => void,
+): ThemeHalves | null {
   if (typeof window === "undefined") return null;
-  const appearance = readActiveSidebarProfile()?.appearance;
   if (appearance) return parseThemeHalves(JSON.stringify(appearance.halves));
   try {
     return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
@@ -179,9 +180,11 @@ export function readAppearanceModePreference(
   theme: Theme,
   onReadFailure?: () => void,
 ): ThemePreferenceMode {
+  return readActiveSidebarProfile()?.appearance?.mode ?? readDeviceMode(theme, onReadFailure);
+}
+
+function readDeviceMode(theme: Theme, onReadFailure?: () => void): ThemePreferenceMode {
   if (typeof window !== "undefined") {
-    const appearance = readActiveSidebarProfile()?.appearance;
-    if (appearance) return appearance.mode;
     try {
       const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
       if (isThemePreferenceMode(raw)) return raw;
@@ -215,11 +218,12 @@ function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): voi
 }
 
 export function readThemePreference(): Theme {
-  if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
   const profileAppearance = readActiveSidebarProfile()?.appearance;
-  if (profileAppearance) {
-    return resolveThemePreference(profileAppearance.theme);
-  }
+  return profileAppearance ? resolveThemePreference(profileAppearance.theme) : readDeviceTheme();
+}
+
+function readDeviceTheme(): Theme {
+  if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
   let raw: string | null;
   try {
     raw = window.localStorage.getItem(STORAGE_KEY);
@@ -247,9 +251,9 @@ function writeThemePreference(theme: Theme): void {
   }
 }
 
-function getStored(onReadFailure?: () => void): Theme {
+function getStoredDeviceTheme(onReadFailure?: () => void): Theme {
   try {
-    const theme = readThemePreference();
+    const theme = readDeviceTheme();
     loggedThemeReadFailure = false;
     return theme;
   } catch (cause) {
@@ -370,7 +374,7 @@ async function syncDesktopThemePreference(
   theme: Theme,
   followSystem?: boolean,
   appearanceMode?: ThemePreferenceMode,
-  halves: ThemeHalves | null = readStoredThemeHalves(),
+  halves: ThemeHalves | null = readThemeHalves(),
 ): Promise<void> {
   try {
     await bridge.setTheme(resolveDesktopTheme(theme, followSystem, appearanceMode, halves));
@@ -436,14 +440,15 @@ function getSnapshot(): ThemeSnapshot {
 }
 
 // Paint and notify subscribers from the same storage read.
-function readSnapshot({
-  onReadFailure,
-  theme = getStored(onReadFailure),
-}: { onReadFailure?: () => void; theme?: Theme } = {}): ThemeSnapshot {
-  const appearanceMode = readAppearanceModePreference(theme, onReadFailure);
+function readSnapshot({ onReadFailure }: { onReadFailure?: () => void } = {}): ThemeSnapshot {
+  const appearance = readActiveSidebarProfile()?.appearance;
+  const theme = appearance
+    ? resolveThemePreference(appearance.theme)
+    : getStoredDeviceTheme(onReadFailure);
+  const appearanceMode = appearance?.mode ?? readDeviceMode(theme, onReadFailure);
   const followSystem = appearanceMode === "system";
   const systemDark = followSystem ? getSystemDark() : false;
-  const themeHalves = readStoredThemeHalves(onReadFailure);
+  const themeHalves = readStoredThemeHalves(appearance, onReadFailure);
 
   const resolvedTheme = resolveThemeAppearance(
     theme,
@@ -561,7 +566,7 @@ function writeProfileAppearance(
   try {
     const current = profile.appearance ?? {
       theme: window.localStorage.getItem(STORAGE_KEY)?.trim() || DEFAULT_THEME_SNAPSHOT.theme,
-      mode: readAppearanceModePreference(getStored()),
+      mode: readDeviceMode(getStoredDeviceTheme()),
       halves: readStoredThemeHalvesRaw(),
     };
     if (!setSidebarProfileAppearance(profile.id, { ...current, ...patch })) return false;
@@ -576,14 +581,21 @@ export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
   const activeProfile = readActiveSidebarProfile();
   if (activeProfile) return writeProfileAppearance(activeProfile, { theme: next, halves: {} });
+  return setDeviceTheme(next);
+}
+
+// Server defaults belong to the device even when a profile masks them.
+export function setDeviceTheme(next: Theme | null): boolean {
+  if (typeof window === "undefined") return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
-    pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
+    const mode = readDeviceMode(getStoredDeviceTheme());
+    writeAppearanceModePreference(mode);
     // A whole theme replaces the mix; retain it to restore on a failed preference write.
     const previousHalvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
     try {
-      writeThemePreference(next);
+      writeThemePreference(next ?? mode);
     } catch (cause) {
       if (previousHalvesRaw !== null) {
         try {
@@ -598,7 +610,7 @@ export function setTheme(next: Theme): boolean {
       : new ThemeStorageError({
           operation: "write",
           storageKey: STORAGE_KEY,
-          theme: next,
+          theme: next ?? "system",
           cause,
         });
     console.error(error.message, {
@@ -609,10 +621,7 @@ export function setTheme(next: Theme): boolean {
     });
     return false;
   }
-  applyTheme(readSnapshot({ theme: canonicalThemePreference(next) }), {
-    suppressTransitions: true,
-  });
-  emitChange();
+  handleSystemAppearanceChange();
   return true;
 }
 
@@ -620,6 +629,11 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
   if (typeof window === "undefined") return false;
   const activeProfile = readActiveSidebarProfile();
   if (activeProfile) return writeProfileAppearance(activeProfile, { mode: nextAppearanceMode });
+  return setDeviceAppearanceMode(nextAppearanceMode);
+}
+
+export function setDeviceAppearanceMode(nextAppearanceMode: ThemePreferenceMode): boolean {
+  if (typeof window === "undefined") return false;
   try {
     writeAppearanceModePreference(nextAppearanceMode);
   } catch (cause) {
@@ -637,8 +651,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
     });
     return false;
   }
-  applyTheme(readSnapshot(), { suppressTransitions: true });
-  emitChange();
+  handleSystemAppearanceChange();
   return true;
 }
 

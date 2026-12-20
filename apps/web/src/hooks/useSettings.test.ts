@@ -114,6 +114,35 @@ describe("client settings hydration", () => {
 });
 
 describe("persistClientSettingsPatch", () => {
+  it("retains the session profile after consecutive storage rejections", async () => {
+    const storage = new Map<string, string>();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        localStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: () => {
+            throw new Error("quota");
+          },
+        },
+      }),
+    );
+    try {
+      updateSidebarProfiles({
+        type: "create",
+        profile: { id: "local", name: "Local", color: "blue", projects: [] },
+      });
+      await persistClientSettingsPatch({ glassOpacity: 55 });
+      expect(readActiveSidebarProfile()?.id).toBe("local");
+      expect(getClientSettings().glassOpacity).toBe(55);
+    } finally {
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+      vi.unstubAllGlobals();
+      spy.mockRestore();
+    }
+  });
+
   it("saves Appearance on the selected profile without leaking it into unrelated device writes", async () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     const profile = { id: "work", name: "Work", color: "blue", projects: [] } as const;

@@ -60,6 +60,7 @@ import {
   startDefaultThemeAdoption,
 } from "./useDefaultTheme";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
+import { readActiveSidebarProfile, updateSidebarProfiles } from "../sidebarProfiles";
 
 const BASE = {
   environmentId: "env-1",
@@ -81,16 +82,17 @@ describe("adopting both defaults together", () => {
     setItem?: (store: Map<string, string>, key: string, value: string) => void,
   ) => {
     const store = new Map<string, string>([[THEME_APPEARANCE_MODE_STORAGE_KEY, "light"]]);
-    vi.stubGlobal("window", {
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) =>
-          setItem ? setItem(store, key, value) : store.set(key, value),
-        removeItem: (key: string) => store.delete(key),
-      },
-    });
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        localStorage: {
+          getItem: (key: string) => store.get(key) ?? null,
+          setItem: (key: string, value: string) =>
+            setItem ? setItem(store, key, value) : store.set(key, value),
+          removeItem: (key: string) => store.delete(key),
+        },
+      }),
+    );
     refreshTheme();
   };
 
@@ -122,6 +124,32 @@ describe("adopting both defaults together", () => {
     },
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
+  });
+
+  it("updates device defaults without overwriting an active profile's theme", () => {
+    stubWindowStorage();
+    const appearance = { theme: "iris", mode: "light", halves: {} } as const;
+    updateSidebarProfiles({
+      type: "create",
+      profile: { id: "studio", name: "Studio", color: "violet", projects: [], appearance },
+    });
+    appAtomRegistry.set(server.settings, {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultTheme: "nightfall",
+      defaultThemeSetAt: "2026-12-20T00:00:00.000Z",
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: "2026-12-20T00:00:00.000Z",
+    });
+    const stop = startDefaultThemeAdoption();
+    try {
+      expect(readActiveSidebarProfile()?.appearance).toEqual(appearance);
+      expect(getThemeSnapshot()).toMatchObject({ theme: "iris", appearanceMode: "light" });
+      updateSidebarProfiles({ type: "select", id: null });
+      expect(getThemeSnapshot()).toMatchObject({ theme: "nightfall", appearanceMode: "dark" });
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("applies each newer agent layout once, and never over a later local edit", async () => {

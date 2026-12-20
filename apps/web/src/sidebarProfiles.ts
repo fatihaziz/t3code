@@ -86,6 +86,7 @@ function patchActiveProfile(id: string, patch: Pick<SidebarProfile, "appearance"
     { ...state, profiles: state.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)) },
     empty,
     Profiles,
+    { keepRejected: true },
   );
 }
 
