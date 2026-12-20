@@ -3,10 +3,12 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type ForumPreset,
   type SwarmTeam,
   type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -36,11 +38,19 @@ const roster: SwarmTeam = {
   ],
   forum: { chair: lead, evaluator: "decision", autonomous: false, maxPosts: 12 },
 };
-function styles() {
+function styles(dark = false) {
+  const root = document.documentElement;
+  const previous = root.classList.contains("dark");
+  if (dark) root.classList.add("dark");
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
-  return { [Symbol.dispose]: () => style.remove() };
+  return {
+    [Symbol.dispose]: () => {
+      style.remove();
+      root.classList.toggle("dark", previous);
+    },
+  };
 }
 
 it("keeps unavailable All Hands pins, saves separately, and applies exactly once to a draft", async () => {
@@ -168,6 +178,202 @@ it("keeps unavailable All Hands pins, saves separately, and applies exactly once
       forum: expect.objectContaining({ ...roles, maxPosts: 14 }),
     }),
   );
+});
+
+const button = (name: string | RegExp) =>
+  page.getByRole("button", { name, exact: typeof name === "string" });
+const presetName = () => page.getByRole("textbox", { name: "Preset name" });
+const limit = () => page.getByRole("spinbutton", { name: "Discussion limit" });
+
+function PresetFixture(props: {
+  onSave: (items: readonly ForumPreset[]) => Promise<void>;
+  onDefault: (team: SwarmTeam) => Promise<void>;
+  onApply: () => void;
+  initial?: readonly ForumPreset[];
+}) {
+  const [presets, setPresets] = useState<readonly ForumPreset[] | null>(props.initial ?? null);
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const model = (slug: string, name: string, id: string, value: string) =>
+    ({
+      slug,
+      name,
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id,
+            type: "select",
+            role: "reasoning",
+            label: "Reasoning",
+            options: [{ id: value, label: value === "high" ? "High" : "Extra High" }],
+          },
+        ],
+      },
+    }) as const;
+  const models = [
+    model(lead.model, "GPT 5.4", "reasoningEffort", "high"),
+    model("gpt-6.3-astra", "6.3 Astra", "reasoningEffort", "xhigh"),
+  ];
+  const gems = [
+    model("gemini-helium", "Helium", "thought_level", "high"),
+    model("gemini-4-neon", "Neon", "thought_level", "high"),
+  ];
+  const provider = {
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    slashCommands: [],
+    skills: [],
+  } as const;
+  return (
+    <TeamComposer
+      value={null}
+      prompt="Keep this prompt"
+      disabled={false}
+      scopeKey="preset-test"
+      lead={lead}
+      skills={[]}
+      sources={[]}
+      maxHelpers={8}
+      picker={{
+        environmentId: null,
+        lockedProvider: null,
+        instanceEntries: deriveProviderInstanceEntries([
+          { ...provider, instanceId, driver: ProviderDriverKind.make("codex"), models },
+          {
+            ...provider,
+            instanceId: antigravity,
+            driver: ProviderDriverKind.make("antigravity"),
+            models: gems,
+          },
+        ]),
+        modelOptionsByInstance: new Map([
+          [instanceId, models],
+          [antigravity, gems],
+        ]),
+      }}
+      forumPresets={presets}
+      forumDefaults={{
+        ...roster,
+        forum: { chair: lead, evaluator: "decision", autonomous: true, maxPosts: 12 },
+      }}
+      onSaveForumPresets={async (items) => {
+        await props.onSave(items);
+        setPresets(items);
+      }}
+      onSaveForum={props.onDefault}
+      onChange={props.onApply}
+    />
+  );
+}
+
+it("loads three All Hands starter teams without writing the default or starting a discussion", async () => {
+  using _css = styles(true);
+  const save = vi.fn(async () => {}),
+    onDefault = vi.fn(async () => {}),
+    apply = vi.fn();
+  await using screen = await render(
+    <PresetFixture onSave={save} onDefault={onDefault} onApply={apply} />,
+  );
+  await page.viewport(920, 800);
+  await screen.getByRole("button", { name: "Configure swarm" }).click();
+  await button("All Hands").click();
+  await button(/Presets · 3/).click();
+  for (const width of [920, 390]) {
+    await page.viewport(width, 800);
+    await expect.element(button("Load Deep dive")).toBeVisible();
+    await page.screenshot({ path: `__screenshots__/presets-${width}.png` });
+    const panel = document.querySelector("[data-swarm-panel]")!;
+    expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+  }
+  await button("Load Quick call").click();
+  await expect.element(limit()).toHaveValue(8);
+  await expect.element(button("Apply once")).toBeEnabled();
+  await button(/Presets · 3/).click();
+  await button("Load Design review").click();
+  await expect.element(limit()).toHaveValue(16);
+  await expect
+    .element(page.getByRole("textbox", { name: "Member role" }).first())
+    .toHaveValue("User flow");
+  await button(/Presets · 3/).click();
+  await button("Load Deep dive").click();
+  await expect.element(limit()).toHaveValue(24);
+  expect(button("Chair model").element().textContent).toMatch(/Astra\s*Extra High/);
+  expect(apply).not.toHaveBeenCalled();
+  await button("Apply once").click();
+  expect(apply).toHaveBeenCalledWith(
+    expect.objectContaining({
+      forum: expect.objectContaining({
+        autonomous: false,
+        maxPosts: 24,
+        evaluator: "decision",
+        chair: expect.objectContaining({ model: "gpt-6.3-astra" }),
+      }),
+      helpers: [
+        expect.objectContaining({ role: "Architecture" }),
+        expect.objectContaining({ role: "Independent verification" }),
+      ],
+    }),
+  );
+  expect(save).not.toHaveBeenCalled();
+  expect(onDefault).not.toHaveBeenCalled();
+});
+
+it("saves, retries, renames, edits and deletes All Hands presets independently", async () => {
+  using _css = styles();
+  const save = vi
+    .fn(async (_items: readonly ForumPreset[]) => {})
+    .mockRejectedValueOnce(new Error("Offline"));
+  const onDefault = vi.fn(async () => {}),
+    apply = vi.fn();
+  await using screen = await render(
+    <PresetFixture initial={[]} onSave={save} onDefault={onDefault} onApply={apply} />,
+  );
+  await page.viewport(920, 800);
+  await screen.getByRole("button", { name: "Configure swarm" }).click();
+  await button("All Hands").click();
+  await button(/Presets · 0/).click();
+  await expect.element(page.getByText(/No presets yet/)).toBeVisible();
+  await button("Save preset").click();
+  await expect.element(button("Save preset")).toBeDisabled();
+  await presetName().fill("  My team  ");
+  await button("Save preset").click();
+  await expect.element(page.getByText(/Your changes are still here/)).toBeVisible();
+  await expect.element(presetName()).toHaveValue("  My team  ");
+  await button("Save preset").click();
+  await expect.element(button("Load My team")).toBeVisible();
+  expect(save.mock.calls[1]?.[0][0]?.team.forum?.autonomous).toBe(false);
+  await button("Save preset").click();
+  await presetName().fill("MY TEAM");
+  await expect.element(button("Save preset")).toBeDisabled();
+  const cancel = page
+    .getByRole("group", { name: "Presets" })
+    .getByRole("button", { name: "Cancel" });
+  await cancel.click();
+  await button("Edit My team").click();
+  await presetName().fill("Review");
+  await page.getByRole("textbox", { name: "Member role" }).fill("Researcher");
+  await limit().fill("19");
+  await button("Update preset").click();
+  await expect.element(button("Load Review")).toBeVisible();
+  expect(save.mock.calls[2]?.[0]).toHaveLength(1);
+  expect(save.mock.calls[2]?.[0][0]?.team.forum?.maxPosts).toBe(19);
+  expect(save.mock.calls[2]?.[0][0]?.team.helpers[0]?.role).toBe("Researcher");
+  await button("Edit Review").click();
+  await limit().fill("7");
+  await cancel.click();
+  await expect.element(limit()).toHaveValue(19);
+  await button("Delete Review").click();
+  await cancel.click();
+  await button("Delete Review").click();
+  await button("Delete preset").click();
+  await expect.element(button(/Presets · 0/)).toBeVisible();
+  expect(save).toHaveBeenLastCalledWith([]);
+  expect(onDefault).not.toHaveBeenCalled();
+  expect(apply).not.toHaveBeenCalled();
 });
 
 it("renders an attributed handoff and retains the human reply if delivery fails", async () => {

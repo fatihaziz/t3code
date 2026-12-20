@@ -260,6 +260,37 @@
   max-height: 18dvh;
   overflow: auto;
 }
+.forum-presets {
+  padding: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+  flex: none;
+  scrollbar-width: thin;
+}
+.forum-presets > small {
+  display: block;
+  padding: 8px;
+}
+[data-swarm-panel] .forum-presets button:first-child:not(.team-model) {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: start;
+  gap: 2px;
+  padding: 8px;
+}
+.forum-presets button:first-child > * {
+  max-width: 100%;
+}
+.forum-presets button:not(:first-child) {
+  flex: none;
+  min-width: 32px;
+  color: var(--muted-foreground);
+}
+.forum-presets button:nth-child(3):hover {
+  color: var(--destructive);
+}
 .forum-header-note {
   white-space: nowrap;
 }

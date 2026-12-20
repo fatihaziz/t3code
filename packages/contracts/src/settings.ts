@@ -1535,6 +1535,21 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+export const ForumPreset = Schema.Struct({
+  name: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(64),
+    Schema.isPattern(/^[^\r\n\u2028\u2029]+$/),
+  ),
+  // Permission to start discussions belongs to the environment default, never a preset.
+  team: ForumSwarmTeam.check(Schema.makeFilter((team) => team.forum?.autonomous === false)),
+});
+export type ForumPreset = typeof ForumPreset.Type;
+const ForumPresets = Schema.Array(ForumPreset).check(
+  Schema.makeFilter(
+    (items) => new Set(items.map(({ name }) => name.toLowerCase())).size === items.length,
+  ),
+);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1614,6 +1629,8 @@ export const ServerSettings = Schema.Struct({
   forumDefaults: Schema.NullOr(ForumSwarmTeam).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  // null supplies starter teams. An empty list means the user deleted them.
+  forumPresets: Schema.NullOr(ForumPresets).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -2422,6 +2439,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   forumDefaults: Schema.optionalKey(Schema.NullOr(ForumSwarmTeam)),
+  forumPresets: Schema.optionalKey(Schema.NullOr(ForumPresets)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(

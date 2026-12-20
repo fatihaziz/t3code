@@ -463,6 +463,7 @@ export function applyServerSettingsPatch(
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     forumDefaults,
+    forumPresets,
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
@@ -561,6 +562,7 @@ export function applyServerSettingsPatch(
   const nextWithReplacementsBase = {
     ...next,
     ...(forumDefaults === undefined ? {} : { forumDefaults }),
+    ...(forumPresets === undefined ? {} : { forumPresets }),
     disabledAgentMcpServers:
       !setAgentMcpServerOff ||
       disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off

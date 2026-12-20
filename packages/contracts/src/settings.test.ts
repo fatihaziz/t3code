@@ -19,6 +19,8 @@ import {
   DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
   DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
   DEFAULT_USAGE_USD_TO_IDR_RATE,
+  applyServerSettingsWirePatch,
+  diffServerSettingsWire,
   decodeSparseServerSettings,
   encodeSparseServerSettings,
   MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
@@ -573,6 +575,39 @@ describe("forumDefaults server settings", () => {
       maxPosts: 6,
     },
   };
+
+  it("keeps a cleared preset library empty, and scopes writes independently of defaults", () => {
+    const team = {
+      ...validForumDefaults,
+      forum: { ...validForumDefaults.forum, autonomous: false },
+    };
+    const item = { name: "Design review", team };
+    const patch = decodeServerSettingsPatch({ forumPresets: [item] });
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
+    const defaults = decodeServerSettings({ forumDefaults: validForumDefaults });
+    expect(defaults.forumPresets).toBeNull();
+    const full = decodeServerSettings({ forumDefaults: validForumDefaults, ...patch });
+    const empty = decodeServerSettings({ forumDefaults: validForumDefaults, forumPresets: [] });
+    expect(decodeSparseServerSettings(encodeSparseServerSettings(full)).forumPresets).toEqual([
+      item,
+    ]);
+    for (const [from, to] of [
+      [defaults, full],
+      [full, empty],
+      [empty, defaults],
+    ] as const) {
+      expect(applyServerSettingsWirePatch(from, diffServerSettingsWire(from, to))).toEqual(to);
+    }
+    for (const bad of [
+      [{ ...item, name: " " }],
+      [{ ...item, name: "a".repeat(65) }],
+      [{ ...item, name: "a\nb" }],
+      [item, { ...item, name: "DESIGN REVIEW" }],
+      [{ ...item, team: validForumDefaults }],
+      [{ ...item, team: { ...team, mode: "swarm" } }],
+    ])
+      expect(() => decodeServerSettingsPatch({ forumPresets: bad })).toThrow();
+  });
 
   it("defaults to null, roundtrips forum-only defaults, and enforces settings:write scope", () => {
     expect(DEFAULT_SERVER_SETTINGS.forumDefaults).toBeNull();

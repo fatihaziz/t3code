@@ -1,7 +1,12 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
-import { ModelSelection, SwarmTeam, type ProviderOptionSelection } from "@t3tools/contracts";
+import {
+  ModelSelection,
+  SwarmTeam,
+  type ForumPreset,
+  type ProviderOptionSelection,
+} from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import {
@@ -46,6 +51,7 @@ import { ComposerControl } from "./ComposerControl";
 import { ComposerEffortColumn } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { TeamDraft } from "./teamDraft";
+import { ForumPresetMenu } from "./ForumPresetMenu";
 import {
   ForumSetup,
   createDefaultForumDraft,
@@ -78,6 +84,8 @@ type Props = {
   maxHelpers: number;
   scopeKey: string;
   forumDefaults?: SwarmTeam | null;
+  forumPresets?: readonly ForumPreset[] | null;
+  onSaveForumPresets?: (items: readonly ForumPreset[]) => Promise<void>;
   onSaveForum?: (team: SwarmTeam) => Promise<void>;
 };
 type Helper = TeamDraft["helpers"][number];
@@ -393,6 +401,8 @@ function Editor(props: Props & { close: () => void }) {
     initialForum && initialForum.evaluator !== "decision" ? initialForum.evaluator : null,
   );
   const [saveState, setSaveState] = useState<ForumSaveState>("idle");
+  const [presetMode, setPresetMode] = useState<"idle" | "editing" | "saving">("idle");
+  const presetBusy = presetMode === "saving";
   const [saveError, setSaveError] = useState("");
   // A slider drag can cross zero. Keep temporarily hidden assignments until apply.
   const [reserve, setReserve] = useState<readonly Helper[]>([]);
@@ -795,6 +805,7 @@ function Editor(props: Props & { close: () => void }) {
                 aria-pressed={activeTab === value}
                 disabled={
                   saveState === "saving" ||
+                  presetMode !== "idle" ||
                   (value === "compare" && max < 2) ||
                   (value === "swarm" && max < 1)
                 }
@@ -818,30 +829,48 @@ function Editor(props: Props & { close: () => void }) {
             ))}
           </div>
           {isForum && activeForumDraft && forumValidation ? (
-            <ForumSetup
-              draft={activeForumDraft}
-              onChange={updateForum}
-              disabled={disabled}
-              canSave={props.onSaveForum !== undefined}
-              saveState={saveState}
-              saveError={saveError}
-              lastCustomEvaluator={lastCustomEvaluator}
-              onRememberEvaluator={setLastCustomEvaluator}
-              validation={forumValidation}
-              describeModel={(model) => describe(picker, model)}
-              renderModelField={({ value, label, unavailable: missing, onChange }) => (
-                <ModelField
-                  picker={picker}
-                  label={label}
-                  disabled={disabled || saveState === "saving"}
-                  value={value}
-                  change={onChange}
-                  {...(missing
-                    ? { unavailableLabel: gt`${{ model: value.model }} (Unavailable)` }
-                    : {})}
-                />
-              )}
-            />
+            <>
+              <ForumPresetMenu
+                presets={props.forumPresets}
+                modelName={(target) =>
+                  provider(picker, target)?.models.find((model) => model.slug === target.model)
+                    ?.name ?? target.model
+                }
+                onSave={props.onSaveForumPresets}
+                onModeChange={setPresetMode}
+                draft={activeForumDraft}
+                team={forumValidation.team}
+                disabled={disabled || saveState === "saving" || presetBusy}
+                onLoad={(draft) => {
+                  updateForum(draft);
+                  setLastCustomEvaluator(draft.evaluator === "decision" ? null : draft.evaluator);
+                }}
+              />
+              <ForumSetup
+                draft={activeForumDraft}
+                onChange={updateForum}
+                disabled={disabled || presetBusy}
+                canSave={props.onSaveForum !== undefined}
+                saveState={saveState}
+                saveError={saveError}
+                lastCustomEvaluator={lastCustomEvaluator}
+                onRememberEvaluator={setLastCustomEvaluator}
+                validation={forumValidation}
+                describeModel={(model) => describe(picker, model)}
+                renderModelField={({ value, label, unavailable: missing, onChange }) => (
+                  <ModelField
+                    picker={picker}
+                    label={label}
+                    disabled={disabled || saveState === "saving" || presetBusy}
+                    value={value}
+                    change={onChange}
+                    {...(missing
+                      ? { unavailableLabel: gt`${{ model: value.model }} (Unavailable)` }
+                      : {})}
+                  />
+                )}
+              />
+            </>
           ) : (
             <>
               <div className={styles["team-task"]}>
@@ -1273,7 +1302,13 @@ function Editor(props: Props & { close: () => void }) {
             <button
               type="button"
               className={styles["forum-ghost"]}
-              disabled={disabled || !props.onSaveForum || !!forumError || saveState === "saving"}
+              disabled={
+                disabled ||
+                !props.onSaveForum ||
+                !!forumError ||
+                saveState === "saving" ||
+                presetMode !== "idle"
+              }
               aria-busy={saveState === "saving"}
               onClick={() => void saveForumDefault()}
             >
@@ -1288,7 +1323,11 @@ function Editor(props: Props & { close: () => void }) {
               type="button"
               className={styles["team-end"] + " " + styles["team-primary"]}
               disabled={
-                disabled || !!forumError || saveState === "saving" || !forumValidation?.team
+                disabled ||
+                !!forumError ||
+                saveState === "saving" ||
+                presetMode !== "idle" ||
+                !forumValidation?.team
               }
               onClick={() => {
                 if (!forumValidation?.team) return;

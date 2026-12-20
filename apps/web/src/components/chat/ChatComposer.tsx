@@ -5213,8 +5213,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <TeamComposer
                         key={composerDraftTargetKey}
                         forumDefaults={settings.forumDefaults}
+                        forumPresets={settings.forumPresets}
                         {...(canSaveForum
                           ? {
+                              onSaveForumPresets: (forumPresets) =>
+                                new Promise<void>((resolve, reject) => {
+                                  updateEnvironmentSettings(
+                                    { forumPresets },
+                                    {
+                                      onSaved: resolve,
+                                      onFailed: () =>
+                                        reject(new Error(gt`Could not save presets.`)),
+                                    },
+                                  );
+                                }),
                               onSaveForum: (forumDefaults) =>
                                 new Promise<void>((resolve, reject) => {
                                   updateEnvironmentSettings(

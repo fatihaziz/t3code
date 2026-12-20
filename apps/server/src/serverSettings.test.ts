@@ -2668,6 +2668,21 @@ it.effect("persists, atomically replaces, reloads across restart, and clears for
     assert.deepEqual(rawAfterSave.forumDefaults, first);
     assert.deepEqual((yield* reload).forumDefaults, first);
 
+    const preset = {
+      name: "Review",
+      team: { ...first, forum: { ...first.forum, autonomous: false } },
+    };
+    const edited = { name: "Final review", team: replacement };
+    assert.isNull(saved.forumPresets);
+    yield* service.updateSettings({ forumPresets: [preset, edited] });
+    assert.deepEqual((yield* reload).forumPresets, [preset, edited]);
+    yield* service.updateSettings({ forumPresets: [edited] });
+    assert.deepEqual((yield* reload).forumPresets, [edited]);
+    yield* service.updateSettings({ forumPresets: [] });
+    const clearedLibrary = yield* reload;
+    assert.deepEqual(clearedLibrary.forumPresets, []);
+    assert.deepEqual(clearedLibrary.forumDefaults, first);
+
     // Replacing must not leak stale `chair.options` or `evaluator.options` via deepMerge.
     const replaced = yield* service.updateSettings({ forumDefaults: replacement });
     assert.deepEqual(replaced.forumDefaults, replacement);
