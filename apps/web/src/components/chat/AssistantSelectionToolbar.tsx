@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
+  type KeybindingCommand,
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -16,8 +17,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
-import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
+import { createPortal, flushSync } from "react-dom";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -30,9 +36,10 @@ import {
   resolveSelectionToolbarPosition,
   type SelectionPoint,
 } from "~/lib/selectionActions";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
@@ -67,7 +74,6 @@ export function AssistantSelectionToolbar({
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
@@ -76,26 +82,45 @@ export function AssistantSelectionToolbar({
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const toolbar = toolbarRef.current;
-    if (!toolbar || event.isComposing || event.defaultPrevented) return;
-    const citeButton = citeButtonRef.current;
-    if (citeButton && !citeButton.disabled) {
+    if (
+      (!toolbarRef.current && !actionsRef.current?.pending) ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.defaultPrevented ||
+      isCommandPaletteOpen(view) ||
+      (isElementOfAnyWindow(event.target) &&
+        event.target.closest("[data-keybinding-capture], [role=dialog], [role=menu]"))
+    )
+      return;
+    if (!event.repeat) {
       const context = getShortcutContext?.(event.target) ?? {
         editableFocus: isEditableFocused(event.target),
       };
+      const command = resolveShortcutCommand(event, keybindings, {
+        context: { ...context, assistantSelection: true },
+      });
       if (
-        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection" &&
+        (command === "chat.citeSelection" ||
+          command === "chat.askSelectionInSideChat" ||
+          command === "chat.readFromSelection") &&
         // Screen readers can select reply text while focus stays in the composer.
         (!context.editableFocus ||
           (viewport !== null && captureAssistantTextSelection(viewport, view.getSelection())))
       ) {
+        if (actionsRef.current?.pending) flushSync(() => actionsRef.current?.flushPending());
+        const button = toolbarRef.current?.querySelector<HTMLButtonElement>(
+          `[data-selection-command="${command}"]:enabled`,
+        );
+        if (!button) return;
         event.preventDefault();
         event.stopPropagation();
-        citeButton.click();
+        button.click();
         return;
       }
     }
+    const toolbar = toolbarRef.current;
     if (
+      !toolbar ||
       backgroundThread ||
       toolbar.contains(event.target as Node) ||
       event.key !== "Tab" ||
@@ -227,7 +252,7 @@ export function AssistantSelectionToolbar({
       onDismiss: clear,
     });
     actionsRef.current = actions;
-    // Cite belongs to whichever visible timeline owns the selection; Tab stays foreground-only.
+    // Actions belong to whichever visible timeline owns the selection; Tab stays foreground-only.
     if (!hiddenThread) view.document.addEventListener("keydown", handleKeyDown, true);
     view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
@@ -276,6 +301,12 @@ export function AssistantSelectionToolbar({
     dismiss();
   };
   if (!onCite && !onAskInSideChat && !readable) return null;
+  const hint = (command: KeybindingCommand) => {
+    const label = shortcutLabelForCommand(keybindings, command, {
+      context: { assistantSelection: true },
+    });
+    return label ? <Kbd aria-hidden="true">{label}</Kbd> : null;
+  };
   return createPortal(
     <div
       ref={toolbarRef}
@@ -293,12 +324,11 @@ export function AssistantSelectionToolbar({
     >
       {onCite ? (
         <Button
-          ref={citeButtonRef}
           type="button"
           size="sm"
           variant="ghost"
           disabled={tooLong}
-          data-assistant-cite-action={hiddenThread ? undefined : tooLong ? "disabled" : "enabled"}
+          data-selection-command="chat.citeSelection"
           aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
           onClick={cite}
         >
@@ -306,18 +336,34 @@ export function AssistantSelectionToolbar({
           {tooLong
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+          {!tooLong && hint("chat.citeSelection")}
         </Button>
       ) : null}
       {onAskInSideChat ? (
-        <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          data-selection-command="chat.askSelectionInSideChat"
+          disabled={tooLong}
+          onClick={askInSideChat}
+        >
           <MessagesSquareIcon aria-hidden="true" />
           {gt`Ask in side chat`}
+          {!tooLong && hint("chat.askSelectionInSideChat")}
         </Button>
       ) : null}
       {readable ? (
-        <Button type="button" size="sm" variant="ghost" onClick={read}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          data-selection-command="chat.readFromSelection"
+          onClick={read}
+        >
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
+          {hint("chat.readFromSelection")}
         </Button>
       ) : null}
     </div>,

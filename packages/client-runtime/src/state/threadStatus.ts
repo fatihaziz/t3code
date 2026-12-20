@@ -1,4 +1,8 @@
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadConnectionStatus,
+  threadFollowsConnection,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -87,7 +91,12 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (request) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+  // An awaited background task parks the runtime at idle. A quiet runtime alone is not a wait.
+  if (
+    thread.runtime?.status === "waiting" ||
+    (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) ||
+    (thread.runtime?.status === "idle" && threadFollowsConnection(thread))
+  ) {
     return "waiting";
   }
   if (thread.runtime?.status === "preparing") {
@@ -95,12 +104,9 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   }
   if (
     thread.runtime !== null &&
-    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    ["queued", "starting", "running"].includes(thread.runtime.status)
   ) {
     return "working";
-  }
-  if (thread.runtime?.status === "idle") {
-    return "waiting";
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {

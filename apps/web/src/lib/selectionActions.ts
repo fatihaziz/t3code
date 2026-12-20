@@ -105,6 +105,7 @@ export function observeSelectionActions({
   let restorable = false;
   let timer: number | null = null;
   let frame: number | null = null;
+  let pendingPoint: SelectionPoint | null = null;
   let touch = false;
 
   const isActionTarget = (target: EventTarget | null) =>
@@ -132,6 +133,7 @@ export function observeSelectionActions({
   const schedule = (delay: number, point: SelectionPoint | null = null) => {
     restorable = true;
     cancelPending();
+    pendingPoint = point;
     timer = view.setTimeout(() => {
       timer = null;
       frame = view.requestAnimationFrame(() => {
@@ -225,6 +227,11 @@ export function observeSelectionActions({
   return {
     get pending() {
       return timer !== null || frame !== null;
+    },
+    flushPending() {
+      if (timer === null && frame === null) return;
+      cancelPending();
+      onSelection(pendingPoint);
     },
     cancel,
     selectionChanged() {

@@ -119,7 +119,7 @@ it("keeps environment-wide keybindings read-only while a project is selected", a
   }
 });
 
-it("finds a command with no shortcut in search and assigns one", async () => {
+it("finds Cite and preserves its selection context when rebinding it", async () => {
   const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
   await vi.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
@@ -128,13 +128,17 @@ it("finds a command with no shortcut in search and assigns one", async () => {
 
       await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
       await screen
-        .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
+        .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: C" })
         .click();
       await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
       await screen.getByRole("button", { name: "Save" }).click();
       expect(mutate).toHaveBeenLastCalledWith({
         environmentId: "env",
-        input: { command: "chat.citeSelection", key: expect.any(String) },
+        input: expect.objectContaining({
+          command: "chat.citeSelection",
+          key: expect.any(String),
+          when: expect.stringContaining("assistantSelection"),
+        }),
       });
     },
   );

@@ -60,6 +60,9 @@ type WhenToken =
   | { type: "lparen" }
   | { type: "rparen" };
 
+const SELECTION_WHEN =
+  "assistantSelection && !editableFocus && !terminalFocus && !previewFocus && !modelPickerOpen";
+
 export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+b", command: "sidebar.toggle" },
   { key: "f6", command: "workspace.focusNext" },
@@ -147,6 +150,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "mod+alt+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
   { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
+  { key: "c", command: "chat.citeSelection", when: SELECTION_WHEN },
+  { key: "s", command: "chat.askSelectionInSideChat", when: SELECTION_WHEN },
+  { key: "r", command: "chat.readFromSelection", when: SELECTION_WHEN },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },

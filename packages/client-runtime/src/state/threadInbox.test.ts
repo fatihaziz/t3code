@@ -259,6 +259,9 @@ describe("resolveThreadListStatus", () => {
         ...idle,
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
-    ).toBe("waiting");
+    ).toBe("ready");
+    expect(resolveThreadListStatus({ ...idle, runtime: { ...runtime, status: "waiting" } })).toBe(
+      "waiting",
+    );
   });
 });

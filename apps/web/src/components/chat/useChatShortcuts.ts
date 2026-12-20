@@ -235,14 +235,31 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
-      const claimsCiteSelection =
-        (event.view?.document ?? document).querySelector(
-          '[data-assistant-cite-action="enabled"]',
-        ) !== null &&
-        resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
-          "chat.citeSelection";
+      // Window capture precedes the toolbar's document listener, even in the frame
+      // between releasing the mouse and painting the toolbar.
+      const selection = doc.getSelection();
+      const selectionCommand =
+        selection && !selection.isCollapsed
+          ? resolveShortcutCommand(event, keybindings, {
+              context: { ...shortcutContext, assistantSelection: true },
+            })
+          : null;
       if (
-        !claimsCiteSelection &&
+        selectionCommand === "chat.citeSelection" ||
+        selectionCommand === "chat.askSelectionInSideChat" ||
+        selectionCommand === "chat.readFromSelection"
+      ) {
+        const button = doc.querySelector<HTMLButtonElement>(
+          `[data-selection-command="${selectionCommand}"]`,
+        );
+        if (button && !button.disabled) return;
+        if (!doc.querySelector("[data-selection-command]") && selection?.rangeCount) {
+          const start = selection.getRangeAt(0).startContainer;
+          const element = isElementOfAnyWindow(start) ? start : start.parentElement;
+          if (element?.closest("[data-assistant-citation-source]")) return;
+        }
+      }
+      if (
         !shortcutContext.terminalFocus &&
         !shortcutContext.previewFocus &&
         !shortcutContext.modelPickerOpen &&

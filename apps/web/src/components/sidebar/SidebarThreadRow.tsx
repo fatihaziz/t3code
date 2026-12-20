@@ -52,6 +52,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
+  CircleIcon,
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -1360,9 +1361,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  // Outline rows have no timestamp. Only label a quiet row after Done, Woke and requests.
+  const idleLabel =
+    variant === "outline" && !topStatus && status === "ready"
+      ? gt({ context: "thread status" })`Idle`
+      : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? idleLabel),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -2064,6 +2070,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     >
                       <TopStatusIcon icon={topStatus.icon} />
                       {outline ? null : topStatus.label}
+                    </span>
+                  ) : idleLabel ? (
+                    <span
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                      data-thread-status="idle"
+                    >
+                      <CircleIcon aria-hidden className="size-2.5" />
+                      {idleLabel}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">

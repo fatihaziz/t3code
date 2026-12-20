@@ -1,3 +1,4 @@
+import "~/index.css";
 import {
   EnvironmentId,
   MessageId,
@@ -11,7 +12,7 @@ import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   compileResolvedKeybindingsConfig,
@@ -30,6 +31,7 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
+import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 
 const shortcutContext = {
   terminalFocus: false,
@@ -98,6 +100,11 @@ function Chat(props: {
     enabled: !props.disabled,
     keybindings: [
       ...stopBindings,
+      ...DEFAULT_RESOLVED_KEYBINDINGS.filter((binding) =>
+        ["chat.citeSelection", "chat.askSelectionInSideChat", "chat.readFromSelection"].includes(
+          binding.command,
+        ),
+      ),
       ctrl("f", "chat.find"),
       ctrl("m", "modelPicker.toggle", true),
       ctrl("x", "thread.stop", true),
@@ -153,6 +160,69 @@ function Chat(props: {
 
 // router: false because the chat shortcuts and the launcher stand-in never navigate.
 const options = { router: false } as const;
+
+it("routes a reply selection before type-to-focus, including immediately after release", async () => {
+  const composerKeys: string[] = [];
+  const cite = vi.fn(() => true);
+  const ask = vi.fn(() => true);
+  const read = vi.fn();
+  const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+  function Timeline() {
+    const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+    return (
+      <>
+        <Chat composerKeys={composerKeys} />
+        <div ref={setViewport}>
+          <p data-assistant-citation-source="reply">Select these words</p>
+          <AssistantSelectionToolbar
+            viewport={viewport}
+            threadRef={threadRef}
+            isWorking={false}
+            onCite={cite}
+            onAskInSideChat={ask}
+            readFromHere={{ canRead: () => true, read }}
+          />
+        </div>
+      </>
+    );
+  }
+  await using screen = await render(<Timeline />, options);
+  const source = screen.getByText("Select these words").element();
+  const text = source.firstChild!;
+  const select = () => {
+    source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+    window.getSelection()!.setBaseAndExtent(text, 7, text, 12);
+    window.dispatchEvent(new MouseEvent("mouseup"));
+  };
+  const press = (key: string) =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        code: "Key" + key.toUpperCase(),
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  select();
+  expect(press("c")).toBe(false);
+  expect(cite).toHaveBeenCalledWith(expect.objectContaining({ text: "these" }), expect.anything());
+  select();
+  await expect.element(page.getByRole("toolbar", { name: "Selection actions" })).toBeVisible();
+  expect(Array.from(document.querySelectorAll("kbd"), (key) => key.textContent)).toEqual([
+    "C",
+    "S",
+    "R",
+  ]);
+  expect(press("s")).toBe(false);
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({ text: "these" }));
+  select();
+  expect(press("r")).toBe(false);
+  expect(read).toHaveBeenCalledWith("reply", text, 7);
+  expect(window.getSelection()?.isCollapsed).toBe(true);
+  expect(composerKeys).toEqual([]);
+  press("c");
+  expect(composerKeys).toEqual(["c"]);
+});
 
 it("leaves the launcher's letters to the launcher, in either case", async () => {
   const composerKeys: string[] = [];
@@ -347,8 +417,8 @@ it("stops its own thread from a thread pop-out window", async () => {
                   entries={[]}
                   stashShortcutLabel={null}
                   onClose={() => setOpen(false)}
-                  onRestore={() => { }}
-                  onDelete={() => { }}
+                  onRestore={() => {}}
+                  onDelete={() => {}}
                 />
               )}
             </OwnerWindowContext>,
@@ -433,7 +503,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
       } as Partial<ChatComposerHandle> as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
-    closeThreadFind: () => { },
+    closeThreadFind: () => {},
     commands: {
       "rightPanel.toggle": () => void props.ran.push("toggle"),
       "rightPanel.close": () => void props.ran.push("close"),
@@ -579,7 +649,7 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
       request: active ? request : null,
       phase: active ? { _tag: "ready", rowId: "row-1" } : null,
       viewport: null,
-      onManualNavigation: () => { },
+      onManualNavigation: () => {},
     });
     return (
       <>
@@ -621,7 +691,7 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed
         openBranchPicker: () => void props.branchOpens.push("open"),
       } as Partial<BranchToolbarHandle> as BranchToolbarHandle,
     },
-    closeThreadFind: () => { },
+    closeThreadFind: () => {},
     commands: {},
     fallback: () => undefined,
   });
@@ -634,14 +704,14 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed
         query="clamp"
         matchCount={4}
         status={null}
-        onRetry={() => { }}
+        onRetry={() => {}}
         activeIndex={0}
         navigationId={1}
         settled
         focusRequestId={0}
-        onQueryChange={() => { }}
+        onQueryChange={() => {}}
         onStep={(step) => props.steps.push(step)}
-        onClose={() => { }}
+        onClose={() => {}}
       />
     </>
   );

@@ -532,6 +532,12 @@ describe("Working shelf (beta)", () => {
   it("folds away running threads and threads waiting on background work only", () => {
     expect(isSidebarThreadWorking({ ...idle, runtime })).toBe(true);
     expect(isSidebarThreadWorking(waiting)).toBe(true);
+    const quiet = { ...waiting, pendingBackgroundTasks: [] };
+    expect(isSidebarThreadWorking(quiet)).toBe(false);
+    expect(resolveThreadListStatus(quiet)).toBe("ready");
+    const paused = { ...quiet, runtime: { ...runtime, status: "waiting" as const } };
+    expect(resolveThreadListStatus(paused)).toBe("waiting");
+    expect(resolveThreadStatusPill({ thread: paused })?.label).toBe("Waiting");
     expect(isSidebarThreadWorking(idle)).toBe(false);
     expect(isSidebarThreadWorking({ ...idle, runtime, hasPendingApprovals: true })).toBe(false);
     expect(isSidebarThreadWorking({ ...idle, runtime, hasPendingUserInput: true })).toBe(false);
