@@ -271,17 +271,97 @@
   display: block;
   padding: 8px;
 }
+.forum-presets > .team-row {
+  gap: 2px;
+}
+.forum-presets > .team-row + .team-row {
+  border-top: 1px solid var(--edge);
+}
 [data-swarm-panel] .forum-presets button:first-child:not(.team-model) {
   flex: 1;
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
   text-align: start;
-  gap: 2px;
-  padding: 8px;
+  gap: 5px;
+  padding: 9px 8px;
 }
-.forum-presets button:first-child > * {
+.preset-heading,
+.preset-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
   max-width: 100%;
+}
+.preset-models {
+  display: inline-flex;
+  isolation: isolate;
+}
+.preset-avatar {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--secondary);
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    0 0 0 1px var(--card);
+}
+.preset-avatar + .preset-avatar {
+  margin-inline-start: -3px;
+}
+.preset-avatar:first-child {
+  z-index: 1;
+  box-shadow:
+    0 0 0 1.5px var(--ring),
+    0 0 0 3px var(--card);
+}
+.preset-avatar[data-model="gemini-4-neon"] {
+  background: #e2f5ff;
+  --model-accent: #1462ae;
+}
+.preset-avatar[data-model="gemini-helium"] {
+  background: #efe5ff;
+  --model-accent: #7142a8;
+}
+.preset-avatar sup {
+  position: absolute;
+  inset: auto -1px -3px auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  font-size: 8px;
+  font-weight: 700;
+  background: var(--model-accent);
+  color: white;
+  box-shadow: 0 0 0 1px var(--card);
+}
+.preset-summary {
+  gap: 2px 6px;
+}
+.preset-summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.preset-summary > span:first-child {
+  color: var(--foreground);
+}
+.preset-summary > span + span::before {
+  content: "·";
+}
+.preset-summary svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 .forum-presets button:not(:first-child) {
   flex: none;

@@ -188,7 +188,7 @@ const limit = () => page.getByRole("spinbutton", { name: "Discussion limit" });
 function PresetFixture(props: {
   onSave: (items: readonly ForumPreset[]) => Promise<void>;
   onDefault: (team: SwarmTeam) => Promise<void>;
-  onApply: () => void;
+  onApply: (team: SwarmTeam | null) => void;
   initial?: readonly ForumPreset[];
 }) {
   const [presets, setPresets] = useState<readonly ForumPreset[] | null>(props.initial ?? null);
@@ -274,7 +274,7 @@ it("loads three All Hands starter teams without writing the default or starting 
   using _css = styles(true);
   const save = vi.fn(async () => {}),
     onDefault = vi.fn(async () => {}),
-    apply = vi.fn();
+    apply = vi.fn<(team: SwarmTeam | null) => void>();
   await using screen = await render(
     <PresetFixture onSave={save} onDefault={onDefault} onApply={apply} />,
   );
@@ -282,25 +282,46 @@ it("loads three All Hands starter teams without writing the default or starting 
   await screen.getByRole("button", { name: "Configure swarm" }).click();
   await button("All Hands").click();
   await button(/Presets · 3/).click();
+  const quick = button("Load Quick call").element();
+  expect(quick.querySelectorAll("[data-model]")).toHaveLength(2);
+  expect(quick.getAttribute("aria-description")).toContain("Neon ×2 · Helium ×3");
+  expect(button("Load Design review").element().getAttribute("aria-description")).toContain(
+    "Neon ×2 · Astra ×2 · Helium ×3",
+  );
+  const deep = button("Load Deep dive").element();
+  expect(
+    Array.from(deep.querySelectorAll("[data-model]"), (icon) => icon.getAttribute("data-model")),
+  ).toEqual(["gpt-6.3-astra", "gemini-4-neon", "gemini-helium"]);
+  expect(deep.getAttribute("aria-description")).toContain(
+    "Chair: Astra · Astra ×3 · Neon ×3 · Helium ×3",
+  );
+  expect(deep.textContent).toContain("Helium ×3");
   for (const width of [920, 390]) {
     await page.viewport(width, 800);
     await expect.element(button("Load Deep dive")).toBeVisible();
     await page.screenshot({ path: `__screenshots__/presets-${width}.png` });
     const panel = document.querySelector("[data-swarm-panel]")!;
     expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+    expect(deep.scrollWidth).toBeLessThanOrEqual(deep.clientWidth);
+    expect(deep.querySelector("[data-model]")!.getBoundingClientRect().right).toBeLessThan(
+      deep.querySelector("b")!.getBoundingClientRect().left,
+    );
   }
   await button("Load Quick call").click();
   await expect.element(limit()).toHaveValue(8);
+  expect(page.getByRole("textbox", { name: "Member role" }).elements()).toHaveLength(4);
   await expect.element(button("Apply once")).toBeEnabled();
   await button(/Presets · 3/).click();
   await button("Load Design review").click();
   await expect.element(limit()).toHaveValue(16);
+  expect(page.getByRole("textbox", { name: "Member role" }).elements()).toHaveLength(6);
   await expect
     .element(page.getByRole("textbox", { name: "Member role" }).first())
     .toHaveValue("User flow");
   await button(/Presets · 3/).click();
   await button("Load Deep dive").click();
   await expect.element(limit()).toHaveValue(24);
+  expect(page.getByRole("textbox", { name: "Member role" }).elements()).toHaveLength(8);
   expect(button("Chair model").element().textContent).toMatch(/Astra\s*Extra High/);
   expect(apply).not.toHaveBeenCalled();
   await button("Apply once").click();
@@ -312,12 +333,15 @@ it("loads three All Hands starter teams without writing the default or starting 
         evaluator: "decision",
         chair: expect.objectContaining({ model: "gpt-6.3-astra" }),
       }),
-      helpers: [
-        expect.objectContaining({ role: "Architecture" }),
-        expect.objectContaining({ role: "Independent verification" }),
-      ],
     }),
   );
+  const seats = apply.mock.calls[0]?.[0]?.helpers ?? [];
+  expect(new Set(seats.map((seat) => seat.id)).size).toBe(8);
+  expect(new Set(seats.map((seat) => seat.role)).size).toBe(8);
+  expect(new Set(seats.map((seat) => seat.instructions)).size).toBe(8);
+  expect(seats.filter((seat) => seat.target?.model === "gemini-helium")).toHaveLength(3);
+  expect(seats.filter((seat) => seat.target?.model === "gemini-4-neon")).toHaveLength(3);
+  expect(seats.filter((seat) => seat.target?.model === "gpt-6.3-astra")).toHaveLength(2);
   expect(save).not.toHaveBeenCalled();
   expect(onDefault).not.toHaveBeenCalled();
 });
@@ -359,6 +383,10 @@ it("saves, retries, renames, edits and deletes All Hands presets independently",
   await limit().fill("19");
   await button("Update preset").click();
   await expect.element(button("Load Review")).toBeVisible();
+  const edited = button("Load Review").element();
+  expect(edited.querySelectorAll("[data-model]")).toHaveLength(2);
+  expect(edited.getAttribute("aria-description")).toContain("GPT 5.4 ×1 · Helium ×1");
+  expect(edited.textContent).toContain("19 posts");
   expect(save.mock.calls[2]?.[0]).toHaveLength(1);
   expect(save.mock.calls[2]?.[0][0]?.team.forum?.maxPosts).toBe(19);
   expect(save.mock.calls[2]?.[0][0]?.team.helpers[0]?.role).toBe("Researcher");

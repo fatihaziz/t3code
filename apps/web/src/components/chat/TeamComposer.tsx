@@ -832,10 +832,7 @@ function Editor(props: Props & { close: () => void }) {
             <>
               <ForumPresetMenu
                 presets={props.forumPresets}
-                modelName={(target) =>
-                  provider(picker, target)?.models.find((model) => model.slug === target.model)
-                    ?.name ?? target.model
-                }
+                providers={picker.instanceEntries}
                 onSave={props.onSaveForumPresets}
                 onModeChange={setPresetMode}
                 draft={activeForumDraft}
