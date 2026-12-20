@@ -298,9 +298,8 @@
   max-width: 280px;
 }
 .forum-evaluator-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
   flex: 1 1 220px;

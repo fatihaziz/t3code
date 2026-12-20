@@ -47,9 +47,24 @@ it("keeps unavailable All Hands pins, saves separately, and applies exactly once
   using _css = styles();
   const change = vi.fn(),
     save = vi.fn(async () => {});
+  const capabilities = {
+    optionDescriptors: [
+      {
+        id: "reasoningEffort",
+        role: "reasoning",
+        type: "select",
+        label: "Reasoning",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium", isDefault: true },
+          { id: "high", label: "High" },
+        ],
+      },
+    ],
+  } as const;
   const models = [
-    { slug: lead.model, name: "GPT 5.4", isCustom: false, capabilities: null },
-    { slug: "custom/full-slug", name: "Custom", isCustom: false, capabilities: null },
+    { slug: lead.model, name: "GPT 5.4", isCustom: false, capabilities },
+    { slug: "custom/full-slug", name: "Custom", isCustom: false, capabilities },
   ];
   const picker = {
     environmentId: null,
@@ -97,31 +112,61 @@ it("keeps unavailable All Hands pins, saves separately, and applies exactly once
     .getByRole("button", { name: /member model/i })
     .first()
     .click();
-  await page.getByPlaceholder("Search models...").fill("Custom");
+  const search = page.getByPlaceholder("Search models...");
+  await search.fill("Custom");
   await page.screenshot({ path: "__screenshots__/all-hands-picker.png" });
-  await page
-    .getByRole("option", { name: /Custom|full-slug/ })
-    .first()
-    .click();
+  const custom = page.getByRole("option", { name: /Custom|full-slug/ }).first();
+  await custom.hover();
+  await custom.getByRole("button", { name: "Reasoning: High" }).click();
+  await expect.element(search).not.toBeInTheDocument();
   await expect.element(apply).toBeEnabled();
+  await page.getByRole("button", { name: "Chair model" }).click();
+  await search.fill("Custom");
+  await custom.hover();
+  await custom.getByRole("button", { name: "Reasoning: Low" }).click();
+  await expect.element(search).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Custom model", exact: true }).click();
+  await page.getByRole("button", { name: "Evaluator model" }).click();
+  await search.fill("GPT 5.4");
+  const evaluator = page.getByRole("option", { name: /GPT 5.4/ }).first();
+  await evaluator.hover();
+  await evaluator.getByRole("button", { name: "Reasoning: High" }).click();
+  await expect.element(search).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Save as default" }).click();
   await expect.element(page.getByText("Saved as default.")).toBeVisible();
   expect(change).not.toHaveBeenCalled();
+  const pin = (model: string, value: string) => ({
+    instanceId,
+    model,
+    options: [{ id: "reasoningEffort", value }],
+  });
+  const roles = {
+    chair: pin("custom/full-slug", "low"),
+    evaluator: pin(lead.model, "high"),
+  };
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({
-      helpers: [expect.objectContaining({ target: { instanceId, model: "custom/full-slug" } })],
+      helpers: [expect.objectContaining({ target: pin("custom/full-slug", "high") })],
+      forum: expect.objectContaining({ ...roles, maxPosts: 12 }),
     }),
   );
   await page.getByRole("spinbutton", { name: "Discussion limit" }).fill("14");
   for (const width of [920, 390]) {
     await page.viewport(width, 800);
+    const picked = page.getByRole("button", { name: "Evaluator model" });
     await page.screenshot({ path: `__screenshots__/all-hands-setup-${width}.png` });
+    expect(picked.element().textContent).toContain("High");
+    expect(picked.element().textContent).toContain("5.4");
+    expect(picked.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   }
   await apply.click();
   expect(save).toHaveBeenCalledTimes(1);
   expect(change).toHaveBeenCalledWith(
-    expect.objectContaining({ mode: "forum", forum: expect.objectContaining({ maxPosts: 14 }) }),
+    expect.objectContaining({
+      mode: "forum",
+      forum: expect.objectContaining({ ...roles, maxPosts: 14 }),
+    }),
   );
 });
 
