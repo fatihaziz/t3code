@@ -48,6 +48,21 @@ Reuse `components/ui` buttons, dialogs and tooltips. Keep native range keyboard
 behavior for replay. Worker nodes open the same timeline as Lineage entries.
 Use the existing translation layer for visible labels in every shipped locale.
 
+### Sidebar profiles
+
+Keep the switcher on one line above the footer. Show the selected name on
+its chip, a colored initial for other profiles and a fixed add button. Scroll
+the chips, not the page. Keep the grid control for All projects. A status dot
+summarizes an inactive profile; its tooltip names each activity and count.
+Show project paths and environments together in the editor. A profile swipe
+can move the list, never the conversation. Keep the name cue without motion
+when the user prefers reduced motion.
+
+Keep name, color and membership in the profile dialog. Reuse Settings →
+Appearance for each profile's look. Select existing themes and their
+backgrounds there, not in a second editor. All projects uses the device
+defaults.
+
 ### Thread status
 
 Keep the conversation centered. Group the machine, branch, signed changes,

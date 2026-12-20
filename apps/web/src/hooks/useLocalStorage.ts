@@ -185,8 +185,9 @@ export function writeLocalStorageValue<T, E>(
   initialValue: T,
   schema: Schema.Codec<T, E>,
   options?: { readonly keepRejected?: boolean },
-): void {
+): boolean {
   const hadUnsaved = unsavedValues.has(key);
+  let saved = true;
   try {
     let valueToStore: T;
     if (typeof value === "function") {
@@ -217,13 +218,15 @@ export function writeLocalStorageValue<T, E>(
   } catch (error) {
     console.error("[LOCALSTORAGE] Could not update stored value.", error);
     // Subscribers re-read only when the value this tab sees changed.
-    if (!hadUnsaved && !unsavedValues.has(key)) return;
+    if (!hadUnsaved && !unsavedValues.has(key)) return false;
+    saved = false;
   }
   try {
     dispatchLocalStorageChange(key);
   } catch (error) {
     console.error("[LOCALSTORAGE] Could not update stored value.", error);
   }
+  return saved;
 }
 
 export function useLocalStorage<T, E>(

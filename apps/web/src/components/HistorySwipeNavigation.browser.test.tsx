@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { attachProfileSwipe } from "./sidebar/profileSwipe";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
@@ -13,6 +14,69 @@ function swipe(target: Element, deltaX: number) {
 }
 
 describe("HistorySwipeNavigation", () => {
+  it.each([false, true])(
+    "reserves only intentional sidebar swipes, reduced motion: %s",
+    async (reduced) => {
+      navigateHistory.mockReset();
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      await using screen = await render(<HistorySwipeNavigation />);
+      const sidebar = screen.container.appendChild(document.createElement("div"));
+      const content = sidebar.appendChild(document.createElement("div"));
+      content.dataset.slot = "sidebar-content";
+      const original = window.matchMedia.bind(window);
+      using _motion = vi
+        .spyOn(window, "matchMedia")
+        .mockImplementation((query) =>
+          original(
+            query.includes("prefers-reduced-motion") ? (reduced ? "all" : "not all") : query,
+          ),
+        );
+      using animation = vi.spyOn(content, "animate");
+      const select = vi.fn((step: number) => (step > 0 ? "Work" : "All projects"));
+      const announce = vi.fn();
+      using stack = new DisposableStack();
+      const detach = attachProfileSwipe(sidebar, select, announce);
+      stack.defer(detach);
+      let time = 0;
+      function wheel(deltaX: number, deltaY = 0, options: WheelEventInit = {}) {
+        const event = new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaX,
+          deltaY,
+          ...options,
+        });
+        Object.defineProperty(event, "timeStamp", { value: time });
+        content.dispatchEvent(event);
+        return event.defaultPrevented;
+      }
+      expect(wheel(8, 48)).toBe(false);
+      expect(wheel(100)).toBe(false);
+      time += 300;
+      expect(wheel(-140, 0, { ctrlKey: true })).toBe(false);
+      time += 300;
+      expect(wheel(95, 0, { shiftKey: true })).toBe(false);
+      time += 300;
+      sidebar.style.cssText = "width: 80px; overflow-x: auto";
+      content.style.cssText = "height: 20px; width: 300px";
+      expect(sidebar.scrollWidth).toBeGreaterThan(sidebar.clientWidth);
+      expect(wheel(120)).toBe(false);
+      expect(select).not.toHaveBeenCalled();
+      content.style.width = "40px";
+      time += 300;
+      expect(wheel(35)).toBe(true);
+      expect(wheel(40)).toBe(true);
+      wheel(120);
+      expect(announce).toHaveBeenCalledWith("Work");
+      time += 300;
+      wheel(-135);
+      expect(select.mock.calls).toEqual([[1], [-1]]);
+      expect(announce).toHaveBeenLastCalledWith("All projects");
+      expect(animation).toHaveBeenCalledTimes(reduced ? 0 : 2);
+      expect(navigateHistory).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ["scrolling left inside a shadow-root scroller keeps the thread", "shadow", 100, -130, false],
     ["scrolling right inside a shadow-root scroller keeps the thread", "shadow", 100, 130, false],

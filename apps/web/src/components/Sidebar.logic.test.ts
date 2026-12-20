@@ -37,7 +37,12 @@ import {
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopedProjectKey,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
@@ -52,6 +57,8 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
+import { indexProfileProjects, profileBadges, profilePriority } from "./sidebar/threadActivity";
+import { adjacentProfileId, changeSidebarProfiles, type SidebarProfiles } from "../sidebarProfiles";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -104,6 +111,131 @@ function makeLatestRun(overrides?: {
       overrides?.completedAt !== undefined ? overrides.completedAt : "2026-03-09T10:05:00.000Z",
   };
 }
+
+describe("sidebar profiles", () => {
+  const project = scopeProjectRef(localEnvironmentId, ProjectId.make("web"));
+  const remote = scopeProjectRef(EnvironmentId.make("studio"), project.projectId);
+  const work = { id: "work", name: "Work", color: "red", projects: [project] } as const;
+  const shared = { ...work, id: "shared", projects: [project, remote] };
+  const state: SidebarProfiles = { profiles: [work, shared], activeId: null };
+  const before = "2026-03-09T10:00:00.000Z";
+  const now = "2026-03-09T10:20:00.000Z";
+  const base = makeThreadFixture({ ...project, lastVisitedAt: before });
+  const done = { ...base, latestRun: makeLatestRun() };
+  const rows = {
+    attention: { ...base, hasPendingApprovals: true, remoteWorking: true },
+    failed: { ...done, latestRun: { ...makeLatestRun(), status: "failed" as const } },
+    done,
+    working: { ...base, remoteWorking: true },
+  };
+  const input = {
+    index: indexProfileProjects(state, new Set([project, remote].map(scopedProjectKey))),
+    now,
+    delegatedUnderParent: new Set<string>(),
+    lastVisited: {},
+  };
+
+  it("selects through All in both directions, retaining disconnected members on edit", () => {
+    const selected = changeSidebarProfiles(state, {
+      type: "select",
+      id: adjacentProfileId(state, -1),
+    });
+    expect(selected.activeId).toBe("shared");
+    expect(adjacentProfileId(selected, 1)).toBeNull();
+    expect(adjacentProfileId(selected, -1)).toBe("work");
+    const edited = changeSidebarProfiles(selected, {
+      type: "edit",
+      profile: { ...shared, name: "Both" },
+    });
+    expect(edited.profiles[1]?.projects).toEqual([project, remote]);
+    const remaining = changeSidebarProfiles(edited, { type: "delete", id: "work" });
+    expect(remaining.activeId).toBe("shared");
+    expect(changeSidebarProfiles(remaining, { type: "delete", id: "shared" })).toEqual({
+      activeId: null,
+      profiles: [],
+    });
+  });
+
+  it("counts each visible row once and picks the same priority for all 65 ordered subsets", () => {
+    const priority = ["attention", "failed", "done", "working"] as const;
+    let cases = 0;
+    function check(order: readonly (keyof typeof rows)[]) {
+      cases++;
+      const threads = order.map((key) => ({ ...rows[key], id: ThreadId.make(key) }));
+      const counts = profileBadges({ ...input, threads }).get("work");
+      expect(profilePriority.find((key) => counts?.[key])).toBe(
+        priority.find((key) => order.includes(key)),
+      );
+      for (const key of priority) expect(counts?.[key] ?? 0).toBe(Number(order.includes(key)));
+      for (const key of priority) if (!order.includes(key)) check([...order, key]);
+    }
+    check([]);
+    expect(cases).toBe(65);
+  });
+
+  it("ignores quiet, waiting, seen, archived, delegated, snoozed and excluded rows", () => {
+    const runtime = {
+      status: "idle" as const,
+      providerInstanceId: base.providerInstanceId,
+      providerName: "Codex",
+      activeRunId: null,
+      lastError: null,
+      updatedAt: now,
+    };
+    const threads = [
+      { ...base, runtime },
+      { ...base, runtime: { ...runtime, status: "running" as const }, blockedOnThreadWait: true },
+      { ...done, source: { ...done.source, latestRunQuiet: true } },
+      { ...rows.failed, lastVisitedAt: now },
+      { ...rows.attention, archivedAt: now },
+      {
+        ...rows.working,
+        lineage: {
+          ...base.lineage,
+          parentThreadId: ThreadId.make("parent"),
+          relationshipToParent: "subagent" as const,
+        },
+      },
+      { ...rows.working, snoozedAt: before, snoozedUntil: "2026-03-10T00:00:00Z" },
+      { ...rows.attention, ...remote },
+    ];
+    expect(
+      profileBadges({
+        ...input,
+        threads,
+        index: indexProfileProjects(state, new Set([scopedProjectKey(project)])),
+      }).size,
+    ).toBe(0);
+  });
+
+  it("honors environment-specific local visits only when the server has no watermark", () => {
+    const lastVisited = {
+      [scopedThreadKey(scopeThreadRef(project.environmentId, done.id))]: now,
+      [scopedThreadKey(scopeThreadRef(remote.environmentId, done.id))]: before,
+    };
+    const { lastVisitedAt: _serverVisit, ...legacy } = done;
+    const threads = [legacy, { ...legacy, ...remote }];
+    const badges = profileBadges({ ...input, threads, lastVisited });
+    expect(badges.has("work")).toBe(false);
+    expect(badges.get("shared")?.done).toBe(1);
+    expect(profileBadges({ ...input, threads: [done], lastVisited }).get("work")?.done).toBe(1);
+  });
+
+  it("hides a handoff source only where its continuation is visible", () => {
+    const continuation = { ...rows.working, ...remote };
+    const handoff = {
+      state: "departed" as const,
+      environmentId: remote.environmentId,
+      threadId: continuation.id,
+      handoffId: "handoff-1",
+      label: "Studio",
+    };
+    const threads = [{ ...rows.attention, handoff }, continuation];
+    const badges = profileBadges({ ...input, threads });
+    expect(badges.get("work")?.attention).toBe(1);
+    expect(badges.get("shared")).toMatchObject({ attention: 0, working: 1 });
+  });
+});
 
 describe("withoutRemovedCheckout", () => {
   const worktree = { branch: "t3/task", worktreePath: "/worktrees/task" };

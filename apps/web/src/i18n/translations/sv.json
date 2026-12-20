@@ -8946,6 +8946,8 @@
   "5e80a98bcdfca4b7": "Öppna WSL-mapp",
   "5e863511e8af63b1": "iPhone och iPad",
   "5e8bbccb58ddd7fe": "Chatt: citera markering",
+  "4ac28119b33dd6eb": "Chatt: Fråga i sidchatten",
+  "c5f0891af178674d": "Chatt: Läs härifrån",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -16632,6 +16634,13 @@
     "länk"
   ],
   "ade891d044b9530c": "Till i morgon",
+  "6f39d95a6c0b8a1a": "Sidofältsprofiler",
+  "a132f783b3f42c9d": "Redigera profil",
+  "ccd2fb735391e4c4": "Ta bort profilen?",
+  "263f929366fe7d30": "Projekt och trådar tas inte bort.",
+  "aba29e77e52bca46": "Ta bort",
+  "3a16e63273d7d383": "Projekt",
+  "65e568c7617ad4b5": "Inga projekt hittades",
   "ade9e61c4ba82bd0": "Projekt",
   "ade9e9a774a9731d": [
     [
@@ -17567,6 +17576,7 @@
   "b6475c221b0fa725": "Ändra accentfärg",
   "b64bad46b0393fcc": "läs körningen",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
+  "c30fb4f0a65cceb1": "Redigera profil",
   "b657e8b493467eb8": ["Återansluter till ", ["environment"]],
   "b65827a0bb2842d9": "behöver uppdateras manuellt",
   "b665a3402d3b6132": "Uppdatera pull requests",
@@ -23896,6 +23906,7 @@
   "f91296e641fed934": "Öppna inloggningssidan",
   "f91a794e86e68a9f": ["och ", ["count"], " till"],
   "f923e3ed6cf7fd31": "Snooza tråd",
+  "6a77d9517e0a9989": "Inaktiv",
   "f92d9132f7b85d1a": "Läser in steg…",
   "f932a5c20cca3fa7": "Logga in nedan för bästa upplevelse",
   "f9365a94ba556723": [

@@ -22,6 +22,7 @@ import {
   prepareModelPreferencesPatch,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { readActiveSidebarProfile, updateSidebarProfiles } from "../sidebarProfiles";
 
 beforeEach(() => {
   persistenceMocks.getClientSettings.mockReset().mockResolvedValue(null);
@@ -113,6 +114,34 @@ describe("client settings hydration", () => {
 });
 
 describe("persistClientSettingsPatch", () => {
+  it("saves Appearance on the selected profile without leaking it into unrelated device writes", async () => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const profile = { id: "work", name: "Work", color: "blue", projects: [] } as const;
+    updateSidebarProfiles({ type: "create", profile });
+    try {
+      await persistClientSettingsPatch({ glassOpacity: 45, appearanceContrast: 145 });
+      expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
+      await persistClientSettingsPatch({ chatWidth: "wide", timestampFormat: "12-hour" });
+      const device = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" };
+      expect(persistenceMocks.setClientSettings).toHaveBeenCalledExactlyOnceWith(device);
+      updateSidebarProfiles({ type: "edit", profile: { ...profile, name: "Studio" } });
+      expect(getClientSettings()).toEqual({
+        ...device,
+        glassOpacity: 45,
+        appearanceContrast: 145,
+        chatWidth: "wide",
+      });
+      updateSidebarProfiles({ type: "select", id: null });
+      expect(getClientSettings()).toEqual(device);
+      updateSidebarProfiles({ type: "select", id: profile.id });
+      expect(readActiveSidebarProfile()?.name).toBe("Studio");
+      expect(getClientSettings().glassOpacity).toBe(45);
+    } finally {
+      updateSidebarProfiles({ type: "delete", id: profile.id });
+    }
+    expect(getClientSettings()).toEqual({ ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" });
+  });
+
   it("waits for settings writes in request order", async () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     let finishFirst!: () => void;

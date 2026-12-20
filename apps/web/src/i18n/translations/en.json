@@ -8904,6 +8904,8 @@
   "5e80a98bcdfca4b7": "Open WSL folder",
   "5e863511e8af63b1": "iPhone and iPad",
   "5e8bbccb58ddd7fe": "Chat: Cite Selection",
+  "4ac28119b33dd6eb": "Chat: Ask in Side Chat",
+  "c5f0891af178674d": "Chat: Read from Here",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -16563,6 +16565,13 @@
     " link"
   ],
   "ade891d044b9530c": "Until tomorrow",
+  "6f39d95a6c0b8a1a": "Sidebar profiles",
+  "a132f783b3f42c9d": "Edit profile",
+  "ccd2fb735391e4c4": "Delete profile?",
+  "263f929366fe7d30": "Projects and threads will not be deleted.",
+  "aba29e77e52bca46": "Delete",
+  "3a16e63273d7d383": "Projects",
+  "65e568c7617ad4b5": "No projects found",
   "ade9e61c4ba82bd0": "Project",
   "ade9e9a774a9731d": [
     [
@@ -17475,6 +17484,7 @@
   "b6475c221b0fa725": "Change accent color",
   "b64bad46b0393fcc": "read the run",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "c30fb4f0a65cceb1": "Edit profile",
   "b657e8b493467eb8": ["Reconnecting to ", ["environment"]],
   "b65827a0bb2842d9": "needs a manual update",
   "b665a3402d3b6132": "Refresh pull requests",
@@ -23758,6 +23768,7 @@
   "f91296e641fed934": "Open sign-in page",
   "f91a794e86e68a9f": ["and ", ["count"], " more"],
   "f923e3ed6cf7fd31": "Snooze thread",
+  "6a77d9517e0a9989": "Idle",
   "f92d9132f7b85d1a": "Loading steps…",
   "f932a5c20cca3fa7": "Sign in below for the best experience",
   "f9365a94ba556723": [

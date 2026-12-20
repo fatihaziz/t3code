@@ -467,3 +467,52 @@ Every proof in this section is **bounded** and exercises the real production Eff
   At both `390px` and `920px` viewports with worst-case payloads and `trailingDock` radio pill mounted, the collapsed bar uses one `flex-nowrap` hairline row (`height <= 36px`, `scrollWidth <= clientWidth`), and the expanded drawer scrolls vertically (`overflow-y-auto`) without horizontal overflow.
 - **Enforcement**: `apps/web/src/components/chat/ThreadDetailsWorkflow.tsx`, `apps/web/src/components/chat/KyotoRainRadio.tsx`.
 - **Verified**: `apps/web/src/components/chat/ThreadWorkflowStatusBar.compact.browser.test.tsx` (5/5, real `KyotoRainRadioMiniPlayer` at `390px`/`920px` dark & light).
+
+## Domain K: Sidebar profiles
+
+### INV-SP1: A profile is a local view, not an access boundary
+
+Membership is a set of (environment, project) pairs. Intersect it with the
+available checkouts before grouping by repository. An empty intersection
+means no matches, including drafts, settled pages and message search. Only
+All projects with no other filter permits an unrestricted list. Retain
+unavailable references when editing. Filtering or deleting a profile must
+not issue a thread command, change the route or modify the project or draft.
+
+Enforced by `sidebarProfiles.ts`, `useSidebarProjectGroups.ts` and `Sidebar.tsx`.
+Checked by `Sidebar.browser.test.tsx`, `Sidebar.search.browser.test.tsx`,
+`chatRouteCommands.test.ts` and `sidebar-profile-keeps-current-thread.e2e.ts`.
+
+### INV-SP2: Attention belongs to the visible row
+
+Count each eligible row at most once per inactive profile, independent of
+iteration order. Needs you outranks failure, then done, then working.
+Quiet, waiting and still-snoozed rows do not imply work. Honor server visit
+watermarks before environment-qualified local fallbacks. Only hide a handoff
+source when the same scope includes the continuation.
+
+Enforced by `sidebar/threadActivity.ts`. Checked by `Sidebar.logic.test.ts`
+over every ordered subset of the four signals and scoped visibility cases.
+
+### INV-SP3: One gesture, one owner
+
+An intentional horizontal gesture in a sidebar with profiles changes the
+selection at most once. It must not navigate browser history. Leave vertical
+scrolling, nested horizontal scrollers and modified wheel events alone.
+Reduced motion suppresses the slide, not the name cue.
+
+Enforced by `sidebar/profileSwipe.ts` and `HistorySwipeNavigation.tsx`.
+Checked by `HistorySwipeNavigation.browser.test.tsx` and the web scenario.
+
+### INV-SP4: Profile appearance never replaces device settings
+
+The existing Appearance controls write theme selection, mode, light/dark
+pairings and interface overrides to the active profile. Unset choices
+inherit device preferences. Theme definitions and background assets stay
+in T3's library. Renaming a profile keeps its choices; switching to All
+projects restores the device view. Unrelated saves use the unmodified
+device snapshot, not the profile's rendered values.
+
+Enforced by `sidebarProfiles.ts`, `useTheme.ts` and `useSettings.ts`.
+Checked by `useSettings.test.ts` and the web scenario with a published
+theme, its background image and a glass opacity change.

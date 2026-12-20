@@ -6,6 +6,7 @@ import * as commandPalette from "../commandPaletteBus";
 import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
+import * as profiles from "../sidebarProfiles";
 import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
@@ -123,6 +124,21 @@ describe("new thread commands", () => {
     expect(handleNewThread).toHaveBeenLastCalledWith({
       environmentId: "studio",
       projectId: "remote",
+    });
+
+    useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [] });
+    _projects.mockReturnValue([project("remote"), remote]);
+    using _profile = vi.spyOn(profiles, "readActiveSidebarProfile").mockReturnValue({
+      id: "work",
+      name: "Work",
+      color: "violet",
+      projects: [{ environmentId: remote.environmentId, projectId: remote.id }],
+    });
+    handleNewThread.mockClear();
+    start();
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith({
+      environmentId: remote.environmentId,
+      projectId: remote.id,
     });
   });
 });

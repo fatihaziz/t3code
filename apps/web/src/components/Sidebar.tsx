@@ -66,6 +66,7 @@ import {
 import {
   parseScopedThreadKey,
   scopeProjectRef,
+  scopedProjectKey,
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
@@ -78,7 +79,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, LayoutGridIcon, PencilIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -115,14 +116,23 @@ import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
+import { SidebarProfileBar, SidebarProfileEditor } from "./sidebar/SidebarProfileBar";
+import {
+  updateSidebarProfiles,
+  useSidebarProfiles,
+  type ProfileAction,
+  type SidebarProfile,
+} from "../sidebarProfiles";
 import {
   buildProjectGroups,
+  isSubfolderOfRepositoryGroup,
   memberIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
+  filterSidebarProjectScopeKeysByEnvironment,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
   getSidebarProjectSettingsKey,
@@ -919,12 +929,15 @@ function isOptimisticDropReleased(input: {
 }
 
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
-function useSidebarLookups() {
+function useSidebarLookups(
+  excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  profile: SidebarProfile | null,
+) {
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const projectGroups = useSidebarProjectGroups();
+  const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds, profile);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentLabelById = new Map(
@@ -935,8 +948,14 @@ function useSidebarLookups() {
   );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
-      group.memberProjectRefs.map(
-        (project) => [`${project.environmentId}:${project.projectId}`, group.displayName] as const,
+      group.memberProjects.map(
+        (project) =>
+          [
+            `${project.environmentId}:${project.id}`,
+            isSubfolderOfRepositoryGroup(group.projectKey, project)
+              ? project.title
+              : group.displayName,
+          ] as const,
       ),
     ),
   );
@@ -1018,6 +1037,14 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
+  const profiles = useSidebarProfiles();
+  const [editingProfile, setEditingProfile] = useState<SidebarProfile | "new" | null>(null);
+  const excludedEnvironmentIds = new Set(
+    useUiStateStore((store) => store.sidebarExcludedEnvironmentIds),
+  );
+  const setExcludedEnvironmentIds = useUiStateStore(
+    (store) => store.setSidebarExcludedEnvironmentIds,
+  );
   const {
     projects,
     serverConfigs,
@@ -1027,11 +1054,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
-  } = useSidebarLookups();
+  } = useSidebarLookups(excludedEnvironmentIds, profiles.active);
   const environments = useEnvironmentIdentities();
-  const [excludedEnvironmentIds, setExcludedEnvironmentIds] = useState<ReadonlySet<EnvironmentId>>(
-    () => new Set(),
-  );
+  const restricted = profiles.active !== null || excludedEnvironmentIds.size > 0;
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -1214,6 +1239,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   });
+  const changeProfile = useStableCallback((action: ProfileAction) => {
+    if (
+      action.type === "select" ||
+      action.type === "create" ||
+      (action.type === "delete" ? action.id : action.profile.id) === profiles.activeId
+    ) {
+      setProjectScopeKeys([]);
+    }
+    updateSidebarProfiles(action);
+    setEditingProfile(null);
+  });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
@@ -1277,7 +1313,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : undefined,
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
-  const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
   const toggleProjectScopeKey = useStableCallback((key: string) =>
     setProjectScopeKeys(
       projectScopeKeys.includes(key)
@@ -1306,8 +1341,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
+  const listedGroups = scopedProjectGroups.length > 0 ? scopedProjectGroups : projectGroups;
+  const scopedProjectRefs =
+    restricted || scopedProjectGroups.length > 0
+      ? listedGroups.flatMap((project) => project.memberProjectRefs)
+      : [];
+  // A restricted list with zero matches must not fall back to an unrestricted search or draft list.
+  const scopedProjectKeys = restricted
+    ? new Set(scopedProjectRefs.map(scopedProjectKey))
+    : revealWidensScope
+      ? null
+      : chosenScopeProjectKeys;
+  const projectScopeKey =
+    scopedProjectKeys === null ? null : JSON.stringify([...scopedProjectKeys]);
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1318,7 +1364,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
+    ...(scopedProjectKeys === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
@@ -1480,7 +1526,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      profiles.active === null &&
+      (scopedProjectGroups.length > 0 || (group.pinned && !group.archived)),
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -3669,7 +3716,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      scopedProjectGroups:
+        restricted && scopeGroups.length === 1
+          ? scopeGroups
+          : boringSidebarEnabled
+            ? []
+            : scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {
@@ -3679,7 +3731,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (
       shouldCreateNewThreadInCurrentProject(
-        event?.shiftKey ?? false,
+        restricted || (event?.shiftKey ?? false),
         scopeGroups.length,
         projectGroups.length,
       )
@@ -3702,7 +3754,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
-    (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
+    (shouldCreateNewThreadInCurrentProject(restricted, scopeGroups.length, projectGroups.length)
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
@@ -3724,12 +3776,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
+              hasProjects={projects.length > 0 || excludedEnvironmentIds.size > 0}
               projectScope={
                 <SidebarProjectScopeMenu
                   environments={environments}
                   excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={setExcludedEnvironmentIds}
+                  onChangeEnvironmentFilter={(ids) => {
+                    setExcludedEnvironmentIds(ids);
+                    setProjectScopeKeys(
+                      filterSidebarProjectScopeKeysByEnvironment({
+                        groups: projectGroups,
+                        settings: projectGroupingSettings,
+                        environmentIds: environments.map((env) => env.environmentId),
+                        excludedEnvironmentIds: ids,
+                        keys: persistedProjectScopeKeys,
+                      }),
+                    );
+                  }}
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}
@@ -3744,12 +3807,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
+              newThreadDisabled={projects.length === 0 || (restricted && scopeGroups.length === 0)}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
                 !shouldCreateNewThreadInCurrentProject(
-                  false,
+                  restricted,
                   scopeGroups.length,
                   projectGroups.length,
                 )
@@ -3859,7 +3922,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
+              {profiles.active !== null && scopedProjectGroups.length === 0 ? (
+                <>
+                  <span className="text-muted-foreground">{gt`No threads in ${{ project: profiles.active.name }} yet`}</span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-sidebar-foreground hover:bg-sidebar-row-hover"
+                    onClick={() => setEditingProfile(profiles.active)}
+                  >
+                    <PencilIcon className="size-3" />
+                    <T>Edit profile</T>
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 text-sidebar-foreground hover:underline"
+                    onClick={() => changeProfile({ type: "select", id: null })}
+                  >
+                    <LayoutGridIcon className="size-3" />
+                    <T>Show all projects</T>
+                  </button>
+                </>
+              ) : projects.length === 0 ? (
                 <>
                   <span>
                     <T>No projects yet</T>
@@ -4412,6 +4495,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <SidebarProfileBar
+        state={profiles}
+        projects={projects}
+        excludedEnvironmentIds={excludedEnvironmentIds}
+        threads={listedThreads}
+        delegatedUnderParent={delegatedUnderParent}
+        now={snoozeNow}
+        onChange={changeProfile}
+        onEdit={setEditingProfile}
+      />
+      {editingProfile !== null && (
+        <SidebarProfileEditor
+          profile={editingProfile === "new" ? null : editingProfile}
+          projects={projects}
+          environments={environmentLabelById}
+          onChange={changeProfile}
+          onClose={() => setEditingProfile(null)}
+        />
+      )}
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );

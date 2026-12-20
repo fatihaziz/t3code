@@ -9019,6 +9019,8 @@
   "5e80a98bcdfca4b7": "WSL-Ordner öffnen",
   "5e863511e8af63b1": "iPhone und iPad",
   "5e8bbccb58ddd7fe": "Chat: Auswahl zitieren",
+  "4ac28119b33dd6eb": "Chat: Im Nebenchat fragen",
+  "c5f0891af178674d": "Chat: Ab hier vorlesen",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -16786,6 +16788,13 @@
     "-Link kopieren"
   ],
   "ade891d044b9530c": "Bis morgen",
+  "6f39d95a6c0b8a1a": "Seitenleistenprofile",
+  "a132f783b3f42c9d": "Profil bearbeiten",
+  "ccd2fb735391e4c4": "Profil löschen?",
+  "263f929366fe7d30": "Projekte und Threads werden nicht gelöscht.",
+  "aba29e77e52bca46": "Löschen",
+  "3a16e63273d7d383": "Projekte",
+  "65e568c7617ad4b5": "Keine Projekte gefunden",
   "ade9e61c4ba82bd0": "Projekt",
   "ade9e9a774a9731d": [
     [
@@ -17729,6 +17738,7 @@
   "b6475c221b0fa725": "Akzentfarbe ändern",
   "b64bad46b0393fcc": "Lauf lesen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
+  "c30fb4f0a65cceb1": "Profil bearbeiten",
   "b657e8b493467eb8": ["Verbindung zu ", ["environment"], " wird wiederhergestellt"],
   "b65827a0bb2842d9": "erfordert manuelles Update",
   "b665a3402d3b6132": "Pull Requests aktualisieren",
@@ -24121,6 +24131,7 @@
   "f91296e641fed934": "Anmeldeseite öffnen",
   "f91a794e86e68a9f": ["und ", ["count"], " weitere"],
   "f923e3ed6cf7fd31": "Thread zurückstellen",
+  "6a77d9517e0a9989": "Inaktiv",
   "f92d9132f7b85d1a": "Schritte werden geladen…",
   "f932a5c20cca3fa7": "Melde dich unten an, um T3 Code optimal zu nutzen",
   "f9365a94ba556723": [

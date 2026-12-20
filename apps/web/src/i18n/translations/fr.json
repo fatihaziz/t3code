@@ -9049,6 +9049,8 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "5e863511e8af63b1": "iPhone et iPad",
   "5e8bbccb58ddd7fe": "Discussion : citer la sélection",
+  "4ac28119b33dd6eb": "Chat : demander dans le chat latéral",
+  "c5f0891af178674d": "Chat : lire à partir d’ici",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -16841,6 +16843,13 @@
     ]
   ],
   "ade891d044b9530c": "Jusqu’à demain",
+  "6f39d95a6c0b8a1a": "Profils de la barre latérale",
+  "a132f783b3f42c9d": "Modifier le profil",
+  "ccd2fb735391e4c4": "Supprimer le profil ?",
+  "263f929366fe7d30": "Les projets et les fils de discussion seront conservés.",
+  "aba29e77e52bca46": "Supprimer",
+  "3a16e63273d7d383": "Projets",
+  "65e568c7617ad4b5": "Aucun projet trouvé",
   "ade9e61c4ba82bd0": "Projet",
   "ade9e9a774a9731d": [
     [
@@ -17781,6 +17790,7 @@
   "b6475c221b0fa725": "Changer la couleur d’accent",
   "b64bad46b0393fcc": "lire l'exécution",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
+  "c30fb4f0a65cceb1": "Modifier le profil",
   "b657e8b493467eb8": ["Reconnexion à ", ["environment"]],
   "b65827a0bb2842d9": "nécessite une mise à jour manuelle",
   "b665a3402d3b6132": "Actualiser les pull requests",
@@ -24187,6 +24197,7 @@
   "f91296e641fed934": "Ouvrir la page de connexion",
   "f91a794e86e68a9f": ["et ", ["count"], " de plus"],
   "f923e3ed6cf7fd31": "Reporter le fil",
+  "6a77d9517e0a9989": "Inactif",
   "f92d9132f7b85d1a": "Chargement des étapes…",
   "f932a5c20cca3fa7": "Connectez-vous ci-dessous pour une expérience optimale",
   "f9365a94ba556723": [

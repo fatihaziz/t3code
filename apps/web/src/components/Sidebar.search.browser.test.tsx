@@ -11,7 +11,9 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
+import { updateSidebarProfiles } from "~/sidebarProfiles";
 import {
+  dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -72,6 +74,27 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
     clearSearch: screen.getByRole("button", { name: "Clear thread search" }),
   };
 }
+
+it("re-scopes a live search without visiting, sending or changing the open route", async () => {
+  using stack = new DisposableStack();
+  const { app, search, results, router } = await openSearchApp();
+  await using _app = app;
+  const route = router.state.location.pathname;
+  await userEvent.fill(search, "search-");
+  await expect.element(results.getByRole("option")).toHaveLength(2);
+  const commands = [...dispatchedCommands()];
+  const profile = { id: "empty", name: "Personal", color: "blue", projects: [] } as const;
+  stack.defer(() => updateSidebarProfiles({ type: "delete", id: profile.id }));
+  updateSidebarProfiles({ type: "create", profile });
+  await expect
+    .element(page.getByRole("button", { name: "Personal", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(results.getByRole("option")).toHaveLength(0);
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  await expect.element(results.getByRole("option")).toHaveLength(2);
+  expect(router.state.location.pathname).toBe(route);
+  expect(dispatchedCommands()).toEqual(commands);
+});
 
 it("keeps the search query and results after opening a result", async () => {
   const { app, router, search, results } = await openSearchApp();

@@ -48,4 +48,7 @@
 045. Keep All Hands settings in the Team menu and give the discussion the full thread width. Check: no permanent roster column. Source: de0a03f7-e456-479f-9f9c-90baa493475b:52.
 046. Show the context handoff with participant icons and the appointed chair. Check: long model names wrap, and the chair stays identifiable. Source: de0a03f7-e456-479f-9f9c-90baa493475b:52.
 047. Carry the original discussion into All Hands. Check: both a member and the chair receive an earlier fact not repeated in the new topic. Source: de0a03f7-e456-479f-9f9c-90baa493475b:52.
+048. When showing thread activity, distinguish Idle from Waiting. Check: a quiet idle thread has no wait indicator; a thread blocked on another thread does. Source: e467f999-ec9d-4afd-b2a5-5e555c931025:13899.
+049. When implementing Sidebar Profiles, ship project filtering independently. Check: the profile switcher works without adding another workspace view or changing Home. Source: de0a03f7-e456-479f-9f9c-90baa493475b:2898.
+050. When changing a profile's look, use the existing Appearance editor. Check: selecting a theme there restores its background with that profile, without a second editor. Source: mcp:launch:bf0cbe17785f6a51ff2bafbf86c648a66a1cfabc3349787ed3f74c28e81207ba:469,517.
 ```
