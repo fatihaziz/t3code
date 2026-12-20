@@ -187,6 +187,28 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
 }
 
 /**
+ * Whether the client is strictly on loopback with no reverse-proxy or tunnel headers forwarding
+ * from another host. Used for local-only assets that must not leak under `--share`/LAN binds.
+ */
+export function isLoopbackOnlyRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  if (request.headers["cf-ray"] !== undefined || request.headers["forwarded"] !== undefined) {
+    return false;
+  }
+  const peer = readRemoteAddressFromSource(request.source);
+  if (!peer || !isLoopbackIpAddress(peer)) {
+    return false;
+  }
+  const rawForwardedFor = request.headers["x-forwarded-for"];
+  if (rawForwardedFor !== undefined) {
+    const forwarded = normalizeIpAddress(rawForwardedFor.split(",").at(-1));
+    if (!forwarded || !isLoopbackIpAddress(forwarded)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
  * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
  */

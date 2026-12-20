@@ -146,6 +146,10 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         </TooltipProvider>,
       );
       const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
+      expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
+      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+      expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
+      await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
       const chip = bar.querySelector("[data-workflow-worker-chip]")!;
       expect(chip.textContent).toContain("Aster · reported-model");
       expect(chip.textContent).not.toContain("requested-model");
@@ -156,8 +160,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       expect(bar.querySelector("[data-workflow-token-split]")?.textContent).toContain(
         "Steering: 42 / Workers: 330 (Partial)",
       );
-      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
-      await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
       const row = bar.querySelector("[data-workflow-worker-row]")!;
       expect(row.textContent).toContain("requested-model@medium");
       expect(row.textContent).toContain("codex/reported-model");
@@ -219,14 +221,16 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         </TooltipProvider>,
       );
       const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
+      expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
+      expect(bar.querySelector("[data-token-saver-state]")?.textContent).toContain("TokenSaver");
+      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+      expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
+      await userEvent.click(screen.getByRole("button", { name: "Expand workflow details" }));
       const chip = bar.querySelector("[data-workflow-worker-chip]")!;
       expect(chip.textContent).toContain("gpt-6.3-astra@medium");
       expect(chip.textContent).toContain("Completed");
       expect(chip.textContent).toContain("W1");
       expect(bar.querySelector("[data-delegation-estimate]")?.textContent).toContain("800 tokens");
-      expect(bar.querySelector("[data-token-saver-state]")?.textContent).toContain("TokenSaver");
-      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
-      await userEvent.click(screen.getByRole("button", { name: "Expand workflow details" }));
       expect(bar.textContent).toContain(judge);
       expect(bar.textContent).toContain(source.toUpperCase() + " · openai-codex/gpt-6.3-astra");
       expect(bar.textContent).toContain("4 bytes per token");
@@ -433,7 +437,10 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       </StrictMode>,
     );
 
-    expect(document.querySelector("[data-thread-workflow-status-bar]")).not.toBeNull();
+    const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
+    expect(bar).not.toBeNull();
+    expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
+    expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
     await expect.element(page.getByText("BUILD")).toBeVisible();
     await expect.element(page.getByText("Auto on")).toBeVisible();
     await expect.element(page.getByText("Round 2")).toBeVisible();
@@ -572,6 +579,7 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       </StrictMode>
     );
 
+    await page.viewport(1080, 720);
     const screen = await render(renderBoth(null));
 
     await expect.element(page.getByText("Starts on first phase")).not.toBeInTheDocument();
@@ -602,7 +610,7 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       ).not.toBeNull();
       await expect.element(container.getByText("Round 1")).toBeVisible();
       await expect
-        .element(container.getByText("Verified hydrated workflow transition"))
+        .element(container.getByText("Verified hydrated workflow transition").last())
         .toBeVisible();
     }
 

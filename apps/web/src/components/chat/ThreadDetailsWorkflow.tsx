@@ -32,7 +32,7 @@ import {
   XCircleIcon,
   ZapIcon,
 } from "lucide-react";
-import { useState, type ComponentType, type ReactNode } from "react";
+import { memo, useState, type ComponentType, type ReactNode } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
@@ -55,6 +55,7 @@ import {
 export interface ThreadWorkflowStatusBarProps {
   readonly onAssistantModeChange?: (mode: ThreadWorkflowAssistantMode) => void;
   readonly action?: ReactNode;
+  readonly trailingDock?: ReactNode;
   readonly workflowState?: ThreadWorkflowState | null;
   readonly workflowSummary?: ThreadWorkflowSummary | null;
   readonly tokenSaver?: TokenSaverAccountingSummary | null;
@@ -118,15 +119,18 @@ function useWorkflowSurfaceState(props: ThreadWorkflowStatusBarProps) {
   const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState(props.defaultExpanded ?? false);
   const workflow = resolveWorkflowDisplayState(props.workflowState, props.workflowSummary);
+  const tokenSaverPending = props.tokenSaverPending ?? false;
+  const tokenSaverError = props.tokenSaverError ?? null;
   const savings = resolveTokenSaverDisplay({
     accounting: props.tokenSaver,
-    isPending: props.tokenSaverPending ?? false,
-    error: props.tokenSaverError ?? null,
+    isPending: tokenSaverPending,
+    error: tokenSaverError,
   });
+  const toggleExpanded = () => setExpanded((v) => !v);
   return {
     locale,
     expanded,
-    toggleExpanded: () => setExpanded((v) => !v),
+    toggleExpanded,
     workflow,
     savings,
   };
@@ -135,9 +139,11 @@ function useWorkflowSurfaceState(props: ThreadWorkflowStatusBarProps) {
 function TokenSaverPill({
   display,
   locale,
+  compactBar = false,
 }: {
   readonly display: TokenSaverDisplayState;
   readonly locale: string | undefined;
+  readonly compactBar?: boolean;
 }) {
   const gt = useGT();
   if (display.kind === "empty") return null;
@@ -146,10 +152,10 @@ function TokenSaverPill({
     return (
       <span
         data-token-saver-state="loading"
-        className="inline-flex items-center gap-1 text-2xs text-muted-foreground"
+        className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground"
       >
         <Loader2Icon aria-hidden className="size-3 shrink-0 animate-spin" />
-        <span>{gt`Checking…`}</span>
+        <span className={compactBar ? "sr-only sm:not-sr-only" : undefined}>{gt`Checking…`}</span>
       </span>
     );
   }
@@ -219,9 +225,18 @@ function TokenSaverPill({
     >
       <Badge variant={pill.variant} size="sm">
         {pill.icon}
-        <span>TokenSaver</span>
-        {pill.state === "saved" || pill.state === "negative" ? <span>{gt`Estimated`}</span> : null}
-        <span className={pill.tabular === false ? undefined : "tabular-nums"}>{pill.label}</span>
+        <span className={compactBar ? "sr-only sm:not-sr-only" : undefined}>TokenSaver</span>
+        {pill.state === "saved" || pill.state === "negative" ? (
+          <span className={compactBar ? "sr-only lg:not-sr-only" : undefined}>{gt`Estimated`}</span>
+        ) : null}
+        <span
+          className={cn(
+            pill.tabular === false ? undefined : "tabular-nums",
+            compactBar && "sr-only sm:not-sr-only",
+          )}
+        >
+          {pill.label}
+        </span>
       </Badge>
     </SharedTooltipTrigger>
   );
@@ -369,6 +384,7 @@ function WorkflowStatusBadges({
         variant={workflow.auto ? "secondary" : "outline"}
         size="sm"
         data-workflow-auto-badge={workflow.auto ? "on" : "off"}
+        className={inlineRail ? "hidden shrink-0 sm:inline-flex" : undefined}
       >
         {workflow.auto ? (
           <ZapIcon aria-hidden className="size-3 shrink-0 text-primary" />
@@ -430,6 +446,11 @@ function WorkflowExecutions({
     : executions
         .toSorted((a, b) => Number(b.status === "active") - Number(a.status === "active"))
         .slice(0, 2);
+  const nameCounts = new Map<string, number>();
+  for (const row of executions) {
+    const key = row.name || row.workerId;
+    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+  }
   return (
     <div
       className={cn(
@@ -453,8 +474,7 @@ function WorkflowExecutions({
         const status = statuses[worker.executionStatus ?? ""] ?? gt`Unknown`;
         const owned = workflow.acceptanceChecks.filter(
           (check) =>
-            check.owner === worker.workerId ||
-            (check.owner === name && executions.filter((row) => row.name === name).length === 1),
+            check.owner === worker.workerId || (check.owner === name && nameCounts.get(name) === 1),
         );
         const chipModel =
           worker.executedModel || !selected ? model : `${gt`Selected`}: ${selected}`;
@@ -669,7 +689,7 @@ function WorkflowCurrentTask({
           tabIndex={0}
           className={
             inline
-              ? "inline-flex min-w-0 max-w-52 items-center gap-1 text-foreground/80"
+              ? "hidden min-w-0 max-w-52 flex-1 items-center gap-1 text-foreground/80 lg:inline-flex"
               : "flex min-w-0 items-start gap-1.5 text-foreground/85"
           }
         />
@@ -842,7 +862,7 @@ export function ThreadDetailsWorkflow({ compact, ...baseProps }: ThreadDetailsWo
 
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-2xs">
           <WorkflowWorkerCounts counts={workflow.workerCounts} />
-          <WorkflowExecutions workflow={workflow} />
+          {!expanded ? <WorkflowExecutions workflow={workflow} /> : null}
           <TokenSaverPill display={savings} locale={locale} />
         </div>
 
@@ -864,7 +884,9 @@ export function ThreadDetailsWorkflow({ compact, ...baseProps }: ThreadDetailsWo
   );
 }
 
-export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
+export const ThreadWorkflowStatusBar = memo(function ThreadWorkflowStatusBar(
+  props: ThreadWorkflowStatusBarProps,
+) {
   const gt = useGT();
   const { locale, expanded, toggleExpanded, workflow, savings } = useWorkflowSurfaceState(props);
 
@@ -873,16 +895,19 @@ export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
       <div
         data-thread-workflow-status-bar
         data-workflow-state="uninitialized"
-        className="pointer-events-auto flex min-h-7 w-full min-w-0 items-center justify-between gap-2 border-t border-border/45 px-2.5 py-1 text-2xs text-muted-foreground"
+        className="pointer-events-auto flex h-7 min-h-7 w-full min-w-0 flex-nowrap items-center justify-between gap-1.5 border-t border-border/45 px-2.5 text-2xs text-muted-foreground"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <CircleDashedIcon aria-hidden className="size-3 shrink-0 opacity-75" />
-          <span className="font-medium text-foreground/75">{gt`Workflow`}</span>
-          <span aria-hidden>·</span>
-          <span className="truncate">{gt`Starts on first phase`}</span>
+          <span className="shrink-0 font-medium text-foreground/75">{gt`Workflow`}</span>
+          <span aria-hidden className="hidden sm:inline">
+            ·
+          </span>
+          <span className="hidden truncate sm:inline">{gt`Starts on first phase`}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
-          <TokenSaverPill display={savings} locale={locale} />
+          <TokenSaverPill display={savings} locale={locale} compactBar />
+          {props.trailingDock}
           {props.action}
         </div>
       </div>
@@ -898,8 +923,18 @@ export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
       {expanded ? (
         <div
           data-thread-workflow-status-bar-details
-          className="flex max-h-56 flex-col gap-2 overflow-y-auto border-b border-border/45 bg-background/60 px-2.5 py-2 text-xs"
+          className="flex max-h-64 flex-col gap-2 overflow-y-auto border-b border-border/45 bg-background/60 px-2.5 pt-2 pb-2.5 text-xs"
         >
+          {workflow.currentTask ? (
+            <div className="lg:hidden">
+              <WorkflowCurrentTask task={workflow.currentTask} />
+            </div>
+          ) : null}
+          {workflow.executions.length ? (
+            <div className="min-w-0 rounded-md border border-border/45 bg-background/40 px-2 py-1.5">
+              <WorkflowExecutions workflow={workflow} />
+            </div>
+          ) : null}
           <WorkflowDetailsBody
             workflow={workflow}
             savings={savings}
@@ -909,24 +944,20 @@ export function ThreadWorkflowStatusBar(props: ThreadWorkflowStatusBarProps) {
         </div>
       ) : null}
 
-      <div className="flex min-h-7 w-full min-w-0 flex-wrap items-center justify-between gap-2 px-2.5 py-1 text-2xs">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      <div className="flex h-7 min-h-7 w-full min-w-0 flex-nowrap items-center justify-between gap-1.5 px-2.5 text-2xs">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <WorkflowStatusBadges workflow={workflow} tooltipSide="top" inlineRail />
           {workflow.currentTask ? <WorkflowCurrentTask task={workflow.currentTask} inline /> : null}
           <WorkflowWorkerCounts counts={workflow.workerCounts} inline />
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <TokenSaverPill display={savings} locale={locale} />
+          <TokenSaverPill display={savings} locale={locale} compactBar />
+          {props.trailingDock}
           {props.action}
           <WorkflowExpandButton expanded={expanded} workflow={workflow} onToggle={toggleExpanded} />
         </div>
       </div>
-      {workflow.executions.length ? (
-        <div className="min-w-0 px-2.5 pb-1">
-          <WorkflowExecutions workflow={workflow} />
-        </div>
-      ) : null}
     </div>
   );
-}
+});

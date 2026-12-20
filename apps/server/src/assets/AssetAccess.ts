@@ -310,7 +310,7 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
 // Windows' native realpath returns ENOENT on drives without a mount-manager name
 // (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over
 // WinFsp), although the file is readable.
-const canonicalPath = Effect.fn("AssetAccess.canonicalPath")(function* (filePath: string) {
+export const canonicalPath = Effect.fn("AssetAccess.canonicalPath")(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.realPath(filePath).pipe(
     Effect.catchIf(

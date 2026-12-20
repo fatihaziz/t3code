@@ -73,6 +73,7 @@ import { speechHttpApiLayer } from "./speech/http.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
+import * as KyotoRainRadio from "./kyotoRainRadio.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -306,7 +307,7 @@ const layerApplicationObservability = EventLoopMonitor.layer.pipe(
 // Share rotation state so driver loggers cannot race.
 const layerProviderEventLoggers = Layer.effect(
   ProviderEventLoggers.ProviderEventLoggers,
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig.ServerConfig;
     const attribution = yield* ResourceAttribution.ResourceAttribution;
     const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(providerEventLogPath, {
@@ -385,13 +386,13 @@ const layerResourceDiagnostics = Layer.mergeAll(
 );
 
 const layerRelayClient = Layer.unwrap(
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const layerCloudflared = RelayClient.layerCloudflared({ baseDir: config.baseDir });
     if (ManagedLimits.allowsConnect(policy)) return layerCloudflared;
     // The connector only carries T3 Connect, so a policy without Connect never installs one.
-    const refused = Effect.fn("RelayClient.installRefusedByPolicy")(function*() {
+    const refused = Effect.fn("RelayClient.installRefusedByPolicy")(function* () {
       return yield* new RelayClient.RelayClientInstallError({
         reason: "managed_by_policy",
         message: ManagedLimits.refuseConnect(policy).message,
@@ -399,7 +400,7 @@ const layerRelayClient = Layer.unwrap(
     });
     return Layer.effect(
       RelayClient.RelayClient,
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const relayClient = yield* RelayClient.RelayClient;
         return RelayClient.RelayClient.of({
           ...relayClient,
@@ -417,7 +418,7 @@ const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.lay
 const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
 
 const layerHttpServer = Layer.unwrap(
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const migrationProgress = yield* DatabaseMigrationProgress.DatabaseMigrationProgress;
     // Before binding: a host the policy does not allow must never listen, not even briefly.
@@ -458,8 +459,8 @@ const layerHttpServer = Layer.unwrap(
     );
     const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost)
       ? Layer.effectDiscard(Effect.suspend(() => claimLoopback(httpServer!))).pipe(
-        Layer.provideMerge(layerListen),
-      )
+          Layer.provideMerge(layerListen),
+        )
       : layerListen;
     return layerServe.pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
   }),
@@ -488,10 +489,10 @@ const layerSourceControlProviderRegistry = SourceControlProviderRegistry.layer.p
 
 const layerRepositoryIdentityResolver = Layer.effect(
   RepositoryIdentityResolver.RepositoryIdentityResolver,
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const registry = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
     return yield* RepositoryIdentityResolver.make({
-      refine: Effect.fn(function*(identity: RepositoryIdentity) {
+      refine: Effect.fn(function* (identity: RepositoryIdentity) {
         const claimed = identity.provider !== undefined && identity.provider !== "unknown";
         for (const { kind } of sourceControlDefinitions.definitions) {
           // A host refines only identities it claimed or no host did, so others stay unloaded.
@@ -659,7 +660,7 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
     Layer.provide(layerRelayClient),
     Layer.provide(
       Layer.unwrap(
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
           return RelayClientLedger.layer({ stateDir: config.stateDir });
         }),
@@ -670,9 +671,9 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
 
 const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
-    return Effect.gen(function*() {
+    return Effect.gen(function* () {
       const [relayUrl, tunnelConfig] = yield* Effect.all([
         secrets.get(RELAY_URL_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
@@ -742,7 +743,7 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const orchestrator = yield* OrchestratorV2;
     const service = yield* BackgroundCompactionService.make;
     yield* service.start(orchestrator.streamDomainEvents);
@@ -754,7 +755,7 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(layerPullRequestService));
 
 const layerProviderInstallationRefresh = Layer.effectDiscard(
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
     const codex = yield* CodexInstallation.CodexInstallation;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -788,7 +789,7 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
 // The desktop app and the background service start the server again after it exits.
 const layerServerRestart = Layer.effect(
   DatabaseStorage.ServerRestart,
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
     // As in runServerCommand, only the desktop app passes a bootstrap token; `serve --mode desktop` by hand has no supervisor.
@@ -814,7 +815,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       yield* service.start();
     }),
@@ -824,7 +825,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(ProjectionStoreV2.layer),
   ),
   Layer.effectDiscard(
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const service = yield* PullRequestWatchReactor.PullRequestWatchReactor;
       yield* service.start();
     }),
@@ -834,13 +835,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(ProjectionStoreV2.layer),
   ),
   Layer.effectDiscard(
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const service = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
@@ -850,7 +851,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
   Layer.effectDiscard(
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       // A removed or disabled server won't start again to report recovery.
@@ -895,11 +896,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
   Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
   Layer.provideMerge(
-    Layer.mergeAll(
-      UsageQuotaHistoryService.layer,
-      Keybindings.layer,
-      UsageLimitSources.layer,
-    ),
+    Layer.mergeAll(UsageQuotaHistoryService.layer, Keybindings.layer, UsageLimitSources.layer),
   ),
   Layer.provideMerge(ProviderRegistry.layer),
   Layer.provideMerge(
@@ -941,7 +938,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
     OpenCodeRuntime.layer.pipe(
       Layer.provide(
         Layer.unwrap(
-          Effect.gen(function*() {
+          Effect.gen(function* () {
             const config = yield* ServerConfig.ServerConfig;
             return OpenCodeServerLedger.layer({ stateDir: config.stateDir });
           }),
@@ -1029,6 +1026,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
+    KyotoRainRadio.layerRoutes,
   ),
   McpGatewayHttp.layer.pipe(
     Layer.provide(
@@ -1122,7 +1120,7 @@ const layerMakeRoutes = Layer.mergeAll(
 );
 
 const layerMakeServer = Layer.unwrap(
-  Effect.gen(function*() {
+  Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
@@ -1139,31 +1137,31 @@ const layerMakeServer = Layer.unwrap(
     const guestStaticDir = config.staticDir;
     const layerGuestIngress = guestStaticDir
       ? Layer.effectDiscard(
-        ServerActivation.forkParked(
-          Effect.gen(function*() {
-            if (!ManagedLimits.allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy)) {
-              return;
-            }
-            yield* IndependentGuestIngress.supervise(
-              config.stateDir,
-              config.port,
-              guestStaticDir,
-              guestOrigins,
-            );
-          }).pipe(
-            Effect.scoped,
-            Effect.catchCause((cause) =>
-              Effect.gen(function*() {
-                yield* SubscriptionRef.set(guestOrigins, []);
-                if (!Cause.hasInterrupts(cause))
-                  yield* Effect.logWarning("Guest-only listener unavailable", {
-                    errors: Cause.prettyErrors(cause).map((error) => error.message),
-                  });
-              }),
+          ServerActivation.forkParked(
+            Effect.gen(function* () {
+              if (!ManagedLimits.allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy)) {
+                return;
+              }
+              yield* IndependentGuestIngress.supervise(
+                config.stateDir,
+                config.port,
+                guestStaticDir,
+                guestOrigins,
+              );
+            }).pipe(
+              Effect.scoped,
+              Effect.catchCause((cause) =>
+                Effect.gen(function* () {
+                  yield* SubscriptionRef.set(guestOrigins, []);
+                  if (!Cause.hasInterrupts(cause))
+                    yield* Effect.logWarning("Guest-only listener unavailable", {
+                      errors: Cause.prettyErrors(cause).map((error) => error.message),
+                    });
+                }),
+              ),
             ),
           ),
-        ),
-      )
+        )
       : Layer.empty;
 
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
@@ -1173,14 +1171,14 @@ const layerMakeServer = Layer.unwrap(
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
 
     const layerHttpListening = Layer.effectDiscard(
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         yield* HttpServer.HttpServer;
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         yield* startup.markHttpListening;
       }),
     );
     const layerDesktopReadySignal = Layer.effectDiscard(
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
         yield* startup.awaitCommandReady.pipe(
@@ -1191,7 +1189,7 @@ const layerMakeServer = Layer.unwrap(
       }),
     );
     const layerRuntimeState = Layer.effectDiscard(
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         yield* Deferred.succeed(runtimeStateParked, undefined).pipe(Effect.orDie);
         yield* awaitActivation;
         const server = yield* HttpServer.HttpServer;
@@ -1210,7 +1208,7 @@ const layerMakeServer = Layer.unwrap(
         // A failed write must stay eligible for the next identical reachability check.
         let published: typeof state | undefined;
         const publish = Effect.fn("Server.publishRuntimeState")(
-          function*(next: typeof state) {
+          function* (next: typeof state) {
             if (Equal.equals(published, next)) return;
             yield* ownership.publish(next);
             published = next;
@@ -1233,30 +1231,30 @@ const layerMakeServer = Layer.unwrap(
     );
     const layerTailscaleServe = config.tailscaleServeEnabled
       ? Layer.effectDiscard(
-        Effect.gen(function*() {
-          yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
-          yield* awaitActivation;
-          yield* Effect.gen(function*() {
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
-            if (typeof address === "string" || !("port" in address)) {
-              return false;
-            }
-            return yield* manageTailscaleServe({
-              localPort: address.port,
-              servePort: config.tailscaleServePort,
-              localHost: loopbackUrlHostForAddress(address),
-            });
-          }).pipe(
-            Effect.onExit((exit) =>
-              Deferred.succeed(tailscaleServePublished, Exit.isSuccess(exit) && exit.value),
-            ),
-          );
-        }),
-      ).pipe(Layer.provide(NetService.layer))
+          Effect.gen(function* () {
+            yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
+            yield* awaitActivation;
+            yield* Effect.gen(function* () {
+              const server = yield* HttpServer.HttpServer;
+              const address = server.address;
+              if (typeof address === "string" || !("port" in address)) {
+                return false;
+              }
+              return yield* manageTailscaleServe({
+                localPort: address.port,
+                servePort: config.tailscaleServePort,
+                localHost: loopbackUrlHostForAddress(address),
+              });
+            }).pipe(
+              Effect.onExit((exit) =>
+                Deferred.succeed(tailscaleServePublished, Exit.isSuccess(exit) && exit.value),
+              ),
+            );
+          }),
+        ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
         // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
         if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
@@ -1283,7 +1281,7 @@ const layerMakeServer = Layer.unwrap(
           yield* Effect.addFinalizer(() => releaseManagedTunnel);
         }
         yield* ServerActivation.forkParked(
-          Effect.gen(function*() {
+          Effect.gen(function* () {
             if (!cleanupBeforeActivation) {
               yield* Effect.addFinalizer(() => releaseManagedTunnel);
             }
@@ -1310,8 +1308,8 @@ const layerMakeServer = Layer.unwrap(
                   Cause.hasInterrupts(cause)
                     ? Effect.interrupt
                     : Effect.logWarning("Failed to recover the T3 Connect managed tunnel", {
-                      cause,
-                    }),
+                        cause,
+                      }),
                 ),
               );
             yield* endpointRuntime.recoveryRequests.pipe(
@@ -1329,35 +1327,35 @@ const layerMakeServer = Layer.unwrap(
                   mode === "publish_only"
                     ? Effect.void
                     : cloudLink
-                      .registerManagedTunnelRecovery(localOrigin)
-                      .pipe(
-                        Effect.flatMap((registration) =>
-                          registration.status === "recovery_required"
-                            ? endpointRuntime.requestRecovery(registration.config)
-                            : Effect.void,
+                        .registerManagedTunnelRecovery(localOrigin)
+                        .pipe(
+                          Effect.flatMap((registration) =>
+                            registration.status === "recovery_required"
+                              ? endpointRuntime.requestRecovery(registration.config)
+                              : Effect.void,
+                          ),
                         ),
-                      ),
                 ),
               ),
             }).pipe(Effect.forkScoped);
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to read the desired T3 Connect link", { cause }).pipe(
-                    Effect.as(false),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read the desired T3 Connect link", { cause }).pipe(
+                      Effect.as(false),
+                    ),
                   ),
-                ),
-              )
+                )
               : false;
             // Recover reads so this fiber still registers and consumes recovery requests.
             const desiredCliLinkMode = wantsCliLink
               ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to read the desired T3 Connect link mode", {
-                    cause,
-                  }).pipe(Effect.as("managed" as const)),
-                ),
-              )
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read the desired T3 Connect link mode", {
+                      cause,
+                    }).pipe(Effect.as("managed" as const)),
+                  ),
+                )
               : null;
             const startConfirmedManagedTunnel = cloudLink
               .startManagedTunnelIfOriginConfirmed(localOrigin)
@@ -1391,8 +1389,8 @@ const layerMakeServer = Layer.unwrap(
                 Cause.hasInterrupts(cause)
                   ? Effect.interrupt
                   : Effect.logWarning("Failed to register T3 Connect managed tunnel recovery", {
-                    cause,
-                  }).pipe(Effect.as({ status: "unavailable" as const })),
+                      cause,
+                    }).pipe(Effect.as({ status: "unavailable" as const })),
               ),
             );
             const registerAfterLink = registerManagedTunnel.pipe(
@@ -1416,8 +1414,8 @@ const layerMakeServer = Layer.unwrap(
                     Effect.tap((linked) =>
                       linked
                         ? Effect.logInfo("T3 Connect host request linked").pipe(
-                          Effect.andThen(registerAfterLink),
-                        )
+                            Effect.andThen(registerAfterLink),
+                          )
                         : Effect.void,
                     ),
                   ),

@@ -655,6 +655,10 @@ export const layerBrowserApiCors = Layer.unwrap(
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
+          const isKyotoRadioPath =
+            path === "/api/kyoto-rain-radio/tracks" ||
+            path?.startsWith("/api/kyoto-rain-radio/audio/");
+          if (isKyotoRadioPath && !withDevCors) return httpEffect;
           if (!withDevCors) return withWildcardCors;
           if (request.headers.origin !== undefined) return withDevCors;
           if (request.method === "OPTIONS") {
