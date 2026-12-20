@@ -3186,6 +3186,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
     Effect.gen(function* () {
       const { currentSession, clientAnalyticsProps: originProps } = options;
       const intakeContext = yield* Effect.context<
+        | ProviderRegistry.ProviderRegistry
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
         | FileSystem.FileSystem
@@ -3388,6 +3389,8 @@ const layerWsRpc = (
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
+          | ProviderRegistry.ProviderRegistry
+          | WorktreeSetupTracker.WorktreeSetupTracker
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService
           | FileSystem.FileSystem

@@ -27,4 +27,25 @@
 024. When referencing tech stack rules or UI docs, do not treat Go/Wails as the golden default stack or embed a floating Wails window when T3 can host the surface natively. Check: radio player renders natively inside `ComposerSurface.Shell` via React, zero Wails dependency added. Source: ee55a0d1-d451-48b2-a247-2117d5d850c0:325.
 025. When designing the T3 composer workflow strip, keep the collapsed bar to one dense hairline row and dock the Kyoto Rain Radio mini-player on the right beside `Hive` / `3/3 >`, revealing full details inside the expand drawer and tooltips without dropping `data-*` attributes. Check: collapsed bar height is single-row, all `data-*` hooks remain present when expanded. Source: ee55a0d1-d451-48b2-a247-2117d5d850c0:current-request.
 026. When a model pin is exhausted or unavailable (e.g., `codex/gpt-6.3-astra` hitting usage limit), report it plainly and follow the Swarm Auto Helium/DeepSeek rule rather than silently substituting Neon or Hydrogen. Check: final report names exhausted pins and actual executed models. Source: swarm/SKILL.md:19.
+027. When calling All Hands, give it a dedicated conversation. Check: the parent chat does not carry peer chatter. Source: de0a03f7-e456-479f-9f9c-90baa493475b:49,52.
+028. When selecting participants, retain each provider and full model. Check: compare requested and assigned identities. Source: de0a03f7-e456-479f-9f9c-90baa493475b:49.
+029. When configuring reasoning, respect per-participant effort. Check: different supported levels survive a round trip. Source: de0a03f7-e456-479f-9f9c-90baa493475b:49.
+030. When models disagree, allow peer replies. Check: members can respond to a specific finding. Source: de0a03f7-e456-479f-9f9c-90baa493475b:49.
+031. When work overlaps, avoid round barriers. Check: two peers can speak while a third is busy. Source: de0a03f7-e456-479f-9f9c-90baa493475b:49.
+032. When messages arrive during research, preserve the active operation. Check: no peer-triggered cancel or steer. Source: de0a03f7-e456-479f-9f9c-90baa493475b:49.
+033. When agents need a discussion, let them initiate it autonomously. Check: no routine user question. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+034. When a model opens a discussion, use the allowed roster. Check: an unlisted participant cannot join itself. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+035. When assessing progress, use an advisory decision model. Check: changing evidence changes the assessment input. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+036. When investigation remains productive, avoid arbitrary round cutoffs. Check: a live objection can outlast agreement. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+037. When concluding, appoint one decision maker. Check: peers cannot issue a final decision. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+038. When choosing roles, avoid hardcoded models. Check: the chair can be reassigned. Source: de0a03f7-e456-479f-9f9c-90baa493475b:51.
+039. When saving defaults, persist across sessions. Check: a fresh session recovers the same selection. Source: de0a03f7-e456-479f-9f9c-90baa493475b:51.
+040. When applying once, leave defaults intact. Check: a second discussion uses the saved roster. Source: de0a03f7-e456-479f-9f9c-90baa493475b:51.
+041. When discussing conflicting findings, retain dissent. Check: the verdict can name objections. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+042. When deciding routine matters, do not make the human relay the result. Check: the parent receives the outcome. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+043. When limiting discussion, respect the configured budget. Check: exhausted rooms launch no further paid work. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+044. When reporting worker findings, preserve attribution. Check: the reader can distinguish authors. Source: de0a03f7-e456-479f-9f9c-90baa493475b:50.
+045. Keep All Hands settings in the Team menu and give the discussion the full thread width. Check: no permanent roster column. Source: de0a03f7-e456-479f-9f9c-90baa493475b:52.
+046. Show the context handoff with participant icons and the appointed chair. Check: long model names wrap, and the chair stays identifiable. Source: de0a03f7-e456-479f-9f9c-90baa493475b:52.
+047. Carry the original discussion into All Hands. Check: both a member and the chair receive an earlier fact not repeated in the new topic. Source: de0a03f7-e456-479f-9f9c-90baa493475b:52.
 ```

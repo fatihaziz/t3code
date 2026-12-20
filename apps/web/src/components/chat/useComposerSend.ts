@@ -661,11 +661,11 @@ export function useComposerSend(input: ComposerSendInput) {
           description:
             owner === null
               ? m(
-                msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to its machine to send.`,
-              )
+                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to its machine to send.`,
+                )
               : m(
-                msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
-              ),
+                  msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
+                ),
         }),
       );
       return true;
@@ -689,8 +689,9 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     if (
       draftTeam &&
-      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-        .swarmTeam !== true
+      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities[
+        draftTeam.mode === "forum" ? "forum" : "swarmTeam"
+      ] !== true
     ) {
       setThreadError(activeThread.id, m(msg("Update this server before sending a team request.")));
       return;
@@ -840,14 +841,14 @@ export function useComposerSend(input: ComposerSendInput) {
       multipleModelSelections === null
         ? null
         : multipleModelSendBlock({
-          selectionCount: multipleModelSelections.length,
-          serverSupportsWorktreeBootstrap:
-            readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
-              .capabilities.requiredWorktreeBootstrap === true,
-          isLocalDraftThread,
-          isGitRepo,
-          branch: activeThreadBranch,
-        });
+            selectionCount: multipleModelSelections.length,
+            serverSupportsWorktreeBootstrap:
+              readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
+                .capabilities.requiredWorktreeBootstrap === true,
+            isLocalDraftThread,
+            isGitRepo,
+            branch: activeThreadBranch,
+          });
     if (multipleModelBlock === "server-outdated") {
       setThreadError(
         activeThread.id,
@@ -892,8 +893,8 @@ export function useComposerSend(input: ComposerSendInput) {
     // must be in the text now, not after the next render.
     const draftPrompt = directAnnotation
       ? ensureInlineContextReferences(promptAtSend, [
-        previewAnnotationContextReference(directAnnotation.annotation),
-      ])
+          previewAnnotationContextReference(directAnnotation.annotation),
+        ])
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
@@ -919,7 +920,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     const localCommand =
       taskCommand &&
-        !nativeTaskCommand(taskCommand.name, sendCtx.planModeAvailable, sendCtx.providerSlashCommands)
+      !nativeTaskCommand(taskCommand.name, sendCtx.planModeAvailable, sendCtx.providerSlashCommands)
         ? taskCommand
         : null;
     const interactionMode = localCommand?.name === "plan" ? "plan" : sendCtx.interactionMode;
@@ -966,9 +967,9 @@ export function useComposerSend(input: ComposerSendInput) {
               ? withReplyReference(taskCommand.task, replyTo)
               : localCommand && localCommand.name !== "plan"
                 ? withReplyReference(
-                  delegationPrompt(localCommand.name, localCommand.task),
-                  replyTo,
-                )
+                    delegationPrompt(localCommand.name, localCommand.task),
+                    replyTo,
+                  )
                 : promptForSend,
           images: composerImages,
           files: composerFiles,
@@ -1001,13 +1002,13 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     const feedbackCommand =
       ctxSelectedProvider === "codex" &&
-        composerImages.length === 0 &&
-        composerFiles.length === 0 &&
-        sendableComposerTerminalContexts.length === 0 &&
-        composerPreviewAnnotations.length === 0 &&
-        composerReviewComments.length === 0 &&
-        composerThreadContexts.length === 0 &&
-        composerEnvironmentContexts.length === 0
+      composerImages.length === 0 &&
+      composerFiles.length === 0 &&
+      sendableComposerTerminalContexts.length === 0 &&
+      composerPreviewAnnotations.length === 0 &&
+      composerReviewComments.length === 0 &&
+      composerThreadContexts.length === 0 &&
+      composerEnvironmentContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -1141,11 +1142,11 @@ export function useComposerSend(input: ComposerSendInput) {
         ? withReplyReference(taskCommand.task, replyTo)
         : commandToSend
           ? withReplyReference(
-            commandToSend.name === "plan"
-              ? commandToSend.task
-              : delegationPrompt(commandToSend.name, commandToSend.task),
-            replyTo,
-          )
+              commandToSend.name === "plan"
+                ? commandToSend.task
+                : delegationPrompt(commandToSend.name, commandToSend.task),
+              replyTo,
+            )
           : sendSnapshot.messageText;
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
@@ -1210,8 +1211,8 @@ export function useComposerSend(input: ComposerSendInput) {
       phase,
       dispatchMode:
         phase === "running" &&
-          (team !== undefined || interactionMode !== activeThread.interactionMode) &&
-          (dispatchMode === "steer" || dispatchMode === "auto")
+        (team !== undefined || interactionMode !== activeThread.interactionMode) &&
+        (dispatchMode === "steer" || dispatchMode === "auto")
           ? "queue"
           : dispatchMode,
       freshContext: freshArm !== undefined,
@@ -1317,18 +1318,18 @@ export function useComposerSend(input: ComposerSendInput) {
         messageText: messageTextForSend,
         ...(commandToSend && commandToSend.name !== "plan"
           ? {
-            messageForProvider: (entry: ProviderInstanceEntry) =>
-              nativeTaskCommand(
-                commandToSend.name,
-                false,
-                resolveProviderSlashCommandsForCwd(
-                  entry.snapshot,
-                  activeThread.worktreePath ?? activeProject.workspaceRoot,
-                ),
-              )
-                ? sendSnapshot.messageText
-                : messageTextForSend,
-          }
+              messageForProvider: (entry: ProviderInstanceEntry) =>
+                nativeTaskCommand(
+                  commandToSend.name,
+                  false,
+                  resolveProviderSlashCommandsForCwd(
+                    entry.snapshot,
+                    activeThread.worktreePath ?? activeProject.workspaceRoot,
+                  ),
+                )
+                  ? sendSnapshot.messageText
+                  : messageTextForSend,
+            }
           : {}),
       },
       m,
@@ -1409,7 +1410,7 @@ export function useComposerSend(input: ComposerSendInput) {
       setThreadError(
         threadIdForSend,
         attachmentCapabilitiesBeforeDispatch.fileBlockReason ??
-        m(msg("This connection cannot change threads.")),
+          m(msg("This connection cannot change threads.")),
       );
       setDockedDraftHeroThreadKey((currentThreadKey) =>
         currentThreadKey === activeThreadKey ? null : currentThreadKey,
@@ -1459,8 +1460,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const approvalsToDecline =
       currentRouteThreadKeyRef.current === routeThreadKey
         ? pendingApprovalsRef.current.filter((approval) =>
-          sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
-        )
+            sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
+          )
         : [];
     if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
@@ -1539,7 +1540,7 @@ export function useComposerSend(input: ComposerSendInput) {
           !draftChangedSinceSend() &&
           currentRouteThreadKeyRef.current === routeThreadKey &&
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
-          draftBeforeDecline
+            draftBeforeDecline
         ) {
           promptRef.current = "";
           clearComposerDraftContent(composerDraftTarget);
@@ -1557,7 +1558,7 @@ export function useComposerSend(input: ComposerSendInput) {
         changedBeforeDecline ||
         draftChangedSinceSend() ||
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) !==
-        draftBeforeDecline;
+          draftBeforeDecline;
       // An approval that arrived during the decline would block the redirect; keep the draft so
       // the next send declines it too.
       const approvalArrived = pendingApprovalsRef.current.some(
@@ -1735,7 +1736,7 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
-    if (failure === null && compactBeforeSend) {
+    if (failure === null && compactBeforeSend && draftTeam?.mode !== "forum") {
       const compactResult = await startThreadTurn({
         environmentId,
         input: {
@@ -1764,40 +1765,40 @@ export function useComposerSend(input: ComposerSendInput) {
       const bootstrap =
         isLocalDraftThread || prepareWorktree
           ? {
-            ...(isLocalDraftThread
-              ? {
-                createThread: {
-                  projectId: activeProject.id,
-                  title,
-                  modelSelection: threadCreateModelSelection,
-                  runtimeMode,
-                  interactionMode,
-                  branch: activeThreadBranch,
-                  worktreePath: activeThread.worktreePath,
-                  createdAt: activeThread.createdAt,
-                  ...(sendGroup ? { group: sendGroup } : {}),
-                },
-              }
-              : {
-                existingThread: {
-                  projectId: activeProject.id,
-                  title: activeThread.title,
-                },
-              }),
-            ...(prepareWorktree
-              ? {
-                prepareWorktree: {
-                  projectCwd: activeProject.workspaceRoot,
-                  ...(baseBranchForWorktree === undefined
-                    ? plainProjectBaseBranch && { plainProjectBaseBranch }
-                    : { baseBranch: baseBranchForWorktree }),
-                  ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                  ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-                },
-                runSetupScript: true,
-              }
-              : {}),
-          }
+              ...(isLocalDraftThread
+                ? {
+                    createThread: {
+                      projectId: activeProject.id,
+                      title,
+                      modelSelection: threadCreateModelSelection,
+                      runtimeMode,
+                      interactionMode,
+                      branch: activeThreadBranch,
+                      worktreePath: activeThread.worktreePath,
+                      createdAt: activeThread.createdAt,
+                      ...(sendGroup ? { group: sendGroup } : {}),
+                    },
+                  }
+                : {
+                    existingThread: {
+                      projectId: activeProject.id,
+                      title: activeThread.title,
+                    },
+                  }),
+              ...(prepareWorktree
+                ? {
+                    prepareWorktree: {
+                      projectCwd: activeProject.workspaceRoot,
+                      ...(baseBranchForWorktree === undefined
+                        ? plainProjectBaseBranch && { plainProjectBaseBranch }
+                        : { baseBranch: baseBranchForWorktree }),
+                      ...(startFromOrigin ? { startFromOrigin: true } : {}),
+                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                    },
+                    runSetupScript: true,
+                  }
+                : {}),
+            }
           : undefined;
       const backgroundThreadRef =
         submissionIntent === "background" && isLocalDraftThread
@@ -1807,8 +1808,8 @@ export function useComposerSend(input: ComposerSendInput) {
       // thread exists.
       const checkoutPullRequestUrl = isLocalDraftThread
         ? checkoutPullRequestUrlToLink(
-          draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
-        )
+            draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
+          )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
       const finishProjectCheck =
@@ -1876,6 +1877,13 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (draftTeam?.mode === "forum") {
+          const drafts = useComposerDraftStore.getState();
+          if (drafts.getComposerDraft(composerDraftTarget)?.team === draftTeam) {
+            drafts.setTeam(composerDraftTarget, null);
+          }
+          if (isCurrentRouteThread()) resetLocalDispatch();
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -2003,10 +2011,10 @@ export function useComposerSend(input: ComposerSendInput) {
           failedRecords.length === 0
             ? null
             : encodeComposerContextFragment({
-              version: 1,
-              source: { environmentId, threadId: threadIdForSend },
-              records: failedRecords,
-            });
+                version: 1,
+                source: { environmentId, threadId: threadIdForSend },
+                records: failedRecords,
+              });
         // An image-only message has nothing to copy, but its failure still needs a notice.
         toastManager.add(
           stackedThreadToast({
@@ -2022,40 +2030,40 @@ export function useComposerSend(input: ComposerSendInput) {
             data: { hideCopyButton: true },
             ...(hasText
               ? {
-                actionProps: {
-                  children: m(msg("Copy message")),
-                  onClick: () => {
-                    if (failedFragment) {
-                      rememberCopiedComposerAttachments(environmentId, failedFiles);
-                    }
-                    // Text alone would paste chips with no attachment behind them.
-                    void writeTextToClipboard(
-                      failedText,
-                      {
-                        target: "failed message",
-                        unavailableMessage: msg(
-                          "Clipboard API is unavailable while copying failed message.",
-                        ),
-                        failureMessage: msg("Failed to copy failed message to the clipboard."),
-                      },
-                      failedFragment
-                        ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
-                        : undefined,
-                      { requireHtml: failedFragment !== null },
-                    ).catch((error: unknown) => {
-                      toastManager.add(
-                        stackedThreadToast({
-                          type: "error",
-                          title:
-                            error instanceof Error
-                              ? error.message
-                              : m(msg("Failed to copy failed message to the clipboard.")),
-                        }),
-                      );
-                    });
+                  actionProps: {
+                    children: m(msg("Copy message")),
+                    onClick: () => {
+                      if (failedFragment) {
+                        rememberCopiedComposerAttachments(environmentId, failedFiles);
+                      }
+                      // Text alone would paste chips with no attachment behind them.
+                      void writeTextToClipboard(
+                        failedText,
+                        {
+                          target: "failed message",
+                          unavailableMessage: msg(
+                            "Clipboard API is unavailable while copying failed message.",
+                          ),
+                          failureMessage: msg("Failed to copy failed message to the clipboard."),
+                        },
+                        failedFragment
+                          ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
+                          : undefined,
+                        { requireHtml: failedFragment !== null },
+                      ).catch((error: unknown) => {
+                        toastManager.add(
+                          stackedThreadToast({
+                            type: "error",
+                            title:
+                              error instanceof Error
+                                ? error.message
+                                : m(msg("Failed to copy failed message to the clipboard.")),
+                          }),
+                        );
+                      });
+                    },
                   },
-                },
-              }
+                }
               : {}),
           }),
         );
@@ -2139,7 +2147,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const watchedStatus = finishWatching();
     const draftStatus =
       watchedStatus === "ready" &&
-        !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
+      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
         ? "edited"
         : watchedStatus;
     const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;

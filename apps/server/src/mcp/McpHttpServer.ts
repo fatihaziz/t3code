@@ -130,6 +130,8 @@ import {
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
+import { ForumToolkit } from "./toolkits/forum/tools.ts";
+import * as ForumHandlers from "./toolkits/forum/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
@@ -1643,6 +1645,8 @@ const layerThreadWorkflowToolkit = servedToolkitRegistration(
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
+export const layerForumToolkit = servedToolkitRegistration(ForumToolkit, ForumHandlers.layer);
+
 const layerWorktreeToolkitRegistration = servedToolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1776,6 +1780,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerForumToolkit,
 );
 
 const enabledWhenFallbackClient = {

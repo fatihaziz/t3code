@@ -764,6 +764,7 @@ export function threadHasUnfinishedWork(records: {
 
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
+    case "forum.record":
     case "thread.create":
     case "thread.archive":
     case "thread.unarchive":
@@ -18414,6 +18415,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     switch (command.type) {
       case "thread.create": {
+        if (
+          command.threadId.startsWith("forum:") &&
+          (command.creationSource !== "server" ||
+            command.createdBy !== "agent" ||
+            command.initialMessage)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "All Hands sessions can only be created by the discussion service.",
+          });
+        }
         yield* dispatchThreadCreate(command, events);
         const initialMessage = threadCreateInitialMessage(command);
         if (initialMessage !== undefined) {
@@ -18760,6 +18773,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
+        if (
+          command.threadId.startsWith("forum:room:") ||
+          (command.threadId.startsWith("forum:peer:") &&
+            (command.creationSource !== "server" || command.createdBy !== "agent"))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Post through the shared All Hands room instead of sending to a participant.",
+          });
+        }
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
@@ -18776,6 +18800,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
+        break;
+      }
+      case "forum.record": {
+        const { threadId, messageId, text, entry, human, attachments, context } = command;
+        const now = yield* DateTime.now;
+        const ordinal = yield* projectionStore
+          .getNextTurnItemOrdinal(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+        const record = emit(events, command);
+        const common = { threadId, runId: null, nodeId: null, text, updatedAt: now };
+        yield* record({
+          type: "message.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...common,
+            id: messageId,
+            role: human ? "user" : "assistant",
+            createdBy: human ? "user" : "agent",
+            creationSource: "server",
+            createdAt: now,
+            attachments,
+            ...(context ? { context } : {}),
+            streaming: false,
+            forum: entry,
+          },
+        });
+        const item = {
+          ...common,
+          id: TurnItemId.make(`turn-item:${messageId}`),
+          messageId,
+          ordinal,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          status: "completed" as const,
+          title: null,
+          startedAt: now,
+          completedAt: now,
+        };
+        yield* record({
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: human
+            ? {
+                ...item,
+                type: "user_message",
+                createdBy: "user",
+                creationSource: "server",
+                inputIntent: "turn_start",
+                attachments,
+                ...(context ? { context } : {}),
+              }
+            : { ...item, type: "assistant_message", streaming: false },
+        });
         break;
       }
       case "notification.delivery.accept":

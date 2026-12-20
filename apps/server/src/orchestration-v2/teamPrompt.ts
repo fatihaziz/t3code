@@ -9,6 +9,12 @@ const brief = {
 
 // Applied only at provider dispatch. The timeline, queued editor and retries retain user text.
 export function teamPrompt(text: string, team: SwarmTeam): string {
+  if (team.mode === "forum") {
+    return (
+      "This is an All Hands discussion. Use t3_forum, not delegate_task. Do not launch a swarm.\n\n" +
+      text
+    );
+  }
   const lines = [brief[team.kind]];
   if (team.sources.length)
     lines.push("Requested sources (report inaccessible sources): " + JSON.stringify(team.sources));

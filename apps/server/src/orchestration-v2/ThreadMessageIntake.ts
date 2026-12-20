@@ -5,6 +5,9 @@ import {
   AuthProvidersManageScope,
   type ChatAttachment,
   type CommandId,
+  type ThreadId,
+  type MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -17,6 +20,8 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
+import { humanForum, preflightForum } from "./ForumService.ts";
+import { WorktreeSetupTracker } from "../project/WorktreeSetupTracker.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
@@ -135,6 +140,57 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
   return { ...command, attachments };
 });
 
+const sendToForum = Effect.fn("ThreadMessageIntake.allHands")(function* (
+  threadId: ThreadId,
+  commandId: CommandId,
+  message: {
+    readonly messageId?: MessageId | undefined;
+    readonly text: string;
+    readonly attachments: readonly ChatAttachment[];
+    readonly context?: OrchestrationMessageContext | undefined;
+  },
+) {
+  if (
+    message.context?.guest ||
+    (threadId.startsWith("forum:room:") && message.attachments.length)
+  ) {
+    return yield* new AttachmentClaims.AttachmentClaimError({
+      message: "All Hands requires an owner message. Attach files to the opening topic only.",
+    });
+  }
+  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+    threadId,
+    attachments: message.attachments,
+  });
+  const context =
+    message.context &&
+    remapComposerContextAttachments(message.context, message.attachments, claimed.attachments);
+  return yield* humanForum(
+    threadId,
+    commandId,
+    message.text,
+    context?.team,
+    message.messageId,
+    context?.forumReplyTo,
+    {
+      attachments: claimed.attachments,
+      ...(context ? { context } : {}),
+    },
+  ).pipe(
+    Effect.tap((result) =>
+      releaseUnusedClaims(
+        claimed.claimedPaths,
+        result.storedEvents.flatMap(({ event }) =>
+          event.type === "message.updated" ? event.payload.attachments : [],
+        ),
+      ),
+    ),
+    Effect.mapError(
+      (cause) => new AttachmentClaims.AttachmentClaimError({ message: cause.message, cause }),
+    ),
+  );
+});
+
 /**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
@@ -151,6 +207,29 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
         : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  if (command.type === "thread.stop" && command.threadId.startsWith("forum:room:")) {
+    return yield* humanForum(command.threadId, command.commandId, "/stop").pipe(
+      Effect.mapError(
+        (cause) =>
+          new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          }),
+      ),
+    );
+  }
+  if (
+    command.type === "message.dispatch" &&
+    (command.context?.team?.mode === "forum" || command.threadId.startsWith("forum:room:"))
+  ) {
+    if (command.createdBy !== "user" || command.guestMessageId) {
+      return yield* new AttachmentClaims.AttachmentClaimError({
+        message: "Guest messages cannot be shared with All Hands.",
+      });
+    }
+    return yield* sendToForum(command.threadId, command.commandId, command);
+  }
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;
@@ -345,6 +424,51 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
+  if (input.initialMessage?.context?.team?.mode === "forum") {
+    const { initialMessage, ...empty } = input;
+    if (input.createdBy !== "user" || initialMessage.context?.guest) {
+      return yield* new AttachmentClaims.AttachmentClaimError({
+        message: "Guest messages cannot be shared with All Hands.",
+      });
+    }
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    if (!(yield* threads.hasReceipt(input.commandId))) {
+      yield* preflightForum(
+        {
+          projectId: input.projectId,
+          worktreePath:
+            input.workspaceStrategy.type === "existing_worktree"
+              ? input.workspaceStrategy.worktreePath
+              : null,
+        },
+        input.initialMessage.context.team,
+        initialMessage.text,
+      ).pipe(
+        Effect.mapError(
+          (cause) => new AttachmentClaims.AttachmentClaimError({ message: cause.message, cause }),
+        ),
+      );
+    }
+    const parent = yield* launches.launch(empty);
+    return yield* Effect.gen(function* () {
+      if (input.workspaceStrategy.type !== "root") {
+        const tracker = yield* WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(parent.threadId);
+        const failure = yield* tracker.workspaceFailure(parent.threadId);
+        if (failure || !(yield* threads.getThreadShell(parent.threadId))?.worktreePath)
+          return yield* new AttachmentClaims.AttachmentClaimError({
+            message: failure ?? "The worktree is not ready. Retry All Hands after setup.",
+          });
+      }
+      const result = yield* sendToForum(parent.threadId, input.commandId, initialMessage);
+      const projection = yield* threads.getThreadProjection(parent.threadId);
+      return { ...parent, projection, sequence: result.sequence };
+    }).pipe(
+      Effect.mapError(
+        (cause) => new AttachmentClaims.AttachmentClaimError({ message: cause.message, cause }),
+      ),
+    );
+  }
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);
   }

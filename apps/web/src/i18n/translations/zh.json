@@ -378,7 +378,6 @@
   "041b79d69a47936f": "用排队消息进行引导",
   "041ee8b4635da2e2": ["每台已连接的机器都已使用 ", ["label"], "。"],
   "0424f7ef1bbd30f8": "限制",
-  "04251538afa1eaf4": "所有者",
   "04251d94535f8dc9": "Era & Key Commits",
   "042a5d9dbed3bfac": [
     [
@@ -1067,6 +1066,17 @@
   "0bdc021cb93821d7": [["host"], " 上的 T3 Code 没有响应"],
   "0bdf6ae2117b6c23": "找不到某项设置？在上方保持选中此项目，然后前往其他设置页面。",
   "0be6b2546df12f66": "停止",
+  "8dd1af28f77c440a": "Reply",
+  "c1a31d9f3300b458": "Post",
+  "511e4a4df6960dca": "Chair",
+  "25c00ae89398a862": "Final call",
+  "52306aa80a911f2d": "Chair model",
+  "39b01e340e1b089b": "is unavailable. Your saved selection is retained. Choose a replacement.",
+  "2c34ebc0a5de62d2": "Evaluator",
+  "339a35567be64ced": "Advice only",
+  "602dbc9e83d974ac": "Custom model",
+  "7549bae4fd68f4a1": "Evaluator model",
+  "5563eab24155af8b": "is unavailable. Your saved selection is retained. Choose a replacement or Gemini Decision 2.",
   "0be86227fb4a7c00": [["model"], "（不可用）"],
   "0beaafddbbdc15ea": "提供方未通过启动检查。",
   "0bf62ec4a057e34d": "无法登录",
@@ -1283,6 +1293,23 @@
   "0e3e43dd1a4b9723": "悬浮浏览器预览",
   "0e40afc9b250553b": "项目",
   "0e41d5b23fff4d46": "指令",
+  "02a0e34ca2ea3134": "Member instructions",
+  "a83d98832442a2d1": "Optional focus for this member",
+  "26bda07d16151c3d": ["Member ", ["number"]],
+  "964170d5e9680955": "Add member",
+  "2acfc8d1bd498018": "Allow agents to open an All Hands",
+  "a30b013b1fbdea20": "Requires Save as default. Agents use the saved roster without prompting.",
+  "ed231f04748d5e79": "Discussion limit",
+  "04068c7b62fa8a8d": [["min"], " to 64 posts"],
+  "b662202192e6d639": "Decrease discussion limit",
+  "86b4bbbaa56e2281": "Increase discussion limit",
+  "2ac97b39308afffd": "posts",
+  "cfcd63d789fbfea4": ["Needs at least ", ["min"], " posts for ", ["count"], " members."],
+  "1620a0533a146bbc": ["Set to ", ["min"]],
+  "76e0f7cd193bd040": "Saving defaults is unavailable here.",
+  "ee5aa2bec74cebeb": "Saving default…",
+  "8554b04c0c291445": "Saved as default.",
+  "2e896d1719a42e90": "Could not save default.",
   "0e449676e56a87cf": "待完成",
   "0e45d94d1401d20c": ["（", ["selected"], " / ", ["total"], "）"],
   "0e49a875f4e8853c": "翻译",
@@ -1434,7 +1461,6 @@
   "1076a1951e6b3b7a": "写入此跟踪器需要版本控制写入权限范围。",
   "1076a32182269155": "保留改动和未跟踪的文件。删除已忽略的文件，包括 .env。",
   "1077226a93f293de": "添加项目，开始你的第一个会话。",
-  "107939c6a1f8b95e": "此题需要选择选项。回答后，请在草稿中检查粘贴的密钥。",
   "107f6f2346d8a602": [
     "无法将 ",
     [
@@ -1533,6 +1559,7 @@
   "11e0375b8134ab22": "已复制文件路径",
   "11effed73c753917": "下周二",
   "11f64d8698586e9d": "智能体群配置",
+  "721490c478e4d9a3": "Draft · not sent",
   "11fc20f20336b19a": "回复这条回答",
   "12036a935185b94f": "连接一个环境以保存此设置。",
   "12133f2f0cd67b83": "排版 字体 字号 输入框 输入",
@@ -1947,7 +1974,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "后台任务",
   "16dce40186d05bc8": [["target"], " 无法反向关联：该机器上的关联环境已关闭。"],
   "16e52b0501c6f2a1": "无法连接到本地访客主机辅助程序。",
   "16e9aabb21d65288": "浏览器缩放",
@@ -2050,7 +2076,6 @@
   "185be770699aa368": "此估算值的计算方式",
   "18600b36873c0a35": "T3 Code 首页",
   "1860144bdea16f13": "中继列出环境超时。",
-  "18617c48ad63b6fb": "从最后一条回复分叉",
   "186789c94ac9930b": "用量：时段：7 天",
   "186de0880630db0b": "运行此操作时自动打开预览",
   "187648445dbb3bbb": "输入 Git 克隆 URL 后按 Enter 继续。",
@@ -2619,13 +2644,6 @@
   "1f0b4e11d0f21fc5": "无法置顶项目",
   "1f0fe4c400e5f57d": ["开启：", ["agent"]],
   "1f1233e893f475ff": "发布失败",
-  "1f17a69cfdc736ab": [
-    "在智能体运行时将后续消息排队，或引导当前运行。单行提示词按 ",
-    ["modifier"],
-    " + Enter、多行提示词按 ",
-    ["modifier"],
-    " + Shift + Enter，可对单条消息执行相反操作。"
-  ],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3865,7 +3883,6 @@
   "2e281fa90f45f417": "无法更改状态",
   "2e2d1910c9859536": "没有匹配的仓库",
   "2e2db5059c528f47": "浏览",
-  "2e31de228d8d4aa6": "这是环境级设置，请先选择一个环境再修改。",
   "2e3383ea80b314bd": "机器人评论",
   "2e34de0062311a6e": "提交答案",
   "2e3539a242bc0579": "子智能体",
@@ -4243,6 +4260,8 @@
   "31b60d3150b19482": "这个问题不能附带附件。",
   "31c5a7eb89641aba": "从这里编辑",
   "31c5f5d7a808e732": "添加助手",
+  "37a8e0a87c033218": "Save as default",
+  "89baba104696561a": "Apply once",
   "31c7c4bab4449e00": "Hide thread details",
   "31c8f30f37ec949b": "委派自已关联的环境。连接到它以打开父会话。",
   "31ca09a5a167e0ab": "排版 高级 提示词 代码 终端 字体 字号 单独",
@@ -4606,7 +4625,6 @@
   "355f11d151598dc4": "获取编排能力",
   "356a351409aa54b5": [["label"], " 服务器"],
   "356ea4cc1804d63c": "预览与差异",
-  "356ec2ce33231586": "访客看到的会话与你相同，包括命令输出和智能体的推理过程。访客发送的每条消息都需要你处理。",
   "3576642664a6a337": "更新 GNOME 扩展后，退出系统并重新登录即可启用效果。",
   "3577f8e035557271": "更新时间不可用",
   "357990deea2bcf58": "智能体提供方",
@@ -5094,6 +5112,15 @@
   "3ab4f889a53e08cf": "All time",
   "3ab816eed991790d": "确认操作",
   "3ab96d7069efc956": "请移除不可用的来源或技能。",
+  "fa4aa365d7f4ab9a": "Add between 1 and 8 members.",
+  "714239858c323ee1": "Give every member a role.",
+  "79aafc9e1ec8644c": "Keep member roles on a single line.",
+  "41a3585d42f62e7c": "Shorten member roles to 512 characters or fewer.",
+  "41bc4b14b6499df6": "Enter a whole number for the discussion limit.",
+  "7d0e7b9196e7845e": ["Raise the discussion limit to at least ", ["min"], " posts."],
+  "0c10326260bf2329": "Keep the discussion limit at 64 posts or fewer.",
+  "9ddf0c81fc3fc0ea": "Check member roles and model selections.",
+  "d9826341e2c867e8": "Member 1",
   "3abbdc3094b1008f": "审查导览",
   "3ac47fc45cfe7327": "此客户端可以为其他设备创建或撤销访问权限。",
   "3ac5c5f3a546423a": [
@@ -7253,6 +7280,10 @@
   ],
   "50ee53f6920ebe57": "预览受限。请保存或使用其他应用打开以阅读完整文档。",
   "50f167ba2a9765f4": "上下文交接",
+  "61d13ac1c3d4e03d": ["Effort: ", ["effort"]],
+  "ebe3256c0f89f1a3": "Default effort",
+  "2bc57e3f22de65e5": "Anonymous counts only",
+  "921e3bd5a8662117": "Decided",
   "50f2dbc80465fa2b": [
     "已更新 ",
     [
@@ -7512,7 +7543,6 @@
   "53bacacd1fa6358a": "发送前请先在提供方设置中登录 Antigravity。",
   "53bd5713144c647c": "基础分支",
   "53c8399aefddae78": "预设名称",
-  "53d1365efb943e75": "与访客共享会话，访客可在浏览器中实时查看，并发送需要你批准的消息。登录 T3 Connect 后即可使用访客链接。",
   "53d25c6a8148e181": "无法移除 t3",
   "53d6f3510e1d2505": "导入你的项目",
   "53d86c6c1d6bd54c": "仅当机器显示此代码时才添加。",
@@ -8249,6 +8279,7 @@
   "5ccb5d6ac62fb4c4": "无法创建中继请求的 DPoP 证明。",
   "5ccdfad88d67abce": "会话路径导航",
   "5ccf2da483e2660d": "单人",
+  "d7c60c94217fd88d": "All Hands",
   "5ccfc760cd68a2d6": "全屏打开",
   "5cd31e4a180d5252": [["count"], " 个已完成"],
   "5ce2bc280d4ade08": [
@@ -8490,7 +8521,6 @@
   "5fe784fb6801ba4f": "读取",
   "5fe8a6634a3529f6": "正在发送反馈",
   "5fedd626d16bd99f": "此时段没有进程资源样本。",
-  "5ff008032f77bf33": "加入",
   "5ff3b438f09f8e99": [
     [
       "status",
@@ -9952,7 +9982,6 @@
   "6f260bda07e34519": "输入框 富文本 tiptap 粗体 斜体 markdown 样式 所见即所得",
   "6f2675f0185e0a7c": "重新录音",
   "6f3a7b3922cc79e5": "已请求",
-  "6f4555929091e289": "保护密钥",
   "6f4b0e797341e214": "后台设置",
   "6f4cb98b3a822d5c": [
     [
@@ -10296,7 +10325,6 @@
   "737973f21881169b": "位置",
   "737d3906ffff5cc6": "无法交换中继 DPoP 访问 token：",
   "738ac7479292dfc6": "稍后处理",
-  "738d62a1279097dd": "新链接会让当前链接失效。",
   "7396d44bd1e6a2d7": "清除搜索",
   "739ae9d3715dd287": "无法将版本复制到剪贴板。",
   "739c6af9b23c2762": "无法关闭自动合并",
@@ -10937,7 +10965,6 @@
   "79bd76f73cb78738": ["向 ", ["label"], " 添加词语或短语"],
   "79be67c8885af022": "重新连接",
   "79c003559604fb3c": ["vs ", ["baseline"], " · ", ["share"]],
-  "79c1175191d93fb9": "大部分时间工作都在等待空闲的 CPU，因此智能体和构建运行缓慢。",
   "79c3a186139f8c86": "快速模式已开启",
   "79c878a421ba4f25": "选择如何根据你的第一条消息为新工作树分支命名。",
   "79cc709a153be9b7": "用量 配额 速率限制 重置 唤醒 恢复 继续",
@@ -11201,6 +11228,29 @@
   "7becdc6f3255bcdb": "侧边栏：切换显示",
   "7bf72c5da65c0021": "无法更新标注语音输入",
   "7bf80b0f25115d02": "任务",
+  "0aaae174dda907be": ["Go to #", ["sequence"]],
+  "36f9db1fb236293e": ["Reply to message #", ["sequence"]],
+  "d4067c7c25d9737d": "Chair decision recorded.",
+  "6428e3a13909b0b7": "Stopped without a verdict.",
+  "381c51b02e5e944b": "Read-only discussion.",
+  "ebdd7101e4a08ad4": "Last post reserved for the chair.",
+  "ede677d85ae9fb69": ["Replying to #", ["sequence"]],
+  "fc38bf365cd78f71": "Reply to All Hands",
+  "9806f73529d659d6": "Share evidence or ask a question…",
+  "be6b7f72d0c2d9ec": "Chair",
+  "5c63bead8e32d711": "Evaluator",
+  "14e5d5233a1a0e42": "Context handoff",
+  "1b30635f2c3a21ae": "All Hands team",
+  "cdfe7a6dcea0bc38": [
+    "Limit: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " posts (last slot reserved for chair)"
+  ],
+  "aeb3e97bdc42aa73": "Team",
+  "ed770239d96bbe94": "Parent task",
   "7c02954ce7ad1812": "增大提供方健康检查间隔",
   "7c0512387c3a42ea": "稳定版",
   "7c067f50ce59afde": "无法保存主题选择",
@@ -11278,6 +11328,7 @@
   "7cb1ccf72da24094": ["其服务器早于数据库检查功能；请先在 ", ["from"], " 上更新"],
   "7cb779231e4f820f": "正在与此环境配对",
   "7cbb077c92b90863": "Members",
+  "5c7d644c592c4e7c": "Member role",
   "7cbc47dbf1db8280": "重新连接以删除此分支",
   "7cbf6648fc51999c": "自动均衡负载",
   "7cc75baa727b5891": [
@@ -11897,7 +11948,6 @@
   "849be05c37ee95a4": "拖入文件夹需要使用桌面应用",
   "849d98121b8e81c5": [["host"], " 未连接。"],
   "84a51776fda6da9b": "智能体正在操作这些浏览器，关闭它们可能会中断当前操作。",
-  "84abaaf04253aea5": "工作在等待空闲的 CPU 或磁盘，因此智能体运行缓慢。",
   "84b2fe140aecc2ea": [
     [
       "count",
@@ -12035,7 +12085,6 @@
   "8644905e6409f91f": [["url"], " 失败"],
   "864582083b8105a8": "搜索项目内容",
   "86463ce122a1376e": "费用统计周期",
-  "864ca44018ff0359": "清除搜索记录",
   "8650e93d25b476e7": ["对 ", ["condition"], " 取反"],
   "8660908b4c4be271": "包裹",
   "8666717172688da8": "正在检查提供方状态",
@@ -12245,7 +12294,6 @@
   "883d489d2c10e9c0": ["已接受，移至 ", ["machine"]],
   "883dcb0264d65bf1": "这些会话及所有已归档会话将从 T3 Code 中删除。提供方自身保存的对话记录会保留。",
   "884458e37e6e10e1": "请智能体使用智能体群或 T3 子智能体",
-  "88466f5a03be2419": "这是环境级设置，请先选择一个环境再修改。",
   "8848060105e09176": [
     "这会删除存储在 ",
     {
@@ -13500,6 +13548,12 @@
   ],
   "969bb2ebedd0a18d": "工作树已就绪",
   "969c6dfdfacd5f51": "需要处理",
+  "7ebb244c671da5ca": "Loading discussion…",
+  "919986a0017c15fc": "Final wake",
+  "5a36bb3b8af838ce": "Discussing",
+  "62f6f0e6e0356374": "Could not update All Hands. Try again.",
+  "451f193498a778ab": "All Hands discussion",
+  "8daea2e94de9cec8": [["used"], " / ", ["limit"], " posts"],
   "96a9111bc3fa6cef": "伦敦",
   "96a93da2b0cbb58c": "打开实验功能",
   "96a9c080ec31cade": "无法读取路由器状态。",
@@ -14705,6 +14759,7 @@
       }
     ]
   ],
+  "47d1f18febba7379": "Open All Hands",
   "a424fe10a4cfed9d": [
     ["host"],
     " 上的 T3 Code 未接受此设备的登录。请重试，或退出 T3 Connect 后重新登录。"
@@ -14918,7 +14973,6 @@
   "a66519f411a1aaa2": ["保存这条提示词时，无法读取 ", ["names"], "。"],
   "a66adbf37d8ff53b": "无法连接此 T3 Connect 环境。",
   "a6881a37378baf12": ["有新的提交被推送。合并或评审仍针对 ", ["sha"], "。"],
-  "a6932d527b6e3772": "大部分时间工作都在等待磁盘读写，因此智能体运行缓慢。",
   "a6979d1580d6e58e": "正在搜索项目模型…",
   "a69a73702723349c": "无法通过中继注销移动设备。",
   "a69eb07b7056a217": "无法完成",
@@ -14996,6 +15050,12 @@
       }
     ]
   ],
+  "2e0449c3e0b4a111": "Chair",
+  "1d847ad7ba6e64c0": "Evaluator",
+  "2dd6d557996860f6": "Member",
+  "f33e0e339b312767": ["effort: ", ["effort"]],
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "eecd02a0f1d42ec5": "Advisory only. Receives anonymous counts, not the transcript.",
   "a752a4c8a0a665c4": "机器",
   "a75a0689bcb3fae9": "每次运行都在此会话中使用全新上下文，不包含之前运行的内容。",
   "a75d7b59cdac8aa8": "此提供方尚未返回模型。",
@@ -15308,6 +15368,7 @@
     " - 草稿"
   ],
   "aa043d5d3cbc027c": "使用建议的提示词",
+  "f867df6b9fc9ae14": "Could not save All Hands defaults.",
   "aa0675d23935cd93": "这个项目无法使用 pull request。",
   "aa08d60db30c1d73": "设置设备",
   "aa1023c0da042671": "系统技能",
@@ -15893,7 +15954,6 @@
   "b0e78051d0f50f7d": ["t3@", ["version"], " 更新失败。"],
   "b0ee53f27b5d15c8": ["在 ", ["branch"], " 分支新建会话"],
   "b0f02ddec2025ee5": "通过 SSH 打开。需要你的密钥位于这台机器上",
-  "b0f0eb1ac68d5dc8": "剪贴板 API 不可用。",
   "b0f535667fb1e651": "重新连接 ChatGPT",
   "b0ffaf688e9721b9": "共享凭据",
   "b10c32722fb81062": ["幻灯片 ", ["number"]],
@@ -16192,7 +16252,6 @@
     ]
   ],
   "b3b403f3da9bdafa": "切换引用失败。",
-  "b3b574a4fc90cc14": [["items"], " 和 ", ["last"]],
   "b3b64259d6648e1d": "拒绝",
   "b3b936a1193b1c0d": "代码字号",
   "b3c32a92bdd14224": [["action"], " (Enter)"],
@@ -16389,7 +16448,6 @@
       }
     ]
   ],
-  "b587ba15d20394a8": [["count"], " 个运行进行中"],
   "b5943dd2cffc2eaa": "今天晚上",
   "b5971dabf86941ef": "请改为用 @ 输入文件夹路径。",
   "b59db11faa0ed7ac": "无法打开预览",
@@ -16796,6 +16854,10 @@
   "ba7d611583efec3f": ["主题 CSS 必须是不超过 ", ["max"], " 个字符的文本。"],
   "ba7fdeef79575be4": "已知有问题的版本",
   "ba8341d11497781a": "角色",
+  "24c8d3fc9064c031": "Move member up",
+  "982fc4ce6981cacd": "Move member down",
+  "5c9f42e61e834f2e": "Remove member",
+  "0e689df0ef3df15f": "Member model",
   "ba861fd9cbf4595e": "请连接一个环境以修改快捷键。",
   "ba8d5d38bac36bdf": "已发送",
   "ba8e8fdf3b1af88d": [["label"], "：", ["description"], " 此操作无法撤销。"],
@@ -16904,7 +16966,6 @@
     ]
   ],
   "bbcecf4812943489": "更新",
-  "bbdf85f06b8cc315": "所有者会看到你的名字，并在每条消息发给智能体前进行批准。",
   "bbe34284050132a0": "打开已创建的会话",
   "bbe74fb72b580e54": "无法添加文件夹",
   "bbf04c5214fca9bb": "发送方式",
@@ -17442,7 +17503,6 @@
   "c25af012d8b60677": "开放",
   "c2629fb544958a55": ["已完成 ", ["completed"], "/", ["total"]],
   "c269e209043238c5": "显示更多",
-  "c26bcadea290b1d5": ["全部保护（", ["count"], "）"],
   "c27287920a7628e6": ["已连接 · ", ["ms"], " 毫秒"],
   "c275e5918cdc607e": "正在刷新…",
   "c275e8272e382a4b": "删除项目",
@@ -17722,7 +17782,6 @@
     ]
   ],
   "c5eeb70175e6c20a": "重置为自动",
-  "c5f83d20a9dc96d6": "MCP 服务器适用于整个环境。选择“所有项目”即可更改。",
   "c5fc2d75a8e09dbd": "路径",
   "c5fe746ec731243f": "无障碍 a11y 屏幕阅读器 nvda jaws voiceover orca 讲述人 语音 播报 朗读 消息 活动 步骤",
   "c604e6989b8bf55c": ["同时让每台机器反向关联到 ", ["source"]],
@@ -17730,7 +17789,6 @@
   "c60e1bdea6022614": "此提交不在该会话的工作区中",
   "c613b9c5d54f3c91": "刷新麦克风",
   "c61d3927fcad22eb": "One goal",
-  "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
   "c6287747d6866166": [
     [
       "count",
@@ -17858,11 +17916,6 @@
   "c78dc0538d1b2375": "丢弃录音",
   "c792e744936dbe1b": "添加 HTTP 来源",
   "c79388eb51b3174d": "未保存备用模型",
-  "c799dfbe897ec20c": [
-    "在智能体运行时将后续消息排队，或引导当前运行。按 ",
-    ["modifier"],
-    " + Shift + Enter 可对单条消息执行相反操作。"
-  ],
   "c79b18d50cc65904": "评论并关闭",
   "c79c264491fe6fdf": "用户名",
   "c7a96a282279387e": "请在该机器上更新 T3 Code",
@@ -18201,6 +18254,7 @@
   "cab08d42617e77cc": "请输入任务运行所在的工作副本路径。",
   "caba0d2991f8a230": "高级",
   "cabbff16f1271118": "正在加载时间线",
+  "98506146d52042d6": "Remove All Hands from draft",
   "cabd8a3de13ec801": "任何本地文件",
   "cac09e9841b2fb51": "计划预览不可用。",
   "cac6fd72a138de86": "例如：--chrome",
@@ -18588,7 +18642,6 @@
   "ceadee7225c4cd7f": ["无法清除 VCS 引用：", ["cause"]],
   "ceaff808ba0d18b9": ["PR #", ["number"], " 审查"],
   "ceb04aa7bec4922a": "更改标签需要此跟踪器的分类权限。",
-  "ceb38970ff933095": "未能保护所有密钥，请重试。",
   "ceb444e5e6a5e6f0": "在系统浏览器中打开",
   "ceb45e2895196b36": ["已向所有网络接口开放。配对链接使用 ", ["host"], "。"],
   "ceb988ed045d885d": "此实例使用的 Claude 可执行文件路径。",
@@ -19857,7 +19910,6 @@
   "dc0bf5383edd3960": "没有匹配的标签。",
   "dc0e44a1bcde38ca": ["已搜索文件 ", ["glob"]],
   "dc11d731ba605c76": "Active parallel workers in this swarm.",
-  "dc1543f009a27f50": "每条消息都需所有者批准",
   "dc16de3948864be0": "分钟，可选",
   "dc1ba7aedde3017d": [["name"], " 模板"],
   "dc1c94f11ed9cf6a": "基线",
@@ -21282,17 +21334,6 @@
   "ec673a27667357eb": ["无法从 ", ["storageKey"], " 读取主题库。"],
   "ec69f8d97868d1c4": "Open VSX 主题详情不可用。",
   "ec72bcb7a2beb08b": "完全访问会跳过审批，但智能体仍会因少数自带的安全检查而暂停，任何设置都无法跳过，例如无法确认路径的删除操作。T3 Code 无法关闭这些检查，请核对请求，符合预期再批准。",
-  "ec7623deed751c05": [
-    "与访客共享会话，访客可在浏览器中实时观看并发送需经你批准的消息。需要 T3 Connect：请登录并在",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "共享与访问"
-    },
-    "中关联此机器。关闭后会停止所有访客链接。"
-  ],
-  "ec7b0cdfbad3781b": "最近搜索",
   "ec84381209552a7a": [["host"], " 的隧道离线"],
   "ec8cd2e1f02440f1": [["host"], " 堆叠共 ", ["size"], " 层：合并某一层会同时合并其下方的层。"],
   "ec8df24926ead85a": [["serverLabel"], " 更新失败"],
@@ -21906,7 +21947,6 @@
   ],
   "f3722f25e8b86480": "删除评论",
   "f37363c9cbd5debf": "两个平台可独立使用。修复其中一个平台的缺失组件时，仍可使用另一个平台。",
-  "f375755981ab2e2b": "请先解决密钥名称重复的问题再发送。",
   "f375d8211721b817": [
     [
       "count",

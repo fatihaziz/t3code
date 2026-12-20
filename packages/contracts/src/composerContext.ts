@@ -334,8 +334,41 @@ const TeamSelection = ModelSelection.check(
   ),
 );
 
+const ForumMaxPosts = Schema.Int.check(Schema.isBetween({ minimum: 4, maximum: 64 }));
+
+export const ForumConfig = Schema.Struct({
+  chair: TeamSelection,
+  evaluator: Schema.Union([TeamSelection, Schema.Literal("decision")]),
+  autonomous: Schema.Boolean,
+  maxPosts: ForumMaxPosts,
+});
+export type ForumConfig = typeof ForumConfig.Type;
+
+function isValidForumTeam(team: {
+  readonly mode: "one" | "compare" | "swarm" | "forum";
+  readonly autoSize: boolean;
+  readonly helpers: ReadonlyArray<{ readonly target?: unknown }>;
+  readonly forum?: { readonly maxPosts: number };
+}): boolean | string {
+  if (team.mode !== "forum") {
+    return team.forum === undefined || "All Hands configuration is only allowed in All Hands mode.";
+  }
+  if (team.forum === undefined) return "All Hands mode requires a roster.";
+  if (team.autoSize) return "All Hands mode does not support autoSize.";
+  if (team.helpers.length < 1 || team.helpers.length > 8) {
+    return "All Hands mode requires between 1 and 8 helpers.";
+  }
+  if (team.helpers.some((helper) => helper.target === undefined)) {
+    return "All Hands mode requires every helper to have a pinned target.";
+  }
+  if (team.forum.maxPosts < team.helpers.length + 2) {
+    return "All Hands maxPosts must be at least helpers.length + 2.";
+  }
+  return true;
+}
+
 export const SwarmTeam = Schema.Struct({
-  mode: Schema.Literals(["one", "compare", "swarm"]),
+  mode: Schema.Literals(["one", "compare", "swarm", "forum"]),
   kind: Schema.Literals(["research", "write", "create", "code"]),
   autoSize: Schema.Boolean,
   helpers: Schema.Array(
@@ -357,15 +390,25 @@ export const SwarmTeam = Schema.Struct({
   skills: Schema.Array(TrimmedNonEmptyString),
   evaluation: Schema.Literals(["none", "lead", "independent"]),
   synthesis: Schema.Boolean,
+  forum: Schema.optionalKey(ForumConfig),
 }).check(
+  Schema.makeFilter(isValidForumTeam),
   Schema.makeFilter((team) => JSON.stringify(team).length <= COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS),
 );
 export type SwarmTeam = typeof SwarmTeam.Type;
+
+export const ForumSwarmTeam = SwarmTeam.check(
+  Schema.makeFilter(
+    (team) => team.mode === "forum" || "Choose an All Hands roster to save as default.",
+  ),
+);
+export type ForumSwarmTeam = typeof ForumSwarmTeam.Type;
 
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   team: Schema.optionalKey(SwarmTeam),
+  forumReplyTo: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   guest: Schema.optional(GuestMessageAttribution),
   records: Schema.Array(Schema.Unknown)
     .check(

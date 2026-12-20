@@ -7,6 +7,7 @@ import {
   MessageId,
   type OrchestrationV2Command,
   type OrchestrationV2TurnItem,
+  type SwarmTeam,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -26,6 +27,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import { forum, humanForum } from "./ForumService.ts";
+import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
 import {
   ThreadWorktreeRestore,
   WorktreeRecreateError,
@@ -93,6 +97,225 @@ const makeLayer = (options?: {
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
 };
+
+it.effect(
+  "runs an attributed All Hands without steering busy peers and accepts just one chair verdict",
+  () => {
+    const parent = ThreadId.make("parent:forum");
+    const projectId = ProjectId.make("project:forum");
+    const team: SwarmTeam = {
+      mode: "forum",
+      kind: "code",
+      autoSize: false,
+      pool: [],
+      skills: [],
+      sources: [],
+      evaluation: "none",
+      synthesis: false,
+      helpers: ["Trace", "Review"].map((role, i) => ({
+        id: "a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2f" + i,
+        role,
+        instructions: "",
+        target: modelSelection,
+      })),
+      forum: { chair: modelSelection, evaluator: modelSelection, autonomous: true, maxPosts: 12 },
+    };
+    const registry = ProviderRegistryMock.layer([
+      {
+        instanceId: codexInstanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-09-13T00:00:00.000Z",
+        models: [{ slug: modelSelection.model, name: "Test", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+    ]);
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* threads.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("parent:create"),
+        threadId: parent,
+        projectId,
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* threads.sendToThread({
+        projectId,
+        threadId: parent,
+        commandId: CommandId.make("earlier"),
+        messageId: MessageId.make("prior"),
+        mode: "queue",
+        createdBy: "user",
+        creationSource: "web",
+        attachments: [],
+        text: "Prior fact: the bridge is violet.\npassword: must-not-travel",
+      });
+      const bad = {
+        ...team,
+        forum: { ...team.forum!, chair: { ...modelSelection, model: "missing" } },
+      };
+      expect((yield* Effect.flip(humanForum(parent, "bad", "Which path?", bad))).message).toContain(
+        "missing",
+      );
+      const open = () => humanForum(parent, "send", "Which path?", team);
+      yield* open();
+      yield* open();
+      const root = yield* threads.getThreadProjection(parent);
+      expect(root.messages).toHaveLength(2);
+      expect(root.runs).toHaveLength(1);
+      const room = root.messages.find((m) => m.forum?.kind === "link")!.forum!.author;
+      const read = () => threads.getThreadProjection(room);
+      const hub = yield* read();
+      expect(hub.runs).toHaveLength(0);
+      const [member, other] = hub.messages[0]!.forum!.wakes!;
+      expect(member).not.toBe(other);
+      const before = yield* threads.getThreadProjection(other!);
+      expect(before.thread.interactionMode).toBe("plan");
+      expect(before.thread.runtimeMode).toBe("approval-required");
+      expect(before.runs).toHaveLength(1);
+      expect(before.messages[0]?.text).toContain("bridge is violet");
+      expect(before.messages[0]?.text).not.toContain("must-not-travel");
+      const finding = {
+        action: "post",
+        roomId: room,
+        requestId: "finding",
+        text: "Trace A",
+      } as const;
+      yield* Effect.all([forum(member!, finding), forum(member!, finding)], { concurrency: 2 });
+      expect(
+        (yield* Effect.flip(forum(member!, { ...finding, text: "Different" }))).message,
+      ).toContain("already used");
+      const evidence = yield* read();
+      expect(evidence.messages).toHaveLength(2);
+      expect(evidence.messages[1]?.forum?.author).toBe(member);
+      const [advisor, chair] = evidence.messages[1]!.forum!.wakes!;
+      expect(advisor).toBeDefined();
+      expect(chair).toBeDefined();
+      expect((yield* threads.getThreadProjection(chair!)).messages[0]?.text).toContain(
+        "bridge is violet",
+      );
+      expect((yield* threads.getThreadProjection(other!)).runs).toEqual(before.runs);
+      const result = {
+        action: "verdict",
+        roomId: room,
+        requestId: "final",
+        replyTo: 5,
+        decision: "A",
+        evidence: "Trace A",
+        dissent: "B",
+        nextAction: "Verify",
+        reopenCondition: "New trace",
+      } as const;
+      expect((yield* Effect.flip(forum(member!, result))).message).toContain("role");
+      expect((yield* Effect.flip(forum(advisor!, result))).message).toContain("role");
+      expect(
+        (yield* Effect.flip(
+          forum(member!, { action: "open", requestId: "recurse", text: "Again" }),
+        )).message,
+      ).toContain("originating");
+      yield* forum(other!, {
+        action: "post",
+        kind: "reply",
+        replyTo: 2,
+        roomId: room,
+        requestId: "reply",
+        text: "Check B",
+      });
+      yield* forum(advisor!, {
+        action: "advise",
+        recommendation: "challenge",
+        roomId: room,
+        requestId: "advice",
+        text: "B is unresolved",
+      });
+      yield* humanForum(room, "human", "What changed?", undefined, undefined, 3);
+      expect(
+        (yield* read()).messages.find((m) => m.forum?.requestId === "human")?.forum?.replyTo,
+      ).toBe(3);
+      expect((yield* Effect.flip(forum(chair!, { ...result, replyTo: 2 }))).message).toContain(
+        "latest",
+      );
+      const delta = yield* forum(member!, { action: "read", roomId: room, after: 2 });
+      expect(delta).toContain("Check B");
+      expect(delta).toContain("What changed?");
+      expect(delta).not.toContain("Trace A");
+      yield* forum(chair!, result);
+      yield* forum(chair!, result);
+      expect(
+        (yield* Effect.flip(forum(chair!, { ...result, requestId: "again" }))).message,
+      ).toContain("closed");
+      const done = yield* threads.getThreadProjection(parent);
+      expect(done.messages).toHaveLength(3);
+      const continuation = done.messages.find((m) => m.senderThreadId === room);
+      expect(continuation?.text).toContain("Dissent: B");
+      expect(continuation?.text).not.toContain("Check B");
+      expect(done.runs).toHaveLength(2);
+      expect(done.runs.filter((r) => r.status === "queued")).toHaveLength(1);
+      expect((yield* read()).turnItems.filter((i) => i.type === "assistant_message")).toHaveLength(
+        4,
+      );
+      const tail = buildBoundedThreadProjection({
+        ...(yield* threads.getThreadSnapshotWindow(room, {
+          rowLimit: 12,
+          pruneOffWindowMessages: true,
+        })),
+        pruneOffWindowMessages: true,
+        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: 1, maxItems: 2, maxTurnItems: 2 },
+      });
+      expect(tail.projection.messages.some((m) => m.forum?.kind === "verdict")).toBe(true);
+      expect(tail.projection.messages.some((m) => m.forum?.kind === "open")).toBe(false);
+      const older = yield* threads.getThreadHistoryPage(
+        room,
+        tail.historyCursor!,
+        undefined,
+        false,
+        "detached-turns",
+        true,
+      );
+      expect(older.messages?.find((m) => m.forum?.kind === "open")?.forum?.roster).toEqual(team);
+      expect(older.messages?.find((m) => m.forum?.sequence === 2)?.forum?.author).toBe(member);
+      const another = yield* humanForum(parent, "second", "Can we stop?", {
+        ...team,
+        forum: { ...team.forum!, evaluator: "decision" },
+      });
+      const link = another.storedEvents.find(
+        ({ event }) => event.type === "message.updated",
+      )!.event;
+      if (link.type !== "message.updated") throw new Error("Missing room link");
+      const second = link.payload.forum!.author;
+      const secondLog = () => threads.getThreadProjection(second);
+      const participant = (yield* secondLog()).messages[0]!.forum!.wakes![0]!;
+      expect(
+        (yield* Effect.flip(forum(member!, { action: "read", roomId: second }))).message,
+      ).toContain("not a participant");
+      yield* forum(participant, { ...finding, roomId: second });
+      expect(
+        (yield* secondLog()).messages.some(
+          (m) => m.forum?.kind === "failure" && m.text.includes("Gemini Decision 2 unavailable"),
+        ),
+      ).toBe(true);
+      yield* humanForum(second, "stop", "/stop");
+      yield* humanForum(second, "stop", "/stop");
+      expect((yield* secondLog()).messages.filter((m) => m.forum?.kind === "stop")).toHaveLength(1);
+      expect((yield* Effect.flip(humanForum(second, "late", "Late reply"))).message).toContain(
+        "closed",
+      );
+      expect((yield* threads.getThreadProjection(parent)).runs).toHaveLength(2);
+    }).pipe(Effect.provide(Layer.merge(makeLayer(), registry)));
+  },
+);
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {

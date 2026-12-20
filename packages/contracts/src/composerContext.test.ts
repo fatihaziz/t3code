@@ -5,7 +5,9 @@ import * as Schema from "effect/Schema";
 import {
   COMPOSER_CONTEXT_KINDS,
   ComposerContextRecord,
+  ForumSwarmTeam,
   OrchestrationMessageContext,
+  SwarmTeam,
 } from "./composerContext.ts";
 
 const decodeRecord = Schema.decodeUnknownOption(ComposerContextRecord);
@@ -195,6 +197,144 @@ describe("OrchestrationMessageContext", () => {
       ],
     ]) {
       expect(() => decodeContext({ ...wire, team: { ...team, helpers } })).toThrow();
+    }
+  });
+
+  it("enforces forum team invariants while preserving one, compare, and swarm modes", () => {
+    const makeHelper = (index: number, withTarget = true) => ({
+      id: `a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2f${index}`,
+      role: `Participant ${index}`,
+      instructions: `Check angle ${index}`,
+      ...(withTarget
+        ? {
+            target: {
+              instanceId: "local",
+              model: `model-${index}`,
+              options: [{ id: "effort", value: index % 2 === 0 ? "high" : "medium" }],
+            },
+          }
+        : {}),
+    });
+    const chair = {
+      instanceId: "chair",
+      model: "chair-model",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const evaluator = {
+      instanceId: "eval",
+      model: "eval-model",
+      options: [{ id: "effort", value: "low" }],
+    };
+    const baseForumTeam = {
+      mode: "forum" as const,
+      kind: "code" as const,
+      autoSize: false,
+      helpers: [makeHelper(1)],
+      pool: [],
+      sources: [],
+      skills: [],
+      evaluation: "independent" as const,
+      synthesis: true,
+      forum: {
+        chair,
+        evaluator: "decision" as const,
+        autonomous: true,
+        maxPosts: 4,
+      },
+    };
+
+    const decodeTeam = Schema.decodeUnknownSync(SwarmTeam);
+    const encodeTeam = Schema.encodeSync(SwarmTeam);
+    const decodeForumTeam = Schema.decodeUnknownSync(ForumSwarmTeam);
+
+    // Valid forum roundtrips: 1 helper w/ decision evaluator, 8 helpers w/ model evaluator.
+    expect(decodeTeam(encodeTeam(decodeTeam(baseForumTeam)))).toEqual(baseForumTeam);
+    expect(decodeForumTeam(baseForumTeam)).toEqual(baseForumTeam);
+
+    const eightHelpers = Array.from({ length: 8 }, (_, index) => makeHelper(index));
+    const maxForumTeam = {
+      ...baseForumTeam,
+      helpers: eightHelpers,
+      pool: [chair, evaluator],
+      forum: { chair, evaluator, autonomous: false, maxPosts: 10 },
+    };
+    expect(decodeTeam(encodeTeam(decodeTeam(maxForumTeam)))).toEqual(maxForumTeam);
+    expect(decodeTeam({ ...maxForumTeam, forum: { ...maxForumTeam.forum, maxPosts: 64 } })).toEqual(
+      { ...maxForumTeam, forum: { ...maxForumTeam.forum, maxPosts: 64 } },
+    );
+
+    // Preserved modes remain valid without `forum`, including autoSize, empty helpers, >8 helpers.
+    const preserved = [
+      { ...baseForumTeam, mode: "one", autoSize: false, helpers: [] },
+      { ...baseForumTeam, mode: "compare", autoSize: true, helpers: [] },
+      {
+        ...baseForumTeam,
+        mode: "swarm",
+        autoSize: true,
+        helpers: Array.from({ length: 9 }, (_, index) => makeHelper(index, false)),
+      },
+    ].map(({ forum: _omit, ...rest }) => rest);
+    for (const candidate of preserved) {
+      expect(decodeTeam(candidate)).toEqual(candidate);
+      expect(() => decodeForumTeam(candidate)).toThrow();
+    }
+
+    // Malformed forum configurations must fail.
+    const duplicateOption = [
+      { id: "effort", value: "high" },
+      { id: " effort ", value: "low" },
+    ];
+    const invalidTeams: ReadonlyArray<unknown> = [
+      // Missing forum on forum mode
+      (({ forum: _omit, ...rest }) => rest)(baseForumTeam),
+      // All Hands present on non-forum modes
+      { ...baseForumTeam, mode: "one" },
+      { ...baseForumTeam, mode: "compare" },
+      { ...baseForumTeam, mode: "swarm" },
+      // autoSize disallowed in forum mode
+      { ...baseForumTeam, autoSize: true },
+      // Helper count bounds (1-8)
+      { ...baseForumTeam, helpers: [] },
+      {
+        ...maxForumTeam,
+        helpers: Array.from({ length: 9 }, (_, index) => makeHelper(index)),
+        forum: { ...maxForumTeam.forum, maxPosts: 64 },
+      },
+      // Unpinned helper
+      { ...baseForumTeam, helpers: [makeHelper(1, false)] },
+      // maxPosts bounds (integer 4-64 and >= helpers.length + 2)
+      { ...baseForumTeam, forum: { ...baseForumTeam.forum, maxPosts: 3 } },
+      { ...baseForumTeam, forum: { ...baseForumTeam.forum, maxPosts: 65 } },
+      { ...baseForumTeam, forum: { ...baseForumTeam.forum, maxPosts: 4.5 } },
+      {
+        ...baseForumTeam,
+        helpers: [makeHelper(1), makeHelper(2), makeHelper(3)],
+        forum: { ...baseForumTeam.forum, maxPosts: 4 },
+      },
+      {
+        ...maxForumTeam,
+        forum: { ...maxForumTeam.forum, maxPosts: 9 },
+      },
+      // Duplicate option IDs across chair, evaluator, helper target, pool
+      {
+        ...baseForumTeam,
+        forum: { ...baseForumTeam.forum, chair: { ...chair, options: duplicateOption } },
+      },
+      {
+        ...baseForumTeam,
+        forum: { ...baseForumTeam.forum, evaluator: { ...evaluator, options: duplicateOption } },
+      },
+      {
+        ...baseForumTeam,
+        helpers: [{ ...makeHelper(1), target: { ...chair, options: duplicateOption } }],
+      },
+      {
+        ...baseForumTeam,
+        pool: [{ ...chair, options: duplicateOption }],
+      },
+    ];
+    for (const invalid of invalidTeams) {
+      expect(() => decodeTeam(invalid)).toThrow();
     }
   });
 

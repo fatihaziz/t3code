@@ -29,6 +29,12 @@ const ALL_MCP_CAPABILITIES = [
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
+export const FORUM_TOOL_NAME = "t3_forum";
+export const FORUM_PEER_THREAD_PREFIX = "forum:peer:";
+
+export const isForumPeerThread = (threadId: ThreadId | undefined): boolean =>
+  threadId !== undefined && threadId.startsWith(FORUM_PEER_THREAD_PREFIX);
+
 export interface McpThreadCaller {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;

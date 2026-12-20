@@ -19,6 +19,8 @@ import {
   DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
   DEFAULT_USAGE_SUBSCRIPTION_PRICES_USD,
   DEFAULT_USAGE_USD_TO_IDR_RATE,
+  decodeSparseServerSettings,
+  encodeSparseServerSettings,
   MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   MAX_USAGE_SUBSCRIPTION_PRICE_USD,
   MAX_USAGE_USD_TO_IDR_RATE,
@@ -525,5 +527,106 @@ describe("usage quota efficiency settings", () => {
     expect(() =>
       decodeClientSettings({ usageSubscriptionPricesUsd: { codex: Number.POSITIVE_INFINITY } }),
     ).toThrow();
+  });
+});
+
+describe("forumDefaults server settings", () => {
+  const validForumDefaults = {
+    mode: "forum" as const,
+    kind: "code" as const,
+    autoSize: false,
+    helpers: [
+      {
+        id: "a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2f1",
+        role: "Security",
+        instructions: "Audit boundaries",
+        target: {
+          instanceId: "codex",
+          model: "gpt-5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      },
+      {
+        id: "a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2f2",
+        role: "Perf",
+        instructions: "Check hot paths",
+        target: {
+          instanceId: "claudeAgent",
+          model: "sonnet",
+          options: [{ id: "effort", value: "medium" }],
+        },
+      },
+    ],
+    pool: [],
+    sources: [],
+    skills: [],
+    evaluation: "independent" as const,
+    synthesis: true,
+    forum: {
+      chair: {
+        instanceId: "codex",
+        model: "gpt-5",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+      evaluator: "decision" as const,
+      autonomous: true,
+      maxPosts: 6,
+    },
+  };
+
+  it("defaults to null, roundtrips forum-only defaults, and enforces settings:write scope", () => {
+    expect(DEFAULT_SERVER_SETTINGS.forumDefaults).toBeNull();
+    expect(decodeServerSettings({}).forumDefaults).toBeNull();
+
+    const patch = { forumDefaults: validForumDefaults };
+    const decodedPatch = decodeServerSettingsPatch(patch);
+    expect(decodedPatch).toEqual(patch);
+    expect(requiredScopesForServerSettingsPatch(decodedPatch)).toEqual([AuthSettingsWriteScope]);
+    expect(requiredScopesForServerSettingsPatch({ forumDefaults: null })).toEqual([
+      AuthSettingsWriteScope,
+    ]);
+
+    const settings = decodeServerSettings(patch);
+    expect(settings.forumDefaults).toEqual(validForumDefaults);
+    expect(decodeSparseServerSettings(encodeSparseServerSettings(settings)).forumDefaults).toEqual(
+      validForumDefaults,
+    );
+    expect(encodeServerSettings(settings).forumDefaults).toEqual(validForumDefaults);
+    expect(decodeServerSettingsPatch({ forumDefaults: null })).toEqual({ forumDefaults: null });
+  });
+
+  it("rejects non-forum modes and malformed forum defaults", () => {
+    const nonForumModes = (["one", "compare", "swarm"] as const).map((mode) => {
+      const { forum: _omit, ...rest } = validForumDefaults;
+      return { ...rest, mode };
+    });
+    const invalidValues: ReadonlyArray<unknown> = [
+      ...nonForumModes,
+      { ...validForumDefaults, autoSize: true },
+      { ...validForumDefaults, helpers: [] },
+      {
+        ...validForumDefaults,
+        helpers: [{ ...validForumDefaults.helpers[0]!, target: undefined }],
+      },
+      { ...validForumDefaults, forum: { ...validForumDefaults.forum, maxPosts: 3 } },
+      { ...validForumDefaults, forum: { ...validForumDefaults.forum, maxPosts: 65 } },
+      {
+        ...validForumDefaults,
+        forum: {
+          ...validForumDefaults.forum,
+          chair: {
+            ...validForumDefaults.forum.chair,
+            options: [
+              { id: "reasoningEffort", value: "high" },
+              { id: "reasoningEffort", value: "low" },
+            ],
+          },
+        },
+      },
+    ];
+    for (const forumDefaults of invalidValues) {
+      expect(() => decodeServerSettings({ forumDefaults })).toThrow();
+      expect(() => decodeServerSettingsPatch({ forumDefaults })).toThrow();
+    }
   });
 });

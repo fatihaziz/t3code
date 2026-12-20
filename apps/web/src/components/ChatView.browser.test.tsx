@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -1044,6 +1045,161 @@ it("selects an ACP skill after /swarm and dispatches it with the active team", a
       }),
     ),
   );
+});
+
+it("renders the dedicated All Hands stream and routes human replies without starting the normal composer", async () => {
+  const parent = threadWithHistory("parent-discussion", 0);
+  const room = threadWithHistory("forum:room:discussion", 0);
+  using _environment = installFakeEnvironment([parent, room], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${room.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("region", { name: "All Hands discussion" })).toBeVisible();
+  const target = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const now = DateTime.makeUnsafe(1000);
+  const common = {
+    threadId: room.id,
+    nodeId: null,
+    runId: null,
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    attachments: [],
+    creationSource: "server",
+    createdBy: "agent",
+    role: "assistant",
+  } as const;
+  await act(() =>
+    emitThreadEvent(room.id, {
+      type: "message.updated",
+      payload: {
+        ...common,
+        id: MessageId.make("topic"),
+        text: "Which route?",
+        forum: {
+          sequence: 1,
+          author: parent.id,
+          kind: "open",
+          requestId: "open",
+          roster: {
+            mode: "forum",
+            kind: "code",
+            autoSize: false,
+            pool: [],
+            skills: [],
+            sources: [],
+            evaluation: "none",
+            synthesis: false,
+            helpers: [
+              {
+                id: "6f482735-367c-4a2b-b546-25d5e4d9403e",
+                role: "Reviewer",
+                instructions: "",
+                target,
+              },
+            ],
+            forum: { chair: target, evaluator: "decision", autonomous: false, maxPosts: 12 },
+          },
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText("Context handoff")).toBeVisible();
+  await act(() =>
+    emitThreadEvent(room.id, {
+      type: "message.updated",
+      payload: {
+        ...common,
+        id: MessageId.make("finding"),
+        text: "#2 · Reviewer · finding\n\nUse the bypass.",
+        forum: {
+          sequence: 2,
+          author: ThreadId.make("forum:peer:discussion:0"),
+          kind: "finding",
+          requestId: "post",
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText("Use the bypass.")).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Reply to message #2" }).click();
+  await page.getByRole("textbox", { name: "Reply to All Hands" }).fill("Show evidence");
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: room.id,
+        text: "Show evidence",
+        context: expect.objectContaining({ forumReplyTo: 2 }),
+      }),
+    ),
+  );
+});
+
+it("keeps All Hands on a refused send and consumes it only after a successful retry", async () => {
+  const thread = threadWithHistory("all-hands-retry", 0);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await insertText("Which route?");
+  await page.getByRole("button", { name: "Configure swarm" }).click();
+  await page.getByRole("button", { name: "All Hands", exact: true }).click();
+  await page.getByRole("button", { name: "Apply once" }).click();
+  const applied = page.getByRole("button", { name: "Remove All Hands from draft" });
+  await expect.element(applied).toBeVisible();
+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+  {
+    using refusal = holdRpc(
+      ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      Effect.fail(new LaunchRefused()),
+    );
+    await editor.click();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(refusal.calls).toContainEqual(
+        expect.objectContaining({
+          type: "message.dispatch",
+          text: "Which route?",
+          context: expect.objectContaining({ team: expect.objectContaining({ mode: "forum" }) }),
+        }),
+      ),
+    );
+    refusal.release();
+    await expect.element(editor).toHaveTextContent("Which route?");
+    await expect.element(applied).toBeVisible();
+  }
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "Which route?",
+        context: expect.objectContaining({ team: expect.objectContaining({ mode: "forum" }) }),
+      }),
+    ),
+  );
+  await expect.element(applied).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Use automatic swarm" }))
+    .toHaveAttribute("aria-pressed", "false");
 });
 
 it("allows toggling Swarm Auto off and keeps it on across Enter when enabled", async () => {

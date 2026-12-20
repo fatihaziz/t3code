@@ -5,6 +5,7 @@ export type TeamDraft = SwarmTeam & { readonly context: "current" | "new" };
 
 // Use fresh request keys even for a reused preset. The server uses these for idempotency.
 export function teamForSend(team: SwarmTeam): SwarmTeam {
+  if (team.mode === "forum") return team;
   return {
     ...team,
     helpers: team.helpers.map((helper) => ({ ...helper, id: randomUUID() })),

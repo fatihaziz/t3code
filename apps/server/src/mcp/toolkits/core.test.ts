@@ -33,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -46,6 +47,8 @@ import {
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../../orchestration-v2/ThreadMessageIntake.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -1132,6 +1135,244 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
             ],
           }),
         ),
+      ),
+    ),
+  );
+});
+
+it.effect("opens All Hands through MCP from a worker and delivers a bounded chair decision", () => {
+  const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+  const instanceId = ProviderInstanceId.make("codex");
+  const driver = ProviderDriverKind.make("codex");
+  const modelSelection = { instanceId, model: "gpt-5" };
+  const roster = {
+    mode: "forum",
+    kind: "code",
+    autoSize: false,
+    pool: [],
+    skills: [],
+    sources: [],
+    evaluation: "none",
+    synthesis: false,
+    helpers: ["Reviewer", "Analyst"].map((role, i) => ({
+      id: "6f482735-367c-4a2b-b546-25d5e4d9403" + i,
+      role,
+      instructions: "",
+      target: modelSelection,
+    })),
+    forum: { chair: modelSelection, evaluator: modelSelection, maxPosts: 4, autonomous: true },
+  } as const;
+  const base = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-all-hands-",
+    settings: { forumDefaults: roster },
+    adapterRegistry: ProviderAdapterRegistry.layerSingle(
+      McpToolkitSupport.makeScriptedProviderAdapter({
+        instanceId,
+        driver,
+        model: modelSelection.model,
+        cwd: process.cwd(),
+        capabilities: CodexProviderCapabilities,
+        turns,
+      }),
+    ),
+    providerRegistry: ProviderRegistryMock.layer([
+      {
+        instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-09-13T00:00:00.000Z",
+        models: [{ slug: modelSelection.model, name: "Test", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+    ]),
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const projectId = ProjectId.make("project:all-hands");
+    const projects = yield* ProjectService.ProjectService;
+    yield* projects.create({
+      projectId,
+      commandId: CommandId.make("create:project"),
+      title: "Test",
+      workspaceRoot: process.cwd(),
+    });
+    yield* threads.dispatch({
+      type: "thread.create",
+      threadId,
+      projectId,
+      commandId: CommandId.make("create:worker"),
+      title: "Worker",
+      createdBy: "agent",
+      creationSource: "mcp",
+      modelSelection,
+      branch: null,
+      worktreePath: null,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    yield* threads.sendToThread({
+      projectId,
+      threadId,
+      mode: "queue",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("send:worker"),
+      messageId: MessageId.make("worker:message"),
+      text: "The violet bridge has a 12 tonne limit.",
+      attachments: [],
+    });
+    yield* worker.drain();
+    const call = (actor: ThreadId, args: Record<string, unknown>) =>
+      server.callTool({ name: "t3_forum", arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          thread: {
+            threadId: actor,
+            providerInstanceId: instanceId,
+            providerSessionId: "session:" + actor,
+            subagent: actor === threadId,
+          },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const topic = { action: "open", requestId: "open", text: "Which route?" };
+    const opened = yield* call(threadId, topic);
+    expect(opened.isError, JSON.stringify(opened.content)).toBe(false);
+    expect((yield* call(threadId, topic)).structuredContent).toEqual(opened.structuredContent);
+    yield* worker.drain();
+    const roomId = (yield* threads.getThreadProjection(threadId)).messages.find((m) => m.forum)!
+      .forum!.author;
+    const log = () => threads.getThreadProjection(roomId);
+    const [reviewer, analyst] = (yield* log()).messages[0]!.forum!.wakes!;
+    expect(turns).toHaveLength(3);
+    expect(turns.find((t) => t.turn.threadId === reviewer)?.turn.message.text).toContain(
+      "12 tonne",
+    );
+    const post = yield* call(reviewer!, {
+      action: "post",
+      requestId: "trace",
+      roomId,
+      text: "The load is 13 tonnes.",
+    });
+    expect(post.isError, JSON.stringify(post.content)).toBe(false);
+    yield* worker.drain();
+    const [advisor, chair] = (yield* log()).messages.find((m) => m.forum?.sequence === 2)!.forum!
+      .wakes!;
+    const chairTurn = turns.find((t) => t.turn.threadId === chair);
+    expect(chairTurn?.turn.message.text).toContain("last wake");
+    expect(chairTurn?.turn.message.text).toContain("12 tonne");
+    expect(
+      (yield* call(analyst!, {
+        action: "post",
+        kind: "challenge",
+        requestId: "counter",
+        roomId,
+        text: "Load might be split.",
+      })).isError,
+    ).toBe(false);
+    expect(
+      (yield* call(advisor!, {
+        action: "advise",
+        recommendation: "conclude",
+        requestId: "advice",
+        roomId,
+        text: "Use the bypass.",
+      })).isError,
+    ).toBe(false);
+    expect(
+      (yield* call(chair!, { action: "read", roomId, after: 2 })).structuredContent,
+    ).toMatchObject({ result: expect.stringContaining("Load might be split") });
+    const verdict = {
+      action: "verdict",
+      roomId,
+      requestId: "decision",
+      replyTo: 4,
+      decision: "Bypass",
+      evidence: "13 > 12",
+      dissent: "Split load",
+      nextAction: "Check route",
+      reopenCondition: "Lower weight",
+    };
+    expect((yield* call(analyst!, verdict)).isError).toBe(true);
+    expect((yield* call(chair!, verdict)).isError).toBe(false);
+    yield* worker.drain();
+    expect(turns).toHaveLength(5);
+    const parent = yield* threads.getThreadProjection(threadId);
+    expect(parent.runs.filter((r) => r.status === "queued")).toHaveLength(1);
+    expect(
+      parent.messages.some(
+        (m) => m.senderThreadId === roomId && m.text.includes("Decision: Bypass"),
+      ),
+    ).toBe(true);
+
+    // First send goes through launchThread; existing threads, replies and Stop use dispatchCommand.
+    const launch = {
+      threadId: ThreadId.make("manual:all-hands"),
+      projectId,
+      commandId: CommandId.make("manual:create"),
+      title: "Manual",
+      modelSelection,
+      createdBy: "user",
+      creationSource: "web",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        text: "Compare routes",
+        messageId: MessageId.make("manual:open"),
+        attachments: [],
+        context: { version: 1, team: roster, records: [] },
+      },
+    } as const;
+    const manual = yield* ThreadMessageIntake.launchThread(launch);
+    const replay = yield* ThreadMessageIntake.launchThread(launch);
+    expect(replay.sequence).toBe(manual.sequence);
+    expect(replay.projection.runs).toHaveLength(0);
+    expect(replay.projection.messages).toHaveLength(1);
+    const manualRoom = manual.projection.messages[0]!.forum!.author;
+    yield* ThreadMessageIntake.dispatchCommand(
+      {
+        type: "message.dispatch",
+        threadId: manualRoom,
+        commandId: CommandId.make("manual:reply"),
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make("manual:reply"),
+        text: "Weigh alternate routes",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        context: { version: 1, records: [], forumReplyTo: 1 },
+      },
+      { managesProviders: false },
+    );
+    yield* ThreadMessageIntake.dispatchCommand(
+      {
+        type: "thread.stop",
+        threadId: manualRoom,
+        commandId: CommandId.make("manual:stop"),
+      },
+      { managesProviders: false },
+    );
+    const stopped = yield* threads.getThreadProjection(manualRoom);
+    expect(stopped.messages.some((m) => m.forum?.kind === "stop")).toBe(true);
+    expect(stopped.messages.some((m) => m.forum?.replyTo === 1)).toBe(true);
+    for (const id of stopped.messages.flatMap((m) => m.forum?.wakes ?? [])) {
+      const runs = (yield* threads.getThreadProjection(id)).runs;
+      expect(runs.some((run) => run.status === "queued")).toBe(false);
+    }
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerForumToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(DocumentText.layer),
+        Layer.provideMerge(base),
       ),
     ),
   );

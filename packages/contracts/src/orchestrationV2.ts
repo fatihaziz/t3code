@@ -1,4 +1,4 @@
-import { OrchestrationMessageContext } from "./composerContext.ts";
+import { OrchestrationMessageContext, SwarmTeam } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -1765,7 +1765,34 @@ export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction
 export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, AssetImageDimensions);
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
+// Server-authored room log. Never accepted on message.dispatch, including via composer context.
+const ForumEntry = Schema.Struct({
+  sequence: PositiveInt,
+  kind: Schema.Literals([
+    "open",
+    "finding",
+    "challenge",
+    "reply",
+    "advice",
+    "failure",
+    "verdict",
+    "stop",
+    "link",
+  ]),
+  author: ThreadId,
+  requestId: TrimmedNonEmptyString,
+  wakes: Schema.optional(Schema.Array(ThreadId)),
+  replyTo: Schema.optional(PositiveInt),
+  recommendation: Schema.optional(
+    Schema.Literals(["continue", "investigate", "challenge", "conclude", "reopen"]),
+  ),
+  roster: Schema.optional(SwarmTeam),
+  handoff: Schema.optional(Schema.String),
+});
+export type ForumEntry = typeof ForumEntry.Type;
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
+  forum: Schema.optional(ForumEntry),
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -4203,6 +4230,17 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("forum.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    attachments: Schema.Array(ChatAttachment),
+    context: Schema.optional(OrchestrationMessageContext),
+    text: Schema.String,
+    human: Schema.Boolean,
+    entry: ForumEntry,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

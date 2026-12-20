@@ -54,9 +54,12 @@ const refuseOutsideConstruction = (token: symbol) => {
   }
 };
 
+type AllowForumPeer = (params: unknown) => boolean;
+
 let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
+  allowForumPeer: AllowForumPeer,
   forwarded?: Forwarded<P, A, E, R>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
@@ -69,6 +72,8 @@ type RemoteCheck<P> = (
   params: P,
 ) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
 let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
+
+let allowForumPeerOf: <Handler>(declaration: Declaration<Handler>) => AllowForumPeer;
 
 /** What a call answered in a linked environment does here before it returns. */
 type Forwarded<P, A, E, R> = (
@@ -96,31 +101,45 @@ let handlersLayer: <Tools extends Record<string, Tool.Any>, EX, RX>(
 export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
+  readonly #allowForumPeer: AllowForumPeer;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
+    allowForumPeer: AllowForumPeer,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
+    this.#allowForumPeer = allowForumPeer;
     this.#forwarded = forwarded;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, allowForumPeer, forwarded) =>
       new Declaration(
         builtHere,
         handle,
         remote,
+        allowForumPeer,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
+    allowForumPeerOf = (declaration) => declaration.#allowForumPeer;
     forwardedOf = (declaration) => declaration.#forwarded;
   }
 }
+
+const allowAll = () => true;
+const denyAll = () => false;
+
+const forumPeerDenied = (name: string) =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: `All Hands participant threads may only call \`${McpInvocationContext.FORUM_TOOL_NAME}\` and read-only tools, not \`${name}\`.`,
+  });
 
 const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) =>
@@ -154,6 +173,7 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
   declare(
     (params: P) => handle(params),
     () => Effect.void,
+    allowAll,
   );
 
 // Each of these reads holds one of the server's four SQLite readers for seconds on a large
@@ -165,7 +185,11 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
   reads((params: P) => historyReads.withPermits(1)(handle(params)));
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
+  declare(
+    (params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))),
+    undefined,
+    allowAll,
+  );
 
 export const actsAsCaller = <P, A, E, R>(
   handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,
@@ -177,6 +201,7 @@ export const actsAsCaller = <P, A, E, R>(
         Effect.flatMap(({ caller }) => handle(params, caller?.activeRunId ?? null)),
       ),
     undefined,
+    denyAll,
   );
 
 /**
@@ -205,6 +230,7 @@ export const writes = <P, A, E, R>(
         Effect.flatMap(() => handle(params)),
       ),
     () => orchestratingCaller,
+    denyAll,
   );
 
 /**
@@ -222,6 +248,7 @@ export const writesOwnerWork = <P, A, E, R>(
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
     () => check,
+    denyAll,
   );
 };
 
@@ -234,6 +261,7 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
         Effect.flatMap(() => handle(params)),
       ),
     () => writingCaller,
+    denyAll,
   );
 
 export const writesThreads = <P, A, E, R>(
@@ -268,6 +296,7 @@ export const writesThreads = <P, A, E, R>(
         );
       }),
     () => writingCaller,
+    denyAll,
   );
 
 const escalationDenied = (refusal: DispatchModeRefusal) =>
@@ -318,6 +347,7 @@ export const startsThreads = <P, A, E, R>(
         return yield* handle(params, yield* started(caller, params));
       }),
     (params: P) => Effect.flatMap(writingCaller, (caller) => started(caller, params)),
+    denyAll,
   );
 };
 
@@ -330,6 +360,7 @@ export const either = <P, A, E, R, A2, E2, R2>(
   const remotes = [remoteCheckOf(first), remoteCheckOf(second)] as ReadonlyArray<
     RemoteCheck<P> | undefined
   >;
+  const forumPeerChecks = [allowForumPeerOf(first), allowForumPeerOf(second)] as const;
   return declare(
     (params: P): Effect.Effect<A | A2, E | E2, R | R2> =>
       useFirst(params) ? checkedHandler(first)(params) : checkedHandler(second)(params),
@@ -341,6 +372,7 @@ export const either = <P, A, E, R, A2, E2, R2>(
           message: "This action acts as the calling thread, which is here. Omit environmentId.",
         }),
       ),
+    (params) => forumPeerChecks[useFirst(params as P) ? 0 : 1](params),
   );
 };
 
@@ -355,6 +387,7 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
   declare(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    allowForumPeerOf(declaration),
     forwarded,
   );
 
@@ -393,6 +426,7 @@ export const writesEnvironment = <P, A, E, R>(
       orchestratingCaller.pipe(
         Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
       ),
+    denyAll,
   );
 };
 
@@ -468,9 +502,14 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
   const handlers: Record<string, unknown> = { ...checked };
+  const forumPeerAllow = new Map<string, AllowForumPeer>();
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
     if (tool === undefined) continue;
+    forumPeerAllow.set(
+      name,
+      name === McpInvocationContext.FORUM_TOOL_NAME ? allowAll : allowForumPeerOf(declaration),
+    );
     const remote = remoteCheckOf(declaration);
     if (
       remote === undefined &&
@@ -505,12 +544,21 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
   }
-  // The MCP result of a declared failure is its message, so its code is noted here for analytics.
+  // The forum peer gate runs before forwarding, and analytics notes declared failure codes here.
   for (const [name, handle] of Object.entries(handlers)) {
+    const allowForumPeer = forumPeerAllow.get(name) ?? allowAll;
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
-      ).pipe(
+      McpInvocationContext.McpInvocationContext.pipe(
+        Effect.flatMap((scope) =>
+          McpInvocationContext.isForumPeerThread(scope.thread?.threadId) && !allowForumPeer(params)
+            ? Effect.fail(forumPeerDenied(name))
+            : Effect.void,
+        ),
+        Effect.andThen(
+          (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
+            params,
+          ),
+        ),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

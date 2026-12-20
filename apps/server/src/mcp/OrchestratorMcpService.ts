@@ -3393,6 +3393,9 @@ const make = Effect.gen(function* () {
         return yield* failure("parent_not_active", "Cannot verify the active run's user message.");
       }
       const team = message.context?.team;
+      if (team?.mode === "forum" || parent.thread.id.startsWith("forum:")) {
+        return yield* failure("invalid_request", "All Hands participants cannot delegate.");
+      }
       if (team?.mode === "one") {
         return yield* failure("invalid_request", "Solo mode does not permit delegation.");
       }

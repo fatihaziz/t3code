@@ -2591,3 +2591,110 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("persists, atomically replaces, reloads across restart, and clears forumDefaults", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const reload = Effect.gen(function* () {
+      const fresh = yield* ServerSettingsModule.ServerSettingsService;
+      return yield* fresh.getSettings;
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(ServerSettingsModule.layer).pipe(
+          Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+        ),
+      ),
+    );
+
+    const first = {
+      mode: "forum" as const,
+      kind: "code" as const,
+      autoSize: false,
+      helpers: [
+        {
+          id: "a20d2cb0-0ed2-4b42-88b7-16fa9b0fc2f1",
+          role: "Reviewer",
+          instructions: "Check invariants",
+          target: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5",
+            options: [{ id: "reasoningEffort", value: "high" }],
+          },
+        },
+      ],
+      pool: [],
+      sources: [],
+      skills: [],
+      evaluation: "independent" as const,
+      synthesis: true,
+      forum: {
+        chair: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+        evaluator: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "sonnet",
+          options: [{ id: "effort", value: "low" }],
+        },
+        autonomous: true,
+        maxPosts: 8,
+      },
+    };
+    const replacement = {
+      ...first,
+      forum: {
+        chair: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "opus",
+        },
+        evaluator: "decision" as const,
+        autonomous: false,
+        maxPosts: 4,
+      },
+    };
+
+    assert.isNull((yield* service.getSettings).forumDefaults);
+
+    const saved = yield* service.updateSettings({ forumDefaults: first });
+    assert.deepEqual(saved.forumDefaults, first);
+    const rawAfterSave = JSON.parse(yield* fs.readFileString(config.settingsPath)) as Record<
+      string,
+      unknown
+    >;
+    assert.deepEqual(rawAfterSave.forumDefaults, first);
+    assert.deepEqual((yield* reload).forumDefaults, first);
+
+    // Replacing must not leak stale `chair.options` or `evaluator.options` via deepMerge.
+    const replaced = yield* service.updateSettings({ forumDefaults: replacement });
+    assert.deepEqual(replaced.forumDefaults, replacement);
+    assert.isUndefined(replaced.forumDefaults?.forum?.chair.options);
+    assert.deepEqual((yield* reload).forumDefaults, replacement);
+
+    const rejected = yield* service
+      .updateSettings({
+        forumDefaults: { ...replacement, mode: "swarm" },
+      })
+      .pipe(Effect.flip);
+    assert.equal(rejected.operation, "normalize");
+    assert.deepEqual((yield* reload).forumDefaults, replacement);
+
+    const cleared = yield* service.updateSettings({ forumDefaults: null });
+    assert.isNull(cleared.forumDefaults);
+    const rawAfterClear = JSON.parse(yield* fs.readFileString(config.settingsPath)) as Record<
+      string,
+      unknown
+    >;
+    assert.isFalse(Object.hasOwn(rawAfterClear, "forumDefaults"));
+    assert.isNull((yield* reload).forumDefaults);
+  }).pipe(
+    Effect.provide(
+      layerServerSettings().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);

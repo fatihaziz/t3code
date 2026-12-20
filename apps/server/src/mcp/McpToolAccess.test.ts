@@ -50,6 +50,7 @@ const backgroundThreadId = ThreadId.make("thread:background");
 const oldProviderThreadId = ThreadId.make("thread:old-provider-background");
 const archivedThreadId = ThreadId.make("thread:archived-background");
 const unknownOwnerThreadId = ThreadId.make("thread:unknown-background-owner");
+const forumPeerThreadId = ThreadId.make("forum:peer:room-1:alice");
 
 const seedThread = (
   projections: ProjectionStore.ProjectionStoreV2["Service"],
@@ -218,6 +219,9 @@ const makeSeededThreadsLayer = () => {
 
       yield* seedThread(projections, unknownOwnerThreadId);
       yield* seedUnknownOwnerSubagent(projections, unknownOwnerThreadId);
+
+      yield* seedThread(projections, forumPeerThreadId);
+      yield* seedRun(projections, forumPeerThreadId, "running");
     }),
   );
   return seed.pipe(Layer.provideMerge(layerBase));
@@ -294,6 +298,15 @@ const ProbeToolkit = Toolkit.make(
   }),
   Tool.make("writes_environment", probe),
   Tool.make("writes_owner_work", probe),
+  Tool.make("either_access", {
+    ...probe,
+    parameters: Schema.Struct({ read: Schema.Boolean }),
+  }),
+  Tool.make("after_forwarding_read", probe),
+  Tool.make(McpInvocationContext.FORUM_TOOL_NAME, probe).annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
 );
 const ran = Effect.succeed({ ran: "ran" });
 const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
@@ -313,6 +326,16 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   ),
   writes_environment: McpToolAccess.writesEnvironment(() => ran),
   writes_owner_work: McpToolAccess.writesOwnerWork("drive owner work", () => ran),
+  either_access: McpToolAccess.either(
+    (input) => input.read,
+    McpToolAccess.reads(() => ran),
+    McpToolAccess.writes(() => ran),
+  ),
+  after_forwarding_read: McpToolAccess.afterForwarding(
+    McpToolAccess.reads(() => ran),
+    (_params, _env, result) => Effect.succeed(result),
+  ),
+  [McpInvocationContext.FORUM_TOOL_NAME]: McpToolAccess.actsAsCaller(() => ran),
 };
 const layerProbeHandlers = McpToolAccess.toLayer(ProbeToolkit, probeHandlers);
 
@@ -353,6 +376,9 @@ export const refusedAtCompileTime = () => {
       starts_threads: unchecked,
       writes_environment: unchecked,
       writes_owner_work: unchecked,
+      either_access: unchecked,
+      after_forwarding_read: unchecked,
+      [McpInvocationContext.FORUM_TOOL_NAME]: unchecked,
     }),
   );
 };
@@ -392,6 +418,7 @@ const background = threadCaller(backgroundThreadId);
 const oldProviderBackground = threadCaller(oldProviderThreadId);
 const archivedBackground = threadCaller(archivedThreadId);
 const unknownOwnerBackground = threadCaller(unknownOwnerThreadId);
+const forumPeer = threadCaller(forumPeerThreadId);
 const mismatchedProvider = {
   ...background,
   thread: { ...background.thread!, providerInstanceId: ProviderInstanceId.make("claude") },
@@ -498,6 +525,20 @@ it.layer(probeServer())("local tool access", (it) => {
     ["writes_owner_work", linkedClient, {}, "capability_denied"],
     ["writes_owner_work", atCeilingClient, {}, "ran"],
     ["writes_environment", atCeilingClient, {}, "capability_denied"],
+
+    ["reads", forumPeer, {}, "ran"],
+    ["reads_as_caller", forumPeer, {}, "ran"],
+    ["after_forwarding_read", forumPeer, {}, "ran"],
+    ["either_access", forumPeer, { read: true }, "ran"],
+    [McpInvocationContext.FORUM_TOOL_NAME, forumPeer, {}, "ran"],
+    ["acts_as_caller", forumPeer, {}, "capability_denied"],
+    ["writes", forumPeer, {}, "capability_denied"],
+    ["writes_with_capability", forumPeer, {}, "capability_denied"],
+    ["writes_threads", forumPeer, { threadId: supervisedThreadId }, "capability_denied"],
+    ["starts_threads", forumPeer, {}, "capability_denied"],
+    ["writes_environment", forumPeer, {}, "capability_denied"],
+    ["writes_owner_work", forumPeer, {}, "capability_denied"],
+    ["either_access", forumPeer, { read: false }, "capability_denied"],
   ] as const)("%s from %o with %o: %s", ([tool, scope, args, expected]) =>
     call(tool, scope, args).pipe(Effect.map((outcome) => expect(outcome).toBe(expected))),
   );
@@ -689,6 +730,15 @@ it.layer(makeLinkedProbeServer())("linked tool access", (it) => {
       { environmentId: here, threadId: fullAccessThreadId },
       "runtime_mode_escalation_denied",
     ],
+    ["reads", forumPeer, { environmentId: box }, "reads in environment-box"],
+    ["writes", forumPeer, { environmentId: box }, "capability_denied"],
+    [
+      "writes_threads",
+      forumPeer,
+      { environmentId: box, threadId: fullAccessThreadId },
+      "capability_denied",
+    ],
+    ["starts_threads", forumPeer, { environmentId: box }, "capability_denied"],
   ] as const)("a linked %s from %o with %o: %s", ([tool, scope, args, expected]) =>
     call(tool, scope, args).pipe(Effect.map((outcome) => expect(outcome).toBe(expected))),
   );

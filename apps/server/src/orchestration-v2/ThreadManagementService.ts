@@ -53,6 +53,7 @@ import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2Pend
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -445,6 +446,10 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
 export interface ThreadManagementServiceShape {
+  readonly monitorForumTurn: <E, R>(
+    effect: Effect.Effect<void, E, R>,
+  ) => Effect.Effect<void, never, R>;
+  readonly withForumLock: KeyedLock.KeyedLock<ThreadId>["withLock"];
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
@@ -2286,6 +2291,11 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadManagementService.of({
+    withForumLock: (yield* KeyedLock.make<ThreadId>()).withLock,
+    monitorForumTurn: Effect.fn("ThreadManagementService.monitorForumTurn")(
+      <E, R>(effect: Effect.Effect<void, E, R>) =>
+        effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(layerScope), Effect.asVoid),
+    ),
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(
@@ -2309,14 +2319,23 @@ const make = Effect.gen(function* () {
                 view: conversationOnly ? "messages" : "activity",
               })).items[0]?.sourceItemId
             : undefined;
+        const forumRoom = threadId.startsWith("forum:room:");
         const page = yield* orchestrator.getThreadHistoryPage(
           threadId,
           cursor,
           firstItemId ?? throughEntryId,
           conversationOnly,
-          workMode,
+          forumRoom && throughStart ? undefined : workMode,
         );
         observe?.(workMode === "work" ? "work" : "history", page.items);
+        // Turn items alone cannot restore the opening roster, attribution or wake counts.
+        if (forumRoom) {
+          const ids = page.items.flatMap(({ sourceThreadId, item }) =>
+            sourceThreadId === threadId && "messageId" in item ? [item.messageId] : [],
+          );
+          const messages = yield* orchestrator.getMessagesById(threadId, ids);
+          return { ...page, messages: [...messages.values()] };
+        }
         return page;
       },
     ),
