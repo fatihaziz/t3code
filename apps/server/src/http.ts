@@ -85,6 +85,7 @@ import {
   browserApiCorsExposedHeaders,
   DESKTOP_RENDERER_ORIGINS,
   MCP_HTTP_PATH,
+  PACKAGED_DESKTOP_ORIGIN,
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
@@ -638,6 +639,13 @@ export const layerBrowserApiCors = Layer.unwrap(
       exposedHeaders: browserApiCorsExposedHeaders,
       maxAge: 600,
     });
+    // Electron strips Origin on packaged requests. A single fixed origin lets Chromium
+    // read the loopback catalog without granting arbitrary websites access.
+    const radioCatalogCors = HttpMiddleware.cors({
+      allowedOrigins: [PACKAGED_DESKTOP_ORIGIN],
+      allowedMethods: ["GET"],
+      allowedHeaders: browserApiCorsAllowedHeaders,
+    });
     const devCors = devOrigin
       ? HttpMiddleware.cors({
           allowedOrigins: [devOrigin, ...DESKTOP_RENDERER_ORIGINS, ...config.devAllowedOrigins],
@@ -651,14 +659,18 @@ export const layerBrowserApiCors = Layer.unwrap(
     return HttpRouter.middleware(
       (httpEffect) => {
         const withWildcardCors = wildcardCors(httpEffect);
+        const withRadioCatalogCors = radioCatalogCors(httpEffect);
         const withDevCors = devCors ? devCors(httpEffect) : undefined;
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
-          const isKyotoRadioPath =
-            path === "/api/kyoto-rain-radio/tracks" ||
-            path?.startsWith("/api/kyoto-rain-radio/audio/");
-          if (isKyotoRadioPath && !withDevCors) return httpEffect;
+          if (!withDevCors && path === "/api/kyoto-rain-radio/tracks") {
+            return request.headers.origin === undefined ||
+              request.headers.origin === PACKAGED_DESKTOP_ORIGIN
+              ? withRadioCatalogCors
+              : httpEffect;
+          }
+          if (!withDevCors && path?.startsWith("/api/kyoto-rain-radio/audio/")) return httpEffect;
           if (!withDevCors) return withWildcardCors;
           if (request.headers.origin !== undefined) return withDevCors;
           if (request.method === "OPTIONS") {

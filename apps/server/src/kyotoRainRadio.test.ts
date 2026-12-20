@@ -69,6 +69,42 @@ const canCreateSymlink = (target: string, linkPath: string) =>
   });
 
 describe("Kyoto Rain Radio HTTP routes", () => {
+  it.effect(
+    "allows the packaged renderer to read the catalog even when Electron strips Origin",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kyoto-cors-" });
+        yield* populateAllTracks(dir);
+        yield* withRadioServer({ dirOverride: dir }, dir, (client) =>
+          Effect.gen(function* () {
+            const url = KyotoRainRadio.KYOTO_RAIN_RADIO_TRACKS_PATH;
+            for (const origin of [undefined, "t3code://app", "https://example.org"]) {
+              const request = HttpClientRequest.get(url);
+              const response = yield* client.execute(
+                origin ? HttpClientRequest.setHeader(request, "origin", origin) : request,
+              );
+              expect(response.status).toBe(200);
+              expect(response.headers["access-control-allow-origin"]).toBe(
+                origin === "https://example.org" ? undefined : "t3code://app",
+              );
+              expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
+              yield* response.text;
+            }
+            const preflight = yield* client.execute(
+              HttpClientRequest.options(url).pipe(
+                HttpClientRequest.setHeader("access-control-request-method", "GET"),
+                HttpClientRequest.setHeader("access-control-request-headers", "traceparent"),
+              ),
+            );
+            expect(preflight.status).toBe(204);
+            expect(preflight.headers["access-control-allow-origin"]).toBe("t3code://app");
+            expect(preflight.headers["access-control-allow-headers"]).toContain("traceparent");
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("serves full catalog without leaking host filesystem paths", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
