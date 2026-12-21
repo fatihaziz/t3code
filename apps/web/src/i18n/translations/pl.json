@@ -9537,6 +9537,8 @@
   "5e80a98bcdfca4b7": "Otwórz folder WSL",
   "5e863511e8af63b1": "iPhone i iPad",
   "5e8bbccb58ddd7fe": "Czat: Zacytuj zaznaczenie",
+  "4ac28119b33dd6eb": "Czat: Zapytaj na czacie bocznym",
+  "c5f0891af178674d": "Czat: Czytaj od tego miejsca",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -17833,6 +17835,13 @@
     ]
   ],
   "ade891d044b9530c": "Do jutra",
+  "6f39d95a6c0b8a1a": "Profile paska bocznego",
+  "a132f783b3f42c9d": "Edytuj profil",
+  "ccd2fb735391e4c4": "Usunąć profil?",
+  "263f929366fe7d30": "Projekty i wątki nie zostaną usunięte.",
+  "aba29e77e52bca46": "Usuń",
+  "3a16e63273d7d383": "Projekty",
+  "65e568c7617ad4b5": "Nie znaleziono projektów",
   "ade9e61c4ba82bd0": "Projekt",
   "ade9e9a774a9731d": [
     [
@@ -18869,6 +18878,7 @@
   "b6475c221b0fa725": "Zmień kolor akcentu",
   "b64bad46b0393fcc": "czytaj uruchomienie",
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
+  "c30fb4f0a65cceb1": "Edytuj profil",
   "b657e8b493467eb8": ["Łączenie ponownie z ", ["environment"]],
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
   "b665a3402d3b6132": "Odśwież pull requesty",
@@ -25701,6 +25711,7 @@
   "f91296e641fed934": "Otwórz stronę logowania",
   "f91a794e86e68a9f": ["i ", ["count"], " więcej"],
   "f923e3ed6cf7fd31": "Uśpij wątek",
+  "6a77d9517e0a9989": "Bezczynny",
   "f92d9132f7b85d1a": "Wczytywanie kroków…",
   "f932a5c20cca3fa7": "Zaloguj się poniżej, aby w pełni korzystać z aplikacji",
   "f9365a94ba556723": [

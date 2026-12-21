@@ -15,6 +15,7 @@ import { useMessages } from "gt-react";
 
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { projectsInProfile, type SidebarProfile } from "../sidebarProfiles";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useProjects } from "../state/entities";
 import { environmentProjects } from "../state/projects";
@@ -165,8 +166,11 @@ export function sortLogicalProjectsByRanks<
     .map(({ project }) => project);
 }
 
-export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
-  const projects = useProjects();
+export function useSidebarProjectGroups(
+  excludedEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  profile: SidebarProfile | null = null,
+) {
+  const projects = projectsInProfile(useProjects(), profile);
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const ranks = useProjectSortRanks(sortOrder, "visible");

@@ -32,6 +32,11 @@ import {
   resolveSidebarProjectScopeKeys,
 } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
+import {
+  projectsInProfile,
+  readActiveSidebarProfile,
+  type SidebarProfile,
+} from "../sidebarProfiles";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -105,10 +110,13 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     };
   };
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
-  const readProjectGroups = (excludedEnvironmentIds: ReadonlySet<EnvironmentId>) =>
+  const readProjectGroups = (
+    excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
+    profile: SidebarProfile | null,
+  ) =>
     buildSidebarProjectSnapshots(
       {
-        projects: readProjects(),
+        projects: projectsInProfile(readProjects(), profile),
         excludedEnvironmentIds,
         groupScratchProjects: true,
         settings: selectProjectGroupingSettings(getClientSettings()),
@@ -158,7 +166,8 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
           useUiStateStore.getState();
         const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
-        const groups = readProjectGroups(excludedEnvironmentIds);
+        const profile = readActiveSidebarProfile();
+        const groups = readProjectGroups(excludedEnvironmentIds, profile);
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
@@ -167,11 +176,11 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         });
         const { activeThread, activeDraftThread } = readThreadContext();
         const visibleGroups = pickableProjectGroups(groups);
-        const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
+        const restricted = excludedEnvironmentIds.size > 0 || profile !== null;
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
           scopedProjectGroups:
-            hasEnvironmentFilter && visibleGroups.length === 1
+            restricted && visibleGroups.length === 1
               ? visibleGroups
               : settings.boringSidebarEnabled
                 ? []
@@ -184,11 +193,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           return;
         }
         if (
-          !shouldCreateNewThreadInCurrentProject(
-            hasEnvironmentFilter,
-            visibleGroups.length,
-            groups.length,
-          )
+          !shouldCreateNewThreadInCurrentProject(restricted, visibleGroups.length, groups.length)
         ) {
           claim(event);
           openCommandPalette({ open: "new-thread-in" });

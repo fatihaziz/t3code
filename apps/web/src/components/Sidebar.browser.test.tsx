@@ -37,6 +37,7 @@ import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
+import { readActiveSidebarProfile } from "../sidebarProfiles";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
@@ -210,6 +211,108 @@ it("hides and restores an environment's threads and drafts from the project pick
   await page.getByRole("checkbox", { name: "All environments" }).click();
   await expect.element(remoteThread).toBeInTheDocument();
   await expect.element(draft).toBeInTheDocument();
+});
+
+it("keeps profiles local and never widens an empty profile to every project", async () => {
+  await using _viewport = await useDesktopViewport();
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const key = "t3code:sidebar:profiles:v1";
+  const settings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(settings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+  const previous = localStorage.getItem(key);
+  stack.defer(() =>
+    previous === null ? localStorage.removeItem(key) : localStorage.setItem(key, previous),
+  );
+  localStorage.removeItem(key);
+  const ui = useUiStateStore.getState();
+  const drafts = useComposerDraftStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  stack.defer(() => useComposerDraftStore.setState(drafts, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const local = project("t3code");
+  const remote = { ...local, environmentId: EnvironmentId.make("remote") };
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote, project("docs")]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    { ...threadShell(local.id, 0), title: "Review sidebar shortcuts", hasPendingApprovals: true },
+    {
+      ...threadShell(remote.id, 0),
+      title: "Check reconnect",
+      environmentId: remote.environmentId,
+      remoteWorking: true,
+    },
+  ]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  const draftId = DraftId.make("profile-draft");
+  drafts.setProjectDraftThreadId(scopeProjectRef(remote.environmentId, remote.id), draftId, {
+    threadId: ThreadId.make("unsent"),
+  });
+  drafts.setPrompt(draftId, "Keep the draft");
+  await using screen = await render(
+    <SidebarProvider>
+      <div className="flex h-[700px] w-72 flex-col">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
+    </SidebarProvider>,
+  );
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const remoteRow = screen.getByText("Check reconnect").first();
+  const localRow = screen.getByText("Review sidebar shortcuts").first();
+  const draft = screen.getByTestId("sidebar-draft-row");
+  await expect.element(remoteRow).toBeInTheDocument();
+  expect(localStorage.getItem(key)).toBeNull();
+  await button("New profile").click();
+  await expect.element(button("Save")).toBeDisabled();
+  await page.getByRole("textbox", { name: "Name" }).fill("Build");
+  await button("Save").click();
+  await expect.element(button("Edit profile")).toBeVisible();
+  await expect.element(remoteRow).not.toBeInTheDocument();
+  await expect.element(localRow).not.toBeInTheDocument();
+  await expect.element(draft).not.toBeInTheDocument();
+  await button("Edit profile").click();
+  await button("Violet").click();
+  await page.getByRole("searchbox", { name: "Search projects" }).fill("Studio");
+  await expect.element(page.getByRole("checkbox", { name: /Laptop/ })).not.toBeInTheDocument();
+  await page.getByRole("checkbox", { name: /Studio/ }).click();
+  await button("Save").click();
+  await expect.element(remoteRow).toBeInTheDocument();
+  await expect.element(draft).toBeInTheDocument();
+  await expect.element(localRow).not.toBeInTheDocument();
+  expect(readActiveSidebarProfile()?.projects).toEqual([
+    scopeProjectRef(remote.environmentId, remote.id),
+  ]);
+  expect(readActiveSidebarProfile()?.color).toBe("violet");
+  await button("All projects").click();
+  await expect.element(localRow).toBeInTheDocument();
+  await expect.element(button("Build")).toHaveAttribute("aria-description", "Working: 1");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(button("Build")).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{F2}");
+  await page.getByRole("textbox", { name: "Name" }).fill("Not saved");
+  await button("Cancel").click();
+  await expect.element(button("Build")).toBeVisible();
+  await button("All projects").click();
+  await button("Build").dblClick();
+  await page.getByRole("textbox", { name: "Name" }).fill("Delivery");
+  await button("Save").click();
+  await button("Delivery").click({ button: "right" });
+  await button("Delete").click();
+  await button("Delete").click();
+  await expect.element(button("Delivery")).not.toBeInTheDocument();
+  await expect.element(localRow).toBeInTheDocument();
+  await expect.element(remoteRow).toBeInTheDocument();
+  await expect.element(draft).toBeInTheDocument();
+  expect(readActiveSidebarProfile()).toBeNull();
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them

@@ -49,6 +49,11 @@ import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
+import {
+  readActiveSidebarProfile,
+  routeProfileSettings,
+  subscribeSidebarProfiles,
+} from "../sidebarProfiles";
 import { type M, useMessages, msg } from "gt-react";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -67,8 +72,11 @@ let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
+let unsubscribeProfile: (() => void) | undefined;
+let renderedSettings: ClientSettings | undefined;
 
 function emitClientSettingsChange() {
+  renderedSettings = undefined;
   for (const listener of clientSettingsListeners) {
     listener();
   }
@@ -98,10 +106,19 @@ function setClientSettingsHydrationStatus(nextStatus: ClientSettingsHydrationSta
 }
 
 export function subscribeClientSettings(listener: () => void): () => void {
+  if (!unsubscribeProfile && typeof window !== "undefined") {
+    unsubscribeProfile = subscribeSidebarProfiles(emitClientSettingsChange);
+    renderedSettings = undefined;
+  }
   clientSettingsListeners.add(listener);
   void hydrateClientSettings().catch(() => undefined);
   return () => {
     clientSettingsListeners.delete(listener);
+    if (clientSettingsListeners.size === 0) {
+      unsubscribeProfile?.();
+      unsubscribeProfile = undefined;
+      renderedSettings = undefined;
+    }
   };
 }
 
@@ -197,9 +214,11 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
 }
 
 export function persistClientSettingsPatch(
-  patch: ClientSettingsPatch,
+  requested: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
+  const patch = routeProfileSettings(requested);
+  if (patch !== requested && Object.keys(patch).length === 0) return Promise.resolve();
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -277,7 +296,12 @@ function splitPatch(patch: UnifiedSettingsPatch): {
 }
 
 export function getClientSettings(): ClientSettings {
-  return getClientSettingsSnapshot();
+  // Only readers see profile overrides. The persistence queue always works on the device snapshot.
+  if (renderedSettings) return renderedSettings;
+  const local = readActiveSidebarProfile()?.interface;
+  const settings = local ? { ...clientSettingsSnapshot, ...local } : clientSettingsSnapshot;
+  if (unsubscribeProfile) renderedSettings = settings;
+  return settings;
 }
 
 export function isClientSettingsHydrated(): boolean {
@@ -314,7 +338,7 @@ export function useClientSettings<T = ClientSettings>(
 ): T {
   return useSyncExternalStoreWithSelector(
     subscribeClientSettings,
-    getClientSettingsSnapshot,
+    getClientSettings,
     getDefaultClientSettings,
     selector ?? (selectWholeClientSettings as (settings: ClientSettings) => T),
     Equal.equals,
@@ -690,11 +714,15 @@ export function __resetClientSettingsPersistenceForTests(): void {
   deferredClientSettingsPatchCount = 0;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
+  unsubscribeProfile?.();
+  unsubscribeProfile = undefined;
+  renderedSettings = undefined;
   clientSettingsListeners.clear();
   clientSettingsHydrationListeners.clear();
 }
 
 export function __setClientSettingsForTests(settings: ClientSettings): void {
+  renderedSettings = undefined;
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = settings;
   clientSettingsHydrationStatus = "ready";

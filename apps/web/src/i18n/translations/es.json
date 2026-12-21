@@ -9015,6 +9015,8 @@
   "5e80a98bcdfca4b7": "Abrir carpeta de WSL",
   "5e863511e8af63b1": "iPhone y iPad",
   "5e8bbccb58ddd7fe": "Chat: citar selección",
+  "4ac28119b33dd6eb": "Chat: Preguntar en el chat lateral",
+  "c5f0891af178674d": "Chat: Leer desde aquí",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -16768,6 +16770,13 @@
     ]
   ],
   "ade891d044b9530c": "Hasta mañana",
+  "6f39d95a6c0b8a1a": "Perfiles de la barra lateral",
+  "a132f783b3f42c9d": "Editar perfil",
+  "ccd2fb735391e4c4": "¿Eliminar el perfil?",
+  "263f929366fe7d30": "No se eliminarán los proyectos ni los hilos.",
+  "aba29e77e52bca46": "Eliminar",
+  "3a16e63273d7d383": "Proyectos",
+  "65e568c7617ad4b5": "No se encontraron proyectos",
   "ade9e61c4ba82bd0": "Proyecto",
   "ade9e9a774a9731d": [
     [
@@ -17707,6 +17716,7 @@
   "b6475c221b0fa725": "Cambiar color de acento",
   "b64bad46b0393fcc": "leer la ejecución",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
+  "c30fb4f0a65cceb1": "Editar perfil",
   "b657e8b493467eb8": ["Reconectando con ", ["environment"]],
   "b65827a0bb2842d9": "requiere una actualización manual",
   "b665a3402d3b6132": "Actualizar pull requests",
@@ -24064,6 +24074,7 @@
   "f91296e641fed934": "Abrir la página de inicio de sesión",
   "f91a794e86e68a9f": ["y ", ["count"], " más"],
   "f923e3ed6cf7fd31": "Posponer hilo",
+  "6a77d9517e0a9989": "Inactivo",
   "f92d9132f7b85d1a": "Cargando pasos…",
   "f932a5c20cca3fa7": "Inicia sesión abajo para disfrutar de la mejor experiencia",
   "f9365a94ba556723": [

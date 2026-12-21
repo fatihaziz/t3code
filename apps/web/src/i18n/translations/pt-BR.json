@@ -8996,6 +8996,8 @@
   "5e80a98bcdfca4b7": "Abrir pasta do WSL",
   "5e863511e8af63b1": "iPhone e iPad",
   "5e8bbccb58ddd7fe": "Chat: citar seleção",
+  "4ac28119b33dd6eb": "Chat: Perguntar no chat lateral",
+  "c5f0891af178674d": "Chat: Ler a partir daqui",
   "5e92ec81a54f1071": [
     [
       "count",
@@ -16774,6 +16776,13 @@
     ]
   ],
   "ade891d044b9530c": "Até amanhã",
+  "6f39d95a6c0b8a1a": "Perfis da barra lateral",
+  "a132f783b3f42c9d": "Editar perfil",
+  "ccd2fb735391e4c4": "Excluir perfil?",
+  "263f929366fe7d30": "Os projetos e as conversas não serão excluídos.",
+  "aba29e77e52bca46": "Excluir",
+  "3a16e63273d7d383": "Projetos",
+  "65e568c7617ad4b5": "Nenhum projeto encontrado",
   "ade9e61c4ba82bd0": "Projeto",
   "ade9e9a774a9731d": [
     [
@@ -17701,6 +17710,7 @@
   "b6475c221b0fa725": "Alterar cor de destaque",
   "b64bad46b0393fcc": "ler a execução",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
+  "c30fb4f0a65cceb1": "Editar perfil",
   "b657e8b493467eb8": ["Reconectando a ", ["environment"]],
   "b65827a0bb2842d9": "precisa de atualização manual",
   "b665a3402d3b6132": "Atualizar pull requests",
@@ -24077,6 +24087,7 @@
   "f91296e641fed934": "Abrir a página de login",
   "f91a794e86e68a9f": ["e mais ", ["count"]],
   "f923e3ed6cf7fd31": "Adiar thread",
+  "6a77d9517e0a9989": "Inativo",
   "f92d9132f7b85d1a": "Carregando etapas…",
   "f932a5c20cca3fa7": "Entre abaixo para ter a melhor experiência",
   "f9365a94ba556723": [
