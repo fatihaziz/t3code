@@ -8,7 +8,10 @@ import type {
   ServerSettings as ServerSettingsValue,
   ThreadGroup,
 } from "@t3tools/contracts";
-import { supportsManualFailureRetry } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  MANUAL_RETRY_PROMPT,
+  supportsManualFailureRetry,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { conversationRewindCheckpoints } from "@t3tools/shared/orchestrationV2Rewind";
 import {
   latestExecutedRun,
@@ -9143,7 +9146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
     // The handoff carries the original request as history, not a second instruction to execute it.
     const dispatchText = freshRetry
-      ? "Continue the failed request in the supplied history. Check existing work first. Do not repeat completed actions."
+      ? MANUAL_RETRY_PROMPT
       : command.manualContinuationOfRunId !== undefined
         ? ""
         : delegatedCompletion === undefined

@@ -39,6 +39,46 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect.each(["provider_error", "transport_error"] as const)(
+    "Retry after %s explicitly requests completion on the same thread",
+    (failureClass) => {
+      const thread = Thread.ref(`retry-${failureClass}`);
+      return story(
+        Story.runningTurn(thread, "Build and verify the report"),
+        Story.emit(Provider.assistantMessage(thread, "Report written. Verification is next.")),
+        Story.emit(
+          Provider.turnFailed(thread, { class: failureClass, message: "Connection failed" }),
+        ),
+        Story.runs(thread, ["failed"]),
+        Story.when(Thread.continue(thread)),
+        Story.turnStarts(thread, /Retry[\s\S]*finish and verify[\s\S]*Do not repeat/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["failed", "completed"]),
+        Story.projection(thread, ({ runs }) => {
+          assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.equal(runs[1]?.manualContinuationOfRunId, runs[0]?.id);
+        }),
+      );
+    },
+  );
+
+  it.effect("retries the original message when the provider never accepted it", () => {
+    const thread = Thread.ref("undelivered-retry");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Build the report")),
+      Story.call(Provider.startTurn, { threadId: thread, text: "Build the report" }),
+      Story.fail(
+        Provider.startTurn,
+        Provider.startError("Connection failed", { refusedBeforePrompt: true }),
+      ),
+      Story.runs(thread, ["failed"]),
+      Story.when(Thread.continue(thread)),
+      Story.turnStarts(thread, /Build the report$/),
+      Story.runs(thread, ["failed", "running"]),
+    );
+  });
+
   it.effect("gives actionable guidance when native resume needs a new message", () => {
     const thread = Thread.ref("resume-unsupported");
     return Story.make({ name: "resume-unsupported" })(

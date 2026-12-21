@@ -5465,6 +5465,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           assert.notInclude(handoff!.summaryText, "Follow up.");
           assert.deepEqual(resumeMessage?.attachments, attachments);
           assert.deepEqual(resumeMessage?.context, context);
+          assert.include(resumeMessage!.text, "finish and verify");
           assert.include(resumeMessage!.text, "Do not repeat");
         } else {
           assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
