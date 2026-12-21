@@ -396,7 +396,7 @@ export function UsagePage() {
   const [customBaseline, setCustomBaseline] = useState<UsageDayRange | undefined>(undefined);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [soulRefreshNonce, setSoulRefreshNonce] = useState(0);
+  const soulRefresh = useRef<(() => void) | null>(null);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
@@ -429,7 +429,7 @@ export function UsagePage() {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !comparing || isTooEarly,
+    showingSoul ? "environments-only" : !comparing || isTooEarly,
   );
   const fallbackCompareInput = window;
   const comparisonUsage = useUsageComparison(
@@ -656,7 +656,7 @@ export function UsagePage() {
     if (refreshingRef.current) return;
 
     if (showingSoul) {
-      setSoulRefreshNonce((n) => n + 1);
+      soulRefresh.current?.();
       return;
     }
     if (showingLimits) {
@@ -985,9 +985,9 @@ export function UsagePage() {
               </p>
             ) : showingSoul ? (
               <UsageSoulErasSection
+                key={selectedEnvironments[0]!.environmentId}
                 environmentId={selectedEnvironments[0]!.environmentId}
-                refreshNonce={soulRefreshNonce}
-                onForceRefresh={() => setSoulRefreshNonce((n) => n + 1)}
+                refreshRef={soulRefresh}
               />
             ) : showingLimits ? (
               <UsageLimitsSection

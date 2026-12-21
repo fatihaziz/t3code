@@ -66,7 +66,26 @@ export const SoulEraKpiSummary = Schema.Struct({
 });
 export type SoulEraKpiSummary = typeof SoulEraKpiSummary.Type;
 
+const RequestCohort = Schema.Struct({
+  requests: Schema.Finite,
+  corrections: Schema.Finite,
+  repeats: Schema.Finite,
+  stopped: Schema.Finite,
+  met: Schema.Finite,
+  missed: Schema.Finite,
+  abandoned: Schema.Finite,
+  unknown: Schema.Finite,
+});
+
 export const SoulErasReport = Schema.Struct({
+  unmatchedTurns: Schema.optional(Schema.Finite),
+  outcomes: Schema.optional(
+    Schema.Struct({
+      uninterrupted: RequestCohort,
+      restarted: RequestCohort,
+      restartEvents: Schema.Finite,
+    }),
+  ),
   generatedAt: Schema.String,
   repoPath: Schema.String,
   soulFile: Schema.String,

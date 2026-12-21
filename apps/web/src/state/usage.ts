@@ -54,9 +54,9 @@ export interface EnvironmentUsageStatus {
   readonly summary: UsageSummary | null;
 }
 
-const usageByWindowAtom = Atom.family((windowKey: string) =>
+const usageByWindowAtom = Atom.family((windowKey: string | null) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
-    const input = JSON.parse(windowKey) as UsageSummaryInput;
+    const input = windowKey === null ? null : (JSON.parse(windowKey) as UsageSummaryInput);
     const presentations = get(environmentPresentations.presentationsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
@@ -71,7 +71,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         },
         mSource,
       );
-      if (!access.canReadDiagnostics) {
+      if (!access.canReadDiagnostics || input === null) {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
@@ -330,10 +330,12 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageReportingKind> = NO_HIDDEN_PROVIDERS,
-  enabled = true,
+  enabled: boolean | "environments-only" = true,
 ): UsageView {
   const windowKey = serializeWindowKey(input);
-  const atom = enabled ? usageByWindowAtom(windowKey) : EMPTY_ENVIRONMENTS_ATOM;
+  const atom = enabled
+    ? usageByWindowAtom(enabled === "environments-only" ? null : windowKey)
+    : EMPTY_ENVIRONMENTS_ATOM;
   const marked = useAtomValue(atom);
   const m = useMessages();
   const locale = useLocale();
@@ -374,7 +376,7 @@ export function useUsage(
   const stillReporting = selectedEnvironments.filter(
     (environment) => environment.summary === null && environment.error === null,
   ).length;
-  const isPending = enabled && answeredCount === 0 && stillReporting > 0;
+  const isPending = enabled === true && answeredCount === 0 && stillReporting > 0;
 
   const [lastAnswered, setLastAnswered] = useState<
     | (NonNullable<UsageView["shown"]> & {

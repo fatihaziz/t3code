@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type SoulEraStats,
@@ -22,10 +22,11 @@ import {
   TrendingDownIcon,
   TrendingUpIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useImperativeHandle, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { serverEnvironment } from "../../state/server";
+import { reclassifySoulEras, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
@@ -124,10 +125,10 @@ function SoulEraBarChart({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-foreground">
-            {gt`Median Task Duration (minutes) by SOUL.md Era & Reasoning Effort`}
+            {gt`Median turn duration by SOUL.md era and effort`}
           </h3>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {gt`Controlled for reasoning_effort so effort=max runs do not distort SOUL.md blame.`}
+            {gt`Minutes per matched turn. Task mix and difficulty can vary between eras.`}
           </p>
         </div>
         {hoveredEra && hoveredEffort && hovered ? (
@@ -161,7 +162,7 @@ function SoulEraBarChart({
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           className="min-w-full"
           role="img"
-          aria-label={gt`Median task duration by SOUL.md era and reasoning effort`}
+          aria-label={gt`Median turn duration by SOUL.md era and reasoning effort`}
         >
           {ticks.map((t) => {
             const y = topPad + chartHeight - (t / yMax) * chartHeight;
@@ -256,16 +257,7 @@ function SoulEraBarChart({
                   x={groupCenter}
                   y={topPad + chartHeight + 18}
                   textAnchor="middle"
-                  className={cn(
-                    "text-2xs font-semibold",
-                    era.verdictTone === "good"
-                      ? "fill-success"
-                      : era.verdictTone === "bad"
-                        ? "fill-destructive"
-                        : era.verdictTone === "warn"
-                          ? "fill-warning"
-                          : "fill-foreground",
-                  )}
+                  className="fill-foreground text-2xs font-semibold"
                 >
                   {era.name}
                 </text>
@@ -286,6 +278,86 @@ function SoulEraBarChart({
   );
 }
 
+function RequestOutcomes({ report }: { readonly report: SoulErasReport }) {
+  const gt = useGT();
+  const { outcomes, unmatchedTurns } = report;
+  return (
+    <section className="rounded-xl border border-border/70 bg-card/70 p-4 text-xs tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="inline-flex items-center gap-2 text-sm font-semibold">
+          <CheckCircle2Icon className="size-4 text-primary" />
+          {gt`Request outcomes`}
+        </h3>
+        {outcomes ? (
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <RefreshCwIcon className="size-3" />
+            {gt`Restart continuations: ${outcomes.restartEvents}`}
+          </span>
+        ) : null}
+      </div>
+      {!outcomes ? (
+        <p className="mt-2 text-muted-foreground">{gt`T3 request history unavailable.`}</p>
+      ) : outcomes.uninterrupted.requests + outcomes.restarted.requests === 0 ? (
+        <p className="mt-2 text-muted-foreground">{gt`No human requests match these filters.`}</p>
+      ) : (
+        <>
+          <div className="mt-3 overflow-x-auto">
+            <table aria-label={gt`T3 request outcomes`} className="w-full min-w-160 text-right">
+              <thead className="text-muted-foreground">
+                <tr className="border-b border-border/70">
+                  <th className="py-2 text-left" scope="col">{gt`T3 requests`}</th>
+                  {[
+                    gt`Total`,
+                    gt`Met`,
+                    gt`Missed`,
+                    gt`Abandoned`,
+                    gt`Unknown`,
+                    gt`Corrections`,
+                    gt`Repeats`,
+                    gt`Stopped`,
+                  ].map((label) => (
+                    <th key={label} scope="col" className="ps-2 font-medium">
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/50">
+                {(["uninterrupted", "restarted"] as const).map((key) => {
+                  const row = outcomes[key];
+                  return (
+                    <tr key={key}>
+                      <th scope="row" className="py-2 text-left font-medium">
+                        {key === "uninterrupted" ? gt`No restart` : gt`Restarted`}
+                      </th>
+                      <td className="font-semibold">{row.requests}</td>
+                      <td>{row.met}</td>
+                      <td>{row.missed}</td>
+                      <td>{row.abandoned}</td>
+                      <td className="text-muted-foreground">{row.unknown}</td>
+                      <td>{row.corrections}</td>
+                      <td>{row.repeats}</td>
+                      <td>{row.stopped}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-muted-foreground">
+            {gt`Only evidence-reviewed requests have a verdict. Unknown includes unreviewed work. Corrections and repeats are estimated message counts. Stopped runs may still have delivered.`}
+          </p>
+        </>
+      )}
+      {unmatchedTurns !== undefined ? (
+        <p className="mt-3 border-t border-border/60 pt-2 text-muted-foreground">
+          {gt`Separate timing sample: ${report.totalTasks} matched Codex turns, ${unmatchedTurns} without a matching SOUL revision.`}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function SoulErasSkeleton() {
   return (
     <div className="space-y-4">
@@ -302,35 +374,28 @@ function SoulErasSkeleton() {
 
 export function UsageSoulErasSection({
   environmentId,
-  refreshNonce,
-  onForceRefresh,
+  refreshRef,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly refreshNonce: number;
-  readonly onForceRefresh: () => void;
+  readonly refreshRef: Ref<() => void>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [days, setDays] = useState<number>(14);
   const [model, setModel] = useState<string>("gpt-6.3-astra");
-  const [forceRefresh, setForceRefresh] = useState<boolean>(false);
+  const [reclassifying, setReclassifying] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [hovered, setHovered] = useState<{
     readonly eraId: string;
     readonly effort: string;
   } | null>(null);
 
-  const queryInput: SoulErasInput = {
-    days,
-    model,
-    forceRefresh: forceRefresh || refreshNonce > 0,
-  };
-
-  const result = useAtomValue(
-    serverEnvironment.soulEras({
-      environmentId,
-      input: queryInput,
-    }),
-  );
+  const input: SoulErasInput = { days, model };
+  const query = serverEnvironment.soulEras({ environmentId, input });
+  const result = useAtomValue(query);
+  const refresh = useAtomRefresh(query);
+  const reclassify = useAtomCommand(reclassifySoulEras);
+  const busy = result.waiting || reclassifying;
 
   const report: SoulErasReport | null = AsyncResult.getOrElse(result, () => null);
   const errorText = result._tag === "Failure" ? Cause.pretty(result.cause) : null;
@@ -341,10 +406,21 @@ export function UsageSoulErasSection({
     ...(model !== "all" && !(report?.availableModels ?? []).includes(model) ? [model] : []),
   ];
 
-  const handleReclassify = () => {
-    setForceRefresh(true);
-    onForceRefresh();
+  // Only the command can force the API. The regular query reads its newly
+  // populated server cache, including on subsequent mounts and filter changes.
+  const handleReclassify = async () => {
+    if (busy) return;
+    setReclassifying(true);
+    setRefreshError(null);
+    try {
+      const response = await reclassify({ environmentId, input: { ...input, forceRefresh: true } });
+      if (AsyncResult.isSuccess(response)) refresh();
+      else setRefreshError(Cause.pretty(response.cause));
+    } finally {
+      setReclassifying(false);
+    }
   };
+  useImperativeHandle(refreshRef, () => handleReclassify);
 
   const selectedWindowChoice = WINDOW_CHOICES.find((w) => w.value === String(days));
 
@@ -354,7 +430,7 @@ export function UsageSoulErasSection({
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
             <GitCompareArrowsIcon className="size-3.5 text-primary" />
-            {gt`SOUL.md Era Blame`}
+            {gt`SOUL.md eras`}
           </span>
 
           {report ? (
@@ -378,10 +454,11 @@ export function UsageSoulErasSection({
 
         <div className="flex flex-wrap items-center gap-2">
           <Select
+            disabled={reclassifying}
             value={model}
             onValueChange={(v) => {
               if (v) {
-                setForceRefresh(false);
+                setRefreshError(null);
                 setModel(v);
               }
             }}
@@ -404,10 +481,11 @@ export function UsageSoulErasSection({
           </Select>
 
           <Select
+            disabled={reclassifying}
             value={String(days)}
             onValueChange={(v) => {
               if (v !== null) {
-                setForceRefresh(false);
+                setRefreshError(null);
                 setDays(Number(v));
               }
             }}
@@ -431,13 +509,18 @@ export function UsageSoulErasSection({
             </SelectPopup>
           </Select>
 
-          <Button size="xs" variant="outline" onClick={handleReclassify} disabled={result.waiting}>
-            <RefreshCwIcon className={cn("size-3", result.waiting && "animate-spin")} />
+          <Button size="xs" variant="outline" onClick={handleReclassify} disabled={busy}>
+            <RefreshCwIcon className={cn("size-3", busy && "animate-spin")} />
             {gt`Re-run Decision API`}
           </Button>
         </div>
       </div>
 
+      {refreshError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {refreshError}
+        </p>
+      ) : null}
       {report?.decisionError ? (
         <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
           <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
@@ -448,6 +531,7 @@ export function UsageSoulErasSection({
         </div>
       ) : null}
 
+      {report ? <RequestOutcomes report={report} /> : null}
       {result.waiting && !report ? (
         <SoulErasSkeleton />
       ) : errorText && !report ? (
@@ -459,16 +543,16 @@ export function UsageSoulErasSection({
             </p>
             <p className="max-w-lg text-xs text-muted-foreground">{errorText}</p>
           </div>
-          <Button size="sm" variant="outline" onClick={handleReclassify}>
+          <Button size="sm" variant="outline" onClick={refresh}>
             <RefreshCwIcon className="size-3.5" />
             {gt`Retry`}
           </Button>
         </div>
-      ) : !report || report.eras.length === 0 ? (
+      ) : !report || report.eras.length === 0 || report.totalTasks === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border/70 bg-card/40 px-6 py-12 text-center">
           <LayersIcon className="size-6 text-muted-foreground" />
           <p className="text-sm font-medium text-foreground">
-            {gt`No matching SOUL.md tasks found in this window`}
+            {gt`No matching timed turns in this window`}
           </p>
           <p className="text-xs text-muted-foreground">
             {gt`Try switching the model filter to All models or expanding the time window.`}
@@ -479,7 +563,7 @@ export function UsageSoulErasSection({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-border/70 bg-card/70 p-4">
               <div className="flex items-center justify-between text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-                <span>{gt`Tasks Analyzed`}</span>
+                <span>{gt`Timed turns`}</span>
                 <ActivityIcon className="size-3.5 text-primary" />
               </div>
               <div className="mt-2 text-2xl font-bold tabular-nums text-foreground">
@@ -494,18 +578,18 @@ export function UsageSoulErasSection({
               <div className="flex items-center justify-between text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                 <span>
                   {report.kpis.peakEra
-                    ? gt`Peak Era (Era ${report.kpis.peakEra.eraIndex} · ${report.kpis.peakEra.effort.toUpperCase()})`
-                    : gt`Peak Era`}
+                    ? gt`Shortest median · Era ${report.kpis.peakEra.eraIndex} · ${report.kpis.peakEra.effort.toUpperCase()}`
+                    : gt`Shortest median`}
                 </span>
-                <TrendingDownIcon className="size-3.5 text-success" />
+                <TrendingDownIcon className="size-3.5" />
               </div>
-              <div className="mt-2 text-2xl font-bold tabular-nums text-success">
+              <div className="mt-2 text-2xl font-bold tabular-nums">
                 {report.kpis.peakEra ? formatMinutes(report.kpis.peakEra.medianSec) : "-"}
               </div>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                 {report.kpis.peakEra
                   ? gt`${Math.round(report.kpis.peakEra.medianSec)}s med · ${report.kpis.peakEra.userCorrectionRatePct.toFixed(0)}% corr (n=${report.kpis.peakEra.taskCount})`
-                  : gt`Need >=3 tasks in an era`}
+                  : gt`Requires three timed turns`}
               </p>
             </div>
 
@@ -513,18 +597,18 @@ export function UsageSoulErasSection({
               <div className="flex items-center justify-between text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                 <span>
                   {report.kpis.worstEra
-                    ? gt`Worst Era (Era ${report.kpis.worstEra.eraIndex} · ${report.kpis.worstEra.effort.toUpperCase()})`
-                    : gt`Worst Era`}
+                    ? gt`Longest median · Era ${report.kpis.worstEra.eraIndex} · ${report.kpis.worstEra.effort.toUpperCase()}`
+                    : gt`Longest median`}
                 </span>
-                <TrendingUpIcon className="size-3.5 text-destructive" />
+                <TrendingUpIcon className="size-3.5" />
               </div>
-              <div className="mt-2 text-2xl font-bold tabular-nums text-destructive">
+              <div className="mt-2 text-2xl font-bold tabular-nums">
                 {report.kpis.worstEra ? formatMinutes(report.kpis.worstEra.medianSec) : "-"}
               </div>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                 {report.kpis.worstEra
                   ? gt`${Math.round(report.kpis.worstEra.medianSec)}s med · ${report.kpis.worstEra.userCorrectionRatePct.toFixed(0)}% corr (n=${report.kpis.worstEra.taskCount})`
-                  : gt`Need >=3 tasks in an era`}
+                  : gt`Requires three timed turns`}
               </p>
             </div>
 
@@ -532,8 +616,8 @@ export function UsageSoulErasSection({
               <div className="flex items-center justify-between text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                 <span>
                   {report.kpis.latestEraIndex
-                    ? gt`Era ${report.kpis.latestEraIndex} Tail Stalls (>15m)`
-                    : gt`Latest Tail Stalls (>15m)`}
+                    ? gt`Era ${report.kpis.latestEraIndex} turns over 15m`
+                    : gt`Latest turns over 15m`}
                 </span>
                 <ClockIcon className="size-3.5 text-warning" />
               </div>
@@ -547,7 +631,9 @@ export function UsageSoulErasSection({
                       : "text-foreground",
                 )}
               >
-                {`${report.kpis.latestEraStallRatePct.toFixed(0)}%`}
+                {report.eras.at(-1)?.taskCount
+                  ? `${report.kpis.latestEraStallRatePct.toFixed(0)}%`
+                  : "-"}
               </div>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                 {report.kpis.latestEraHasOverlay
@@ -562,11 +648,11 @@ export function UsageSoulErasSection({
           <div className="rounded-xl border border-border/70 bg-card/70 p-4">
             <div className="mb-3">
               <h3 className="text-sm font-semibold text-foreground">
-                {gt`SOUL.md Blame Breakdown`}
+                {gt`Timing by SOUL revision group`}
                 {` (${report.totalTasks})`}
               </h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {gt`Grouped by actual loaded SOUL.md content in each Codex session and classified automatically by era boundaries.`}
+                {gt`Correction flags are estimates from the next message. Confidence refers to era grouping, not completion.`}
               </p>
             </div>
 
@@ -580,9 +666,9 @@ export function UsageSoulErasSection({
                     <th className="py-2 px-2 text-right">{gt`Med`}</th>
                     <th className="py-2 px-2 text-right">{gt`Tools`}</th>
                     <th className="py-2 px-2 text-right">{gt`>15m`}</th>
-                    <th className="py-2 px-2 text-right">{gt`User Corr`}</th>
+                    <th className="py-2 px-2 text-right">{gt`Flagged`}</th>
                     <th className="py-2 px-2 text-right">{gt`Conf`}</th>
-                    <th className="py-2 ps-3">{gt`Verdict`}</th>
+                    <th className="py-2 ps-3">{gt`Timing note`}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/50">

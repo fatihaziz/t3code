@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { Clock, Duration, Effect, FileSystem, Path, Schema } from "effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ServerConfig } from "../config.ts";
 
 const CACHE_TTL_MS = 60_000;
 const EXEC_TIMEOUT = Duration.seconds(45);
@@ -42,17 +43,14 @@ const resolveAnalyzerBinary = Effect.fn("SoulEras.resolveAnalyzerBinary")(functi
   return exeName;
 });
 
-function cacheKey(days: number, model: string): string {
-  return `${days}::${model}`;
-}
-
 export const readSoulEras = Effect.fn("SoulEras.read")(function* (input: SoulErasInput) {
   const days =
     typeof input.days === "number" && Number.isFinite(input.days) && input.days >= 0
       ? Math.floor(input.days)
       : 14;
   const model = input.model?.trim() || "all";
-  const key = cacheKey(days, model);
+  const { dbPath } = yield* ServerConfig;
+  const key = `${dbPath}\0${days}\0${model}`;
   const nowMs = yield* Clock.currentTimeMillis;
 
   if (!input.forceRefresh) {
@@ -79,20 +77,27 @@ export const readSoulEras = Effect.fn("SoulEras.read")(function* (input: SoulEra
   }
 
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const stdout = yield* spawner.string(ChildProcess.make(bin, cliArgs)).pipe(
-    Effect.timeout(EXEC_TIMEOUT),
-    Effect.mapError(
-      (cause) =>
-        new UsageReadError({
-          reason: "scanFailed",
-          detail:
-            cause instanceof Error
-              ? `soul-era-analyzer failed: ${cause.message}`
-              : "soul-era-analyzer failed",
-          cause,
-        }),
-    ),
-  );
+  const stdout = yield* spawner
+    .string(
+      ChildProcess.make(bin, cliArgs, {
+        extendEnv: true,
+        env: { T3CODE_SOUL_ERA_DB: dbPath },
+      }),
+    )
+    .pipe(
+      Effect.timeout(EXEC_TIMEOUT),
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail:
+              cause instanceof Error
+                ? `soul-era-analyzer failed: ${cause.message}`
+                : "soul-era-analyzer failed",
+            cause,
+          }),
+      ),
+    );
 
   const report = yield* decodeSoulErasJson(stdout).pipe(
     Effect.mapError(
