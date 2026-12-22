@@ -162,6 +162,12 @@ function rowIsActiveSignal(row: MessagesTimelineRow): boolean {
   return false;
 }
 
+function isSectionBoundaryDivider(row: MessagesTimelineRow): boolean {
+  if (row.kind === "context-compaction") return true;
+  if (row.kind === "event" && row.projectedItem.item.type === "handoff") return true;
+  return false;
+}
+
 function rowHasTerminalFailure(row: MessagesTimelineRow): boolean {
   if (row.kind === "event") {
     const item = row.projectedItem.item;
@@ -464,6 +470,12 @@ export function applyTaskAccordion(input: {
     nextRows.push(headerRow);
     if (expanded) {
       nextRows.push(...section.rows);
+    } else {
+      for (const member of section.rows) {
+        if (isSectionBoundaryDivider(member)) {
+          nextRows.push(member);
+        }
+      }
     }
   }
 

@@ -2564,7 +2564,7 @@ function TaskHeaderTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "tas
           row.status === "failed"
             ? "border-destructive/35 bg-destructive/5 text-foreground hover:bg-destructive/10"
             : row.expanded
-              ? "border-border/50 bg-muted/20 text-foreground hover:bg-muted/45"
+              ? "border-transparent bg-transparent px-1 py-0.5 text-muted-foreground hover:bg-muted/35 hover:text-foreground"
               : "border-border/60 bg-muted/35 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         )}
       >

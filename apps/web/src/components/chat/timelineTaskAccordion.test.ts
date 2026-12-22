@@ -372,4 +372,81 @@ describe("timelineTaskAccordion", () => {
     });
     expect(forcedRows.map((r) => r.id)).toEqual(["task-header:u1", "task-header:u2", "u2", "a2"]);
   });
+
+  it("keeps context-compaction and handoff dividers visible when the preceding task collapses", () => {
+    const run1 = RunId.make("run-1");
+    const run2 = RunId.make("run-2");
+    const handoffEntry: TimelineEntry = {
+      id: "handoff-1",
+      kind: "event",
+      createdAt: "2026-12-21T00:00:30Z",
+      projectedItem: {
+        sourceItemId: TurnItemId.make("handoff-item-1"),
+        item: {
+          id: TurnItemId.make("handoff-item-1"),
+          runId: run1,
+          parentItemId: null,
+          ordinal: 3,
+          type: "handoff",
+          status: "completed",
+        },
+      } as never,
+    };
+    const compactionEntry: TimelineEntry = {
+      id: "compact-1",
+      kind: "work",
+      createdAt: "2026-12-21T00:00:45Z",
+      entry: {
+        id: "compact-1",
+        createdAt: "2026-12-21T00:00:45Z",
+        runId: run1,
+        label: "Context compacted",
+        tone: "info",
+        sourceActivityKind: "context-compaction",
+        toolLifecycleStatus: "completed",
+      },
+    };
+
+    const timelineEntries: TimelineEntry[] = [
+      userEntry("u1", "First task", { runId: run1, createdAt: "2026-12-21T00:00:00Z" }),
+      assistantEntry("a1", "First reply", { runId: run1, createdAt: "2026-12-21T00:00:10Z" }),
+      handoffEntry,
+      compactionEntry,
+      userEntry("u2", "Second task", { runId: run2, createdAt: "2026-12-21T00:01:00Z" }),
+      assistantEntry("a2", "Second reply", { runId: run2, createdAt: "2026-12-21T00:01:10Z" }),
+    ];
+
+    const collapsedRows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(collapsedRows.map((r) => r.id)).toEqual([
+      "task-header:u1",
+      "handoff-1",
+      "compact-1",
+      "task-header:u2",
+      "u2",
+      "a2",
+    ]);
+
+    const expandedRows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      taskFoldOverrides: new Map([["u1", true]]),
+    });
+    expect(expandedRows.map((r) => r.id)).toEqual([
+      "task-header:u1",
+      "u1",
+      "a1",
+      "handoff-1",
+      "compact-1",
+      "task-header:u2",
+      "u2",
+      "a2",
+    ]);
+  });
 });
