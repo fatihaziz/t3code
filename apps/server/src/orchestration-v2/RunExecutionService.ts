@@ -2183,6 +2183,7 @@ export const layer: Layer.Layer<
             const tokenUsage = event.providerTurn.tokenUsage;
             let crossesCompactionTrigger = false;
             if (
+              !input.run.threadId.startsWith("forum:") &&
               input.session.prepareCompaction !== undefined &&
               event.providerTurn.status === "running" &&
               tokenUsage !== undefined &&

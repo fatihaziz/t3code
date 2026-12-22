@@ -332,6 +332,7 @@ import {
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
+  useForumPeerShells,
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
@@ -2359,6 +2360,7 @@ export default function ChatView(props: ChatViewProps) {
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const stopForum = useStableCallback(() => sendAppMessage("/stop"));
   const forumRoom = activeThreadId?.startsWith("forum:room:");
+  const standaloneForumPeerShells = useForumPeerShells(forumRoom ? routeThreadDetailRef : null);
   const linkedForum = serverProjection?.messages.findLast((m) => m.forum?.kind === "link")?.forum
     ?.author;
   const sendLinkedForumMessageStable = useStableCallback((text: string, replyTo?: number) =>
@@ -4412,6 +4414,8 @@ export default function ChatView(props: ChatViewProps) {
             {forumRoom ? (
               <ForumRoom
                 key={activeThreadKey}
+                roomId={routeThreadDetailRef?.threadId}
+                peerShells={standaloneForumPeerShells}
                 providers={providerInstanceEntries}
                 messages={serverProjection?.messages ?? []}
                 canOperate={canOperateThread && !activeEnvironmentUnavailable}
@@ -5236,11 +5240,14 @@ function InlineLinkedForum({
   const roomRef = scopeThreadRef(environmentId, roomId);
   useOpenThreadFamily(roomRef, true);
   const projection = useQuietThreadProjection(roomRef)?.projection;
+  const peerShells = useForumPeerShells(roomRef);
   const history = useThreadHistory(roomRef);
   return (
     <>
       {history.hasMoreHistory ? <ForumHistorySync threadRef={roomRef} /> : null}
       <InlineAllHandsPanel
+        roomId={roomId}
+        peerShells={peerShells}
         messages={projection?.messages ?? []}
         providers={providers}
         canOperate={canOperate}

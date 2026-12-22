@@ -63,6 +63,66 @@ const EMPTY_THREAD_REFS_ATOM = Atom.make(EMPTY_THREAD_REFS).pipe(
 const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(
   Object.freeze([]),
 ).pipe(Atom.withLabel("web-thread-shells:empty"));
+const EMPTY_FORUM_PEER_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
+const EMPTY_FORUM_PEER_SHELLS_ATOM = Atom.make(EMPTY_FORUM_PEER_SHELLS).pipe(
+  Atom.withLabel("web-forum-peer-shells:empty"),
+);
+
+function sameForumPeerShell(
+  previous: OrchestrationV2ThreadShell,
+  next: OrchestrationV2ThreadShell,
+): boolean {
+  return (
+    previous.id === next.id &&
+    previous.status === next.status &&
+    previous.activityRunStatus === next.activityRunStatus &&
+    previous.activityRunStartedAt === next.activityRunStartedAt &&
+    previous.latestRunRequestedAt === next.latestRunRequestedAt &&
+    previous.latestRunStartedAt === next.latestRunStartedAt &&
+    previous.latestRunCompletedAt === next.latestRunCompletedAt &&
+    previous.blockedOnThreadWait === next.blockedOnThreadWait &&
+    previous.lastError === next.lastError &&
+    previous.itemCount > 0 === next.itemCount > 0
+  );
+}
+
+const forumPeerShellsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  const prefix = ref.threadId.startsWith("forum:room:")
+    ? `forum:peer:${ref.threadId.slice("forum:room:".length)}:`
+    : null;
+  let previous: ReadonlyArray<OrchestrationV2ThreadShell> = EMPTY_FORUM_PEER_SHELLS;
+  return Atom.make((get) => {
+    if (prefix === null) return EMPTY_FORUM_PEER_SHELLS;
+    const next = get(environmentThreadShells.threadShellsAtom)
+      .filter(
+        (shell) => shell.environmentId === ref.environmentId && shell.source.id.startsWith(prefix),
+      )
+      .map((shell) => shell.source);
+    if (next.length === 0) {
+      previous = EMPTY_FORUM_PEER_SHELLS;
+      return previous;
+    }
+    if (
+      previous.length === next.length &&
+      previous.every((item, index) => sameForumPeerShell(item, next[index]!))
+    ) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`web-forum-peer-shells:${key}`));
+});
+
+/** Live status shells for an All Hands room's `forum:peer:<hash>:*` participants. */
+export function useForumPeerShells(
+  roomRef: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    roomRef === null ? EMPTY_FORUM_PEER_SHELLS_ATOM : forumPeerShellsAtomFamily(threadKey(roomRef)),
+  );
+}
+
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("web-thread-shell:empty"),
 );

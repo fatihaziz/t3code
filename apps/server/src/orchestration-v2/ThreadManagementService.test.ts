@@ -256,6 +256,29 @@ it.effect(
       expect(
         (yield* Effect.flip(forum(chair!, { ...result, requestId: "again" }))).message,
       ).toContain("closed");
+      // Verdict awaits human review — must NOT auto-steer the main parent thread.
+      const pendingReview = yield* threads.getThreadProjection(parent);
+      expect(pendingReview.messages).toHaveLength(2);
+      expect(pendingReview.runs).toHaveLength(1);
+      // Retry discussion reopens the room and wakes members to gather deeper evidence.
+      yield* humanForum(room, "retry", "/retry Gather more trace data on B");
+      const reopened = yield* read();
+      expect(reopened.messages.some((m) => m.forum?.kind === "reopen")).toBe(true);
+      expect(
+        (yield* threads.getThreadProjection(member!)).messages.some((m) =>
+          m.text.includes("Gather more trace data on B"),
+        ),
+      ).toBe(true);
+      const latestAfterRetry = Math.max(...reopened.messages.map((m) => m.forum?.sequence ?? 0));
+      yield* forum(chair!, {
+        ...result,
+        requestId: "final-2",
+        replyTo: latestAfterRetry,
+      });
+      // Still waits for explicit approval before steering the main thread.
+      expect((yield* threads.getThreadProjection(parent)).runs).toHaveLength(1);
+      yield* humanForum(room, "approve", "/approve");
+      yield* humanForum(room, "approve", "/approve");
       const done = yield* threads.getThreadProjection(parent);
       expect(done.messages).toHaveLength(3);
       const continuation = done.messages.find((m) => m.senderThreadId === room);
@@ -263,18 +286,30 @@ it.effect(
       expect(continuation?.text).not.toContain("Check B");
       expect(done.runs).toHaveLength(2);
       expect(done.runs.filter((r) => r.status === "queued")).toHaveLength(1);
-      expect((yield* read()).turnItems.filter((i) => i.type === "assistant_message")).toHaveLength(
-        4,
-      );
+      // Sub-threads are settled and hidden from top-level thread lists after explicit approval.
+      const settledRoomShell = yield* threads.getThreadShell(room);
+      const settledMemberShell = yield* threads.getThreadShell(member!);
+      expect(settledRoomShell?.settledOverride).toBe("settled");
+      expect(settledMemberShell?.settledOverride).toBe("settled");
+      expect(settledRoomShell?.lineage.workflowStep).toBe(true);
+      expect(settledMemberShell?.lineage.workflowStep).toBe(true);
+      const finalRoom = yield* read();
+      expect(finalRoom.messages.filter((m) => m.forum?.kind === "verdict")).toHaveLength(2);
+      expect(finalRoom.messages.filter((m) => m.forum?.kind === "reopen")).toHaveLength(1);
+      expect(finalRoom.messages.filter((m) => m.forum?.kind === "approve")).toHaveLength(1);
+      expect(
+        finalRoom.turnItems.filter((i) => i.type === "assistant_message").length,
+      ).toBeGreaterThanOrEqual(5);
       const tail = buildBoundedThreadProjection({
         ...(yield* threads.getThreadSnapshotWindow(room, {
           rowLimit: 12,
           pruneOffWindowMessages: true,
         })),
         pruneOffWindowMessages: true,
-        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: 1, maxItems: 2, maxTurnItems: 2 },
+        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: 2, maxItems: 4, maxTurnItems: 4 },
       });
       expect(tail.projection.messages.some((m) => m.forum?.kind === "verdict")).toBe(true);
+      expect(tail.projection.messages.some((m) => m.forum?.kind === "approve")).toBe(true);
       expect(tail.projection.messages.some((m) => m.forum?.kind === "open")).toBe(false);
       const older = yield* threads.getThreadHistoryPage(
         room,
@@ -298,7 +333,7 @@ it.effect(
       const secondLog = () => threads.getThreadProjection(second);
       const participant = (yield* secondLog()).messages[0]!.forum!.wakes![0]!;
       expect(
-        (yield* Effect.flip(forum(member!, { action: "read", roomId: second }))).message,
+        (yield* Effect.flip(forum(participant, { action: "read", roomId: room }))).message,
       ).toContain("not a participant");
       yield* forum(participant, { ...finding, roomId: second });
       expect(

@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ForumPreset,
+  type OrchestrationV2ThreadShell,
   type SwarmTeam,
   type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts";
@@ -634,6 +635,19 @@ it("auto-collapses closed InlineAllHandsPanel once messages arrive and omits emp
       },
       text: "#2 · Chair · verdict\n\nTake the west route.",
     },
+    {
+      ...common,
+      id: MessageId.make("approve"),
+      createdBy: "user",
+      role: "user",
+      forum: {
+        kind: "approve",
+        sequence: 3,
+        author: room,
+        requestId: "approve",
+      },
+      text: "#3 · You · approve\n\nVerdict approved.",
+    },
   ];
   const closedNoRosterMessages: OrchestrationV2ConversationMessage[] = [
     {
@@ -721,5 +735,297 @@ it("auto-collapses closed InlineAllHandsPanel once messages arrive and omits emp
   await screen.rerender(renderPanels(closedMessages));
   expect(asyncToggle.getAttribute("aria-expanded")).toBe("true");
 
+  await screen.unmount();
+});
+
+it("shows Telegram-style group chat bubbles, per-participant status strip, and concurrent typing bar", async () => {
+  using _css = styles(true);
+  const parent = ThreadId.make("parent");
+  const room = ThreadId.make("forum:room:telegram");
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const helium = {
+    instanceId: antigravity,
+    model: "gemini-helium",
+    options: [{ id: "thought_level", value: "high" }],
+  };
+  const neon = {
+    instanceId: antigravity,
+    model: "gemini-4-neon",
+    options: [{ id: "thought_level", value: "high" }],
+  };
+  const team: SwarmTeam = {
+    mode: "forum",
+    kind: "code",
+    pool: [],
+    autoSize: false,
+    skills: [],
+    sources: [],
+    evaluation: "none",
+    synthesis: false,
+    helpers: [
+      { id: "h1", role: "Reality check", instructions: "", target: helium },
+      { id: "h2", role: "Alternative", instructions: "", target: neon },
+      { id: "h3", role: "Downside", instructions: "", target: helium },
+      { id: "h4", role: "Next step", instructions: "", target: helium },
+    ],
+    forum: { chair: neon, evaluator: "decision", autonomous: false, maxPosts: 8 },
+  };
+  const now = DateTime.makeUnsafe(Date.parse("2026-12-23T02:48:00.000Z"));
+  const common = {
+    threadId: room,
+    nodeId: null,
+    runId: null,
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    attachments: [],
+    creationSource: "server",
+    createdBy: "agent",
+    role: "assistant",
+  } as const;
+  const messages: OrchestrationV2ConversationMessage[] = [
+    {
+      ...common,
+      id: MessageId.make("open"),
+      forum: {
+        kind: "open",
+        sequence: 1,
+        author: parent,
+        requestId: "open",
+        roster: team,
+        wakes: [
+          ThreadId.make("forum:peer:telegram:0"),
+          ThreadId.make("forum:peer:telegram:1"),
+          ThreadId.make("forum:peer:telegram:2"),
+          ThreadId.make("forum:peer:telegram:3"),
+        ],
+      },
+      text: "Create a compilation of harness improvements we postponed, including design references.",
+    },
+    {
+      ...common,
+      id: MessageId.make("m2"),
+      forum: {
+        kind: "finding",
+        sequence: 2,
+        author: ThreadId.make("forum:peer:telegram:3"),
+        requestId: "p2",
+        replyTo: 1,
+        wakes: [room, ThreadId.make("forum:peer:telegram:4")],
+      },
+      text: "#2 · Member 4 · Next step · antigravity/gemini-helium · thought_level: high · finding ↪ #1\n\nMember 4 · Next step\n\nCheck release.lock.json before treating report sections as pending.",
+    },
+    {
+      ...common,
+      id: MessageId.make("m3"),
+      createdBy: "user",
+      role: "user",
+      forum: {
+        kind: "reply",
+        sequence: 3,
+        author: room,
+        requestId: "p3",
+        replyTo: 2,
+      },
+      text: "#3 · You · reply ↪ #2\n\nNice catch — also check the inline typing indicator.",
+    },
+  ];
+  const makePeerShell = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadShell>,
+  ): OrchestrationV2ThreadShell => ({
+    id: ThreadId.make(id),
+    projectId: "proj-1" as OrchestrationV2ThreadShell["projectId"],
+    title: "All Hands peer",
+    branch: null,
+    worktreePath: null,
+    providerInstanceId: helium.instanceId,
+    modelSelection: helium,
+    runtimeMode: "full-access",
+    interactionMode: "plan",
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make(id),
+    },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: null,
+    activeRunId: null,
+    status: "idle",
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    createdBy: "agent",
+    creationSource: "server",
+    deletedAt: null,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    ...overrides,
+  });
+  const peerShells: OrchestrationV2ThreadShell[] = [
+    makePeerShell("forum:peer:telegram:0", {
+      status: "running",
+      activityRunStatus: "running",
+      activityRunStartedAt: now,
+      itemCount: 2,
+    }),
+    makePeerShell("forum:peer:telegram:1", {
+      status: "running",
+      activityRunStatus: "running",
+      activityRunStartedAt: now,
+      itemCount: 0,
+    }),
+    makePeerShell("forum:peer:telegram:2", {
+      status: "failed",
+      lastError: "Provider exited with code 1073807364",
+    }),
+    makePeerShell("forum:peer:telegram:3", { status: "completed" }),
+    makePeerShell("forum:peer:telegram:4", { status: "queued" }),
+  ];
+  const providers = deriveProviderInstanceEntries([
+    {
+      instanceId: antigravity,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "gemini-helium", name: "Gemini Helium", isCustom: false, capabilities: null },
+        { slug: "gemini-4-neon", name: "Gemini Neon", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+
+  await page.viewport(920, 820);
+  await using screen = await render(
+    <div className="min-h-screen bg-background p-4 text-foreground">
+      <InlineAllHandsPanel
+        roomId={room}
+        peerShells={peerShells}
+        messages={messages}
+        providers={providers}
+        canOperate
+        onPost={async () => {}}
+        onStop={async () => {}}
+      />
+    </div>,
+  );
+
+  // Header reflects concurrent typing + active evaluator immediately.
+  const headerToggle = document.querySelector<HTMLButtonElement>(
+    '[data-slot="inline-all-hands"] > div > button',
+  )!;
+  expect(headerToggle.textContent).toContain("2 typing · Evaluating");
+
+  // Status strip exposes each participant's truthful state.
+  const strip = document.querySelector('[data-slot="all-hands-participant-strip"]')!;
+  expect(strip.querySelectorAll('[data-participant-state="typing"]')).toHaveLength(2);
+  expect(strip.querySelectorAll('[data-participant-state="failed"]')).toHaveLength(1);
+  expect(strip.querySelectorAll('[data-participant-state="posted"]')).toHaveLength(1);
+  expect(strip.querySelectorAll('[data-participant-state="queued"]')).toHaveLength(1);
+  expect(strip.querySelectorAll('[data-participant-state="evaluating"]')).toHaveLength(1);
+
+  // Concurrent typing bar names both typing peers, evaluator, and queued chair.
+  const typingBar = document.querySelector('[data-slot="all-hands-typing-bar"]')!;
+  expect(typingBar.textContent).toContain("Reality check and Alternative are typing…");
+  expect(typingBar.textContent).toContain("Gemini Decision 2 evaluating…");
+  expect(typingBar.textContent).toContain("1 queued (Chair)");
+
+  // Human reply aligns right; echoed role prefix stripped cleanly inside message bubble.
+  expect(document.querySelector('[data-forum-sender="human"]')?.className).toContain("ml-auto");
+  await expect
+    .element(
+      screen
+        .getByText("Check release.lock.json before treating report sections as pending.")
+        .first(),
+    )
+    .toBeVisible();
+
+  await page.screenshot({
+    path: "D:/__CODING/open-source/forks/t3code/tmp/all-hands-telegram-920-dark.png",
+  });
+  await screen.unmount();
+});
+
+it("shows verdict review actions (Approve, Reject, Retry discussion) without auto-collapsing", async () => {
+  using _css = styles(true);
+  const parent = ThreadId.make("parent");
+  const room = ThreadId.make("forum:room:review");
+  const now = DateTime.makeUnsafe(Date.parse("2026-12-23T02:55:00.000Z"));
+  const common = {
+    threadId: room,
+    nodeId: null,
+    runId: null,
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    attachments: [],
+    creationSource: "server",
+    createdBy: "agent",
+    role: "assistant",
+  } as const;
+  const messages: OrchestrationV2ConversationMessage[] = [
+    {
+      ...common,
+      id: MessageId.make("open"),
+      forum: { kind: "open", sequence: 1, author: parent, requestId: "open", roster },
+      text: "Audit which harness improvements remain open.",
+    },
+    {
+      ...common,
+      id: MessageId.make("verdict"),
+      forum: {
+        kind: "verdict",
+        sequence: 2,
+        author: ThreadId.make("forum:peer:review:1"),
+        requestId: "verdict",
+        replyTo: 1,
+      },
+      text: "#2 · Chair · codex/gpt-5.4 · verdict ↪ #1\n\nDecision: Ship read-only compilation.\n\nEvidence: Checked release.lock.json.\n\nDissent: Need deeper check on .codex.\n\nNext action: Review before sending to main thread.\n\nReopen if: User asks for deeper trace.",
+    },
+  ];
+  const onPost = vi.fn(async () => {});
+  await page.viewport(920, 760);
+  await using screen = await render(
+    <div className="min-h-screen bg-background p-4 text-foreground">
+      <InlineAllHandsPanel
+        roomId={room}
+        messages={messages}
+        providers={[]}
+        canOperate
+        onPost={onPost}
+        onStop={async () => {}}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("Review verdict")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Reject" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Retry discussion" })).toBeVisible();
+  await page.screenshot({
+    path: "D:/__CODING/open-source/forks/t3code/tmp/all-hands-verdict-review-920-dark.png",
+  });
+  await screen.getByRole("button", { name: "Retry discussion" }).click();
+  await screen
+    .getByRole("textbox", { name: "Focus for deeper discussion" })
+    .fill("Dig deeper into logs");
+  await screen.getByRole("button", { name: "Reopen" }).click();
+  expect(onPost).toHaveBeenCalledWith("/retry Dig deeper into logs");
+  await screen.getByRole("button", { name: "Approve" }).click();
+  expect(onPost).toHaveBeenCalledWith("/approve");
   await screen.unmount();
 });

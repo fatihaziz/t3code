@@ -44,7 +44,16 @@ import {
 
 type Action = NonNullable<ForumEntry["recommendation"]>;
 interface Request {
-  readonly action: "open" | "read" | "post" | "advise" | "verdict" | "stop";
+  readonly action:
+    | "open"
+    | "read"
+    | "post"
+    | "advise"
+    | "verdict"
+    | "approve"
+    | "reject"
+    | "reopen"
+    | "stop";
   readonly roomId?: string | undefined;
   readonly requestId?: string | undefined;
   readonly text?: string | undefined;
@@ -89,7 +98,39 @@ type Peer = {
 };
 type Post = OrchestrationV2ConversationMessage & { forum: ForumEntry };
 const isPost = (m: OrchestrationV2ConversationMessage): m is Post => m.forum !== undefined;
-const terminal = (entry: ForumEntry) => entry.kind === "verdict" || entry.kind === "stop";
+type RoomPhase = "open" | "awaiting_review" | "settled";
+const lifecycleKind = (entry: ForumEntry) =>
+  entry.kind === "verdict" ||
+  entry.kind === "stop" ||
+  entry.kind === "approve" ||
+  entry.kind === "reject" ||
+  entry.kind === "reopen";
+const roomPhaseOf = (log: readonly Post[]): RoomPhase => {
+  const marker = log.findLast((m) => lifecycleKind(m.forum))?.forum.kind;
+  if (marker === "verdict") return "awaiting_review";
+  if (marker === "stop" || marker === "approve" || marker === "reject") return "settled";
+  return "open";
+};
+const roundStateOf = (log: readonly Post[]) => {
+  const reopenIndex = log.findLastIndex((m) => m.forum.kind === "reopen");
+  const roundPosts = (reopenIndex === -1 ? log.slice(1) : log.slice(reopenIndex + 1)).filter(
+    (m) =>
+      m.forum.kind !== "failure" &&
+      m.forum.kind !== "approve" &&
+      m.forum.kind !== "reject" &&
+      m.forum.kind !== "reopen",
+  );
+  const usedWakes = (reopenIndex === -1 ? log : log.slice(reopenIndex)).reduce(
+    (n, m) => n + (m.forum.wakes?.length ?? 0),
+    0,
+  );
+  return { roundPosts, usedWakes };
+};
+const terminal = (entry: ForumEntry) =>
+  entry.kind === "verdict" ||
+  entry.kind === "stop" ||
+  entry.kind === "approve" ||
+  entry.kind === "reject";
 const evidence = (entry: ForumEntry) => entry.kind === "finding" || entry.kind === "challenge";
 const roomPrefix = "forum:room:";
 const peerPrefix = "forum:peer:";
@@ -384,7 +425,11 @@ const wake = Effect.fn("Forum.wake")(function* (
         room,
         Effect.gen(function* () {
           const log = yield* readLog(room);
-          if (log.some((m) => terminal(m.forum))) return;
+          if (
+            roomPhaseOf(log) !== "open" ||
+            log.some((m) => m.forum.sequence > sequence && m.forum.kind === "reopen")
+          )
+            return;
           const posted = log.some((m) => m.forum.sequence > sequence && m.forum.author === peer.id);
           if (posted && !final) return;
           const reason = ended.timedOut
@@ -510,7 +555,7 @@ const open = Effect.fn("Forum.open")(function* (
         messageId,
         refs,
       );
-      if (!log.some((m) => terminal(m.forum))) {
+      if (roomPhaseOf(log) === "open") {
         yield* Effect.forEach(
           members,
           (p) =>
@@ -535,12 +580,127 @@ const open = Effect.fn("Forum.open")(function* (
   );
 });
 
+const settleThread = Effect.fn("Forum.settleOne")(function* (threadId: ThreadId, tag: string) {
+  const threads = yield* ThreadManagementService;
+  const shell = yield* threads.getThreadShell(threadId);
+  if (!shell || shell.settledOverride === "settled") return;
+  const { runs: queuedRuns } = yield* threads.getThreadRecords(threadId, ["runs"], {
+    runStatuses: ["queued"],
+  });
+  for (const run of queuedRuns) {
+    yield* threads
+      .dispatch({
+        type: "queued-run.cancel",
+        threadId,
+        runId: run.id,
+        commandId: CommandId.make("forum:cancel:" + run.id),
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("All Hands could not cancel queued peer run before settling", {
+            threadId,
+            runId: run.id,
+            error,
+          }),
+        ),
+      );
+  }
+  yield* threads
+    .dispatch({
+      type: "thread.settle",
+      threadId,
+      commandId: CommandId.make("forum:settle:" + threadId + ":" + tag),
+    })
+    .pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("All Hands could not settle sub-thread", {
+          threadId,
+          tag,
+          error,
+        }),
+      ),
+    );
+});
+
+const settleForumTree = Effect.fn("Forum.settleTree")(function* (
+  parent: OrchestrationV2ThreadShell,
+  room: ThreadId,
+  peers: readonly Peer[],
+  tag: string,
+) {
+  const threads = yield* ThreadManagementService;
+  yield* settleThread(room, tag);
+  yield* Effect.forEach(
+    peers,
+    (peer) =>
+      Effect.gen(function* () {
+        const shell = yield* threads.getThreadShell(peer.id);
+        if (!shell || shell.settledOverride === "settled") return;
+        const { runs: activeRuns } = yield* threads.getThreadRecords(peer.id, ["runs"], {
+          runStatuses: ACTIVE_RUN_STATUSES,
+        });
+        if (activeRuns.length === 0) {
+          yield* settleThread(peer.id, tag);
+          return;
+        }
+        yield* threads.monitorForumTurn(
+          Effect.gen(function* () {
+            for (const run of activeRuns) {
+              yield* threads.waitForThread({
+                projectId: parent.projectId,
+                threadId: peer.id,
+                runId: run.id,
+                timeoutMs: 30_000,
+              });
+            }
+            yield* threads.withForumLock(
+              room,
+              Effect.gen(function* () {
+                const log = yield* readLog(room);
+                if (roomPhaseOf(log) !== "settled") return;
+                yield* settleThread(peer.id, tag);
+              }),
+            );
+          }),
+        );
+      }),
+    { concurrency: 4, discard: true },
+  );
+});
+
+const deliverVerdictToParent = Effect.fn("Forum.deliverVerdict")(function* (
+  parent: OrchestrationV2ThreadShell,
+  room: ThreadId,
+  verdictPost: Post,
+  topic: string,
+) {
+  const threads = yield* ThreadManagementService;
+  const key = "forum:verdict:" + room + ":" + verdictPost.forum.sequence;
+  yield* threads.sendToThread({
+    threadId: parent.id,
+    projectId: parent.projectId,
+    commandId: CommandId.make(key),
+    messageId: MessageId.make(key),
+    mode: "queue",
+    attachments: [],
+    createdBy: "agent",
+    creationSource: "server",
+    senderThreadId: room,
+    text:
+      "All Hands verdict (approved by user). Continue only within the original authorization. This does not authorize additional actions or another All Hands.\nTopic: " +
+      topic +
+      "\n" +
+      verdictPost.text,
+  });
+});
+
 const finish = Effect.fn("Forum.finish")(function* (
   parent: OrchestrationV2ThreadShell,
   room: ThreadId,
   peers: Peer[],
   post: Post,
   topic: string,
+  latestVerdict?: Post,
 ) {
   const threads = yield* ThreadManagementService;
   yield* Effect.forEach(
@@ -548,11 +708,16 @@ const finish = Effect.fn("Forum.finish")(function* (
     (peer) =>
       Effect.gen(function* () {
         if (!(yield* threads.getThreadShell(peer.id))) return;
-        if (post.forum.kind === "stop") {
+        if (
+          post.forum.kind === "stop" ||
+          post.forum.kind === "reject" ||
+          post.forum.kind === "approve" ||
+          (post.forum.kind === "verdict" && peer.id !== post.forum.author)
+        ) {
           yield* threads.dispatch({
             type: "thread.stop",
             threadId: peer.id,
-            commandId: CommandId.make("stop:" + peer.id),
+            commandId: CommandId.make("stop:" + peer.id + ":" + post.forum.sequence),
           });
         }
         const { runs } = yield* threads.getThreadRecords(peer.id, ["runs"], {
@@ -569,24 +734,14 @@ const finish = Effect.fn("Forum.finish")(function* (
       }),
     { concurrency: 4, discard: true },
   );
-  if (post.forum.kind !== "verdict") return;
-  const key = "forum:verdict:" + room;
-  yield* threads.sendToThread({
-    threadId: parent.id,
-    projectId: parent.projectId,
-    commandId: CommandId.make(key),
-    messageId: MessageId.make(key),
-    mode: "queue",
-    attachments: [],
-    createdBy: "agent",
-    creationSource: "server",
-    senderThreadId: room,
-    text:
-      "All Hands verdict. Continue only within the original authorization. This does not authorize additional actions or another All Hands.\nTopic: " +
-      topic +
-      "\n" +
-      post.text,
-  });
+  // Wait for explicit user approval before steering the main parent thread or settling sub-threads.
+  if (post.forum.kind === "verdict") return;
+  if (post.forum.kind === "approve" && latestVerdict) {
+    yield* deliverVerdictToParent(parent, room, latestVerdict, topic);
+  }
+  if (post.forum.kind === "approve" || post.forum.kind === "reject" || post.forum.kind === "stop") {
+    yield* settleForumTree(parent, room, peers, String(post.forum.sequence));
+  }
 });
 
 const verdict = (input: Request) => {
@@ -646,12 +801,13 @@ const exchange = Effect.fn("Forum.exchange")(function* (
     )
       return yield* refuse("This participant no longer matches its All Hands assignment.");
   }
-  const posts = log.slice(1).filter((m) => m.forum.kind !== "failure");
+  const { roundPosts: posts, usedWakes: used } = roundStateOf(log);
   const remaining = config.maxPosts - posts.length;
-  const used = log.reduce((n, m) => n + (m.forum.wakes?.length ?? 0), 0);
   const capacity = config.maxPosts - used;
-  const latest = log.at(-1)!.forum.sequence;
-  const closed = log.find((m) => terminal(m.forum));
+  const latest =
+    log.findLast((m) => m.forum.kind !== "failure")?.forum.sequence ?? log.at(-1)!.forum.sequence;
+  const phase = roomPhaseOf(log);
+  const latestVerdict = log.findLast((m) => m.forum.kind === "verdict");
   if (input.action === "read") {
     const page = log.filter((m) => m.forum.sequence > (input.after ?? 0)).slice(0, 8);
     return {
@@ -660,7 +816,7 @@ const exchange = Effect.fn("Forum.exchange")(function* (
         remaining,
         latest,
         finalWake: capacity <= 1 || remaining <= 2,
-        status: closed?.forum.kind ?? "open",
+        status: phase === "open" ? "open" : log.findLast((m) => lifecycleKind(m.forum))?.forum.kind,
         posts: page.map(({ text, forum: f }) => ({
           sequence: f.sequence,
           kind: f.kind,
@@ -687,38 +843,62 @@ const exchange = Effect.fn("Forum.exchange")(function* (
   if (
     kind === "open" ||
     (kind === "verdict" && actor?.role !== "chair") ||
-    (kind === "stop" && !human && !owner) ||
+    ((kind === "stop" || kind === "approve" || kind === "reject" || kind === "reopen") &&
+      !human &&
+      !owner) ||
     (kind === "advice" &&
       (!input.recommendation || (actor?.role !== "evaluator" && origin !== "decision"))) ||
     (input.action === "post" && actor?.role === "evaluator")
   )
     return yield* refuse("That action is not allowed for your All Hands role.");
+  const contentForKind =
+    kind === "verdict"
+      ? verdict(input)
+      : kind === "stop"
+        ? "All Hands stopped."
+        : kind === "approve"
+          ? "Verdict approved."
+          : kind === "reject"
+            ? input.text?.trim() || "Verdict rejected."
+            : kind === "reopen"
+              ? input.text?.trim() ||
+                "Discussion reopened. Dig deeper, collect stronger verified evidence from files/data, and resolve open dissent."
+              : input.text?.trim();
   if (replay) {
-    const content =
-      kind === "verdict"
-        ? verdict(input)
-        : kind === "stop"
-          ? "All Hands stopped."
-          : input.text?.trim();
     if (
-      !content ||
+      !contentForKind ||
       replay.forum.kind !== kind ||
       replay.forum.replyTo !== input.replyTo ||
       replay.forum.recommendation !== input.recommendation ||
-      replay.text.slice(replay.text.indexOf("\n\n") + 2) !== content
+      replay.text.slice(replay.text.indexOf("\n\n") + 2) !== contentForKind
     )
       return yield* refuse("This requestId was already used for a different All Hands entry.");
-    if (terminal(replay.forum)) yield* finish(parent, room, peers, replay, first.text);
+    if (terminal(replay.forum))
+      yield* finish(parent, room, peers, replay, first.text, latestVerdict);
     const receipt = yield* record(room, replay.forum, replay.text, human, messageId);
     return { result: "Recorded #" + replay.forum.sequence, receipt };
   }
-  if (closed || remaining <= 0) return yield* refuse("This All Hands is closed.");
-  if (remaining === 1 && kind !== "verdict" && kind !== "stop" && kind !== "failure")
-    return yield* refuse("Only the chair's verdict remains in this budget.");
+  const isReviewAction = kind === "approve" || kind === "reject" || kind === "reopen";
+  if (isReviewAction) {
+    if (phase !== "awaiting_review" || !latestVerdict)
+      return yield* refuse("There is no pending All Hands verdict to review.");
+  } else if (kind !== "stop") {
+    if (phase !== "open" || remaining <= 0) return yield* refuse("This All Hands is closed.");
+  } else if (phase === "settled") {
+    return yield* refuse("This All Hands is closed.");
+  }
   if (kind === "verdict" && input.replyTo !== latest)
     return yield* refuse(
       "Read all new evidence and dissent, then set replyTo to the latest sequence and issue the verdict.",
     );
+  if (
+    remaining === 1 &&
+    kind !== "verdict" &&
+    kind !== "stop" &&
+    kind !== "failure" &&
+    !isReviewAction
+  )
+    return yield* refuse("Only the chair's verdict remains in this budget.");
   if (kind !== "verdict" && actor?.role === "chair" && (capacity <= 1 || remaining <= 2))
     return yield* refuse(
       "This is the last chair wake. Read the latest evidence and issue the verdict now.",
@@ -726,12 +906,7 @@ const exchange = Effect.fn("Forum.exchange")(function* (
   const reply = log.find((m) => m.forum.sequence === input.replyTo);
   if ((kind === "reply" || input.replyTo !== undefined) && !reply)
     return yield* refuse("Choose an existing post number to reply to.");
-  const body =
-    kind === "verdict"
-      ? verdict(input)
-      : kind === "stop"
-        ? "All Hands stopped."
-        : input.text?.trim();
+  const body = contentForKind;
   if (!body || body.length > 6000)
     return yield* refuse(
       "Provide a nonempty post or all five verdict fields, up to 6,000 characters total.",
@@ -763,7 +938,8 @@ const exchange = Effect.fn("Forum.exchange")(function* (
     ...(kind === "advice" ? { recommendation: input.recommendation } : {}),
   };
   const ending = terminal(entry);
-  const left = remaining - (kind === "failure" ? 0 : 1);
+  const isReopen = kind === "reopen";
+  const left = isReopen ? config.maxPosts : remaining - (kind === "failure" ? 0 : 1);
   const lastAssessment = log.findLast((m) =>
     m.forum.wakes?.some(
       (id) => id === room || peers.some((p) => p.id === id && p.role === "evaluator"),
@@ -772,6 +948,7 @@ const exchange = Effect.fn("Forum.exchange")(function* (
   const changed =
     evidence(entry) && !log.some((m) => evidence(m.forum) && m.text.endsWith("\n\n" + body));
   const assess =
+    !isReopen &&
     changed &&
     left > 1 &&
     capacity > 1 &&
@@ -780,7 +957,9 @@ const exchange = Effect.fn("Forum.exchange")(function* (
       log.some((m) => m.forum.sequence > lastAssessment.forum.sequence && evidence(m.forum)));
   const targets: Peer[] = [];
   const decision = assess && config.evaluator === "decision";
-  if (!ending) {
+  if (isReopen) {
+    targets.push(...peers.filter((p) => p.role === "member"));
+  } else if (!ending) {
     const ordered = peers
       .filter(
         (p) =>
@@ -818,9 +997,30 @@ const exchange = Effect.fn("Forum.exchange")(function* (
   if (ending) {
     const post = (yield* readLog(room)).find((m) => m.forum.sequence === sequence);
     if (!post) return yield* refuse("All Hands result was not recorded.");
-    yield* finish(parent, room, peers, post, first.text);
+    yield* finish(parent, room, peers, post, first.text, latestVerdict);
   } else {
+    const wakeTopic = isReopen
+      ? first.text +
+        "\n\n[User requested deeper investigation (Retry discussion)]: " +
+        body +
+        "\nVerify claims directly against files, logs, and live data before posting. Bring new concrete evidence, not summaries."
+      : first.text;
     for (const peer of targets) {
+      if (isReopen && (yield* threads.getThreadShell(peer.id))) {
+        const { runs: staleQueued } = yield* threads.getThreadRecords(peer.id, ["runs"], {
+          runStatuses: ["queued"],
+        });
+        for (const run of staleQueued) {
+          yield* threads
+            .dispatch({
+              type: "queued-run.cancel",
+              threadId: peer.id,
+              runId: run.id,
+              commandId: CommandId.make("forum:cancel:" + run.id),
+            })
+            .pipe(Effect.catch(() => Effect.void));
+        }
+      }
       yield* checkPins(parent, [peer]).pipe(
         Effect.andThen(
           wake(
@@ -828,11 +1028,11 @@ const exchange = Effect.fn("Forum.exchange")(function* (
             room,
             peer,
             sequence,
-            first.text,
+            wakeTopic,
             left,
             first.forum.handoff ?? "",
             first.attachments,
-            peer.role === "chair" && (capacity - wakes.length <= 1 || left <= 2),
+            !isReopen && peer.role === "chair" && (capacity - wakes.length <= 1 || left <= 2),
           ),
         ),
         Effect.catch((error) =>
@@ -992,7 +1192,7 @@ export const forum = Effect.fn("Forum.agent")(
       return encode({
         roomId: room,
         status: "opened",
-        next: "The verdict will be delivered automatically. Do not poll.",
+        next: "The verdict will wait for user review (Approve, Reject, or Retry discussion) before being delivered here. Do not poll.",
       });
     }
     const room = ThreadId.make(
@@ -1017,18 +1217,33 @@ export const humanForum = Effect.fn("Forum.human")(function* (
   refs?: References,
 ) {
   if (threadId.startsWith(roomPrefix)) {
-    const response = yield* participate(
-      threadId,
-      threadId,
-      {
-        action: text.trim() === "/stop" ? "stop" : "post",
+    const trimmed = text.trim();
+    let request: Request;
+    if (trimmed === "/stop") {
+      request = { action: "stop", text: trimmed, requestId };
+    } else if (trimmed === "/approve") {
+      request = { action: "approve", text: trimmed, requestId };
+    } else if (trimmed === "/reject" || trimmed.startsWith("/reject ")) {
+      request = {
+        action: "reject",
+        text: trimmed.slice("/reject".length).trim() || undefined,
+        requestId,
+      };
+    } else if (trimmed === "/retry" || trimmed.startsWith("/retry ")) {
+      request = {
+        action: "reopen",
+        text: trimmed.slice("/retry".length).trim() || undefined,
+        requestId,
+      };
+    } else {
+      request = {
+        action: "post",
         ...(replyTo !== undefined ? { kind: "reply", replyTo } : {}),
         text,
         requestId,
-      },
-      "human",
-      messageId,
-    );
+      };
+    }
+    const response = yield* participate(threadId, threadId, request, "human", messageId);
     if (!response.receipt) return yield* refuse("The All Hands room did not accept this message.");
     return response.receipt;
   }

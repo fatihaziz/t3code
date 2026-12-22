@@ -28,6 +28,7 @@ const excludedThreadSql = (alias: string) => `
       json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
       OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
       OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      OR ${alias}.thread_id LIKE 'forum:%'
       OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
@@ -39,6 +40,7 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
   sql.literal(`(
   ${alias}.deleted_at IS NULL
   AND ${alias}.archived_at IS NULL
+  AND ${alias}.thread_id NOT LIKE 'forum:%'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
   AND NOT (

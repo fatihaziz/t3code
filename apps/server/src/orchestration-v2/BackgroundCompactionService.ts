@@ -460,6 +460,7 @@ export const make = Effect.gen(function* () {
         return;
       }
       if (
+        event.threadId.startsWith("forum:") ||
         event.payload.runAttemptId === null ||
         compacted.has(event.payload.id) ||
         event.payload.tokenUsage === undefined ||

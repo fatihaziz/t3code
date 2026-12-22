@@ -1740,6 +1740,17 @@ const encodeTimelineIntervals = Schema.encodeEffect(
     Schema.Array(Schema.Struct({ from: Schema.optional(TimelineKey), to: TimelineKey })),
   ),
 );
+const withForumLineage = (
+  threadId: ThreadId,
+  lineage: OrchestrationV2ThreadShell["lineage"],
+): OrchestrationV2ThreadShell["lineage"] =>
+  // All Hands rooms and peer threads live inside their parent thread, never as top-level listed
+  // threads. Mark them as non-listed via `workflowStep` so existing clients (including mobile)
+  // and server queries hide both new and previously saved `forum:*` rows without a DB migration.
+  threadId.startsWith("forum:") && lineage.workflowStep !== true
+    ? { ...lineage, workflowStep: true }
+    : lineage;
+
 const shellIndexLineage = (row: {
   readonly relationship_to_parent: string | null;
   readonly parent_thread_id: string | null;
@@ -2418,7 +2429,7 @@ export function threadShellFromProjection(
     ...(projection.thread.activeOrderKey == null
       ? {}
       : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
-    lineage: projection.thread.lineage,
+    lineage: withForumLineage(projection.thread.id, projection.thread.lineage),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -2730,7 +2741,7 @@ function shellFromState(input: {
     ...(input.state.thread.activeOrderKey == null
       ? {}
       : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
-    lineage: input.state.thread.lineage,
+    lineage: withForumLineage(input.state.thread.id, input.state.thread.lineage),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
@@ -13053,6 +13064,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const activeListedShellSql = sql`
       t.deleted_at IS NULL
       AND t.archived_at IS NULL
+      AND t.thread_id NOT LIKE 'forum:%'
       AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1
     `;
@@ -13338,7 +13350,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows.map((row): ActiveShellIndexEntry => ({
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
-        lineage: shellIndexLineage(row),
+        lineage: withForumLineage(ThreadId.make(row.thread_id), shellIndexLineage(row)),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
           : {
@@ -13416,10 +13428,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         title: row.title,
-        lineage: {
+        lineage: withForumLineage(ThreadId.make(row.thread_id), {
           ...shellIndexLineage(row),
           ...(row.workflow_step === 1 ? { workflowStep: true } : {}),
-        },
+        }),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
           : {

@@ -49,6 +49,8 @@ function idleContext(
 ) {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
+  // All Hands room/peer sub-threads wait for user review and must not auto-compact.
+  if (thread.id.startsWith("forum:")) return null;
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
   if (!isListedThreadLineage(thread.lineage)) return null;
