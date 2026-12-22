@@ -150,7 +150,7 @@ function resolveAuthoritativeOwnerRun(input: {
     if (authority.currentMainRunId !== null) {
       return Result.succeed(authority.currentMainRunId);
     }
-    if (authority.hasRuns && action !== "set_auto" && action !== "set_assistant_mode") {
+    if (authority.hasRuns && action !== "set_auto") {
       return Result.fail("No active main run is attached to advance the parent workflow.");
     }
     return Result.succeed(state?.ownerRunId ?? null);
@@ -293,17 +293,6 @@ export function decideThreadWorkflowState(input: {
   const op = input.operation;
 
   switch (op.action) {
-    case "set_assistant_mode": {
-      const nowIso = DateTime.formatIso(input.now);
-      const base = state ?? createInitialWorkflowState(nowIso, ownerRunId);
-      return Result.succeed({
-        ...base,
-        assistantMode: op.assistantMode,
-        ownerRunId,
-        updatedAt: nowIso,
-      });
-    }
-
     case "set_auto": {
       const nowIso = DateTime.formatIso(input.now);
       const base = state ?? createInitialWorkflowState(nowIso, ownerRunId, op.auto);
@@ -342,7 +331,6 @@ export function decideThreadWorkflowState(input: {
         state === null || changed
           ? {
               ...createInitialWorkflowState(nowIso, ownerRunId, state?.auto),
-              ...(state?.assistantMode ? { assistantMode: state.assistantMode } : {}),
               repairRound: state?.repairRound ?? 0,
             }
           : state;
@@ -394,7 +382,6 @@ export function decideThreadWorkflowState(input: {
         interruptedStage: null,
         blocker: null,
         auto: op.auto ?? base.auto,
-        ...(op.assistantMode ? { assistantMode: op.assistantMode } : {}),
         planOnly: op.planOnly ?? base.planOnly,
         ownerRunId,
         outcome: op.outcome,

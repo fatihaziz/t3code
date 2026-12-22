@@ -985,7 +985,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             Layer.mergeAll(
               connection.middleware,
               Ws.layerServerConfigWsRpc({
-                guestOrigins: Stream.succeed([]),
                 currentSession: connection.session,
                 settingsClient: connection.settingsClient,
                 directFileAttachments: connection.directFileAttachments,

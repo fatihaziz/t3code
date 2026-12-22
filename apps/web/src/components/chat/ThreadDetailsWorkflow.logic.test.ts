@@ -1,19 +1,14 @@
 import {
   IsoDateTime,
   RunId,
-  unavailableTokenSaverAccounting,
-  zeroTokenSaverAccounting,
   type ThreadWorkflowState,
   type ThreadWorkflowSummary,
-  type TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   estimatedContextSaved,
-  formatTokenSavingsAmount,
   resolveStageProgressSteps,
-  resolveTokenSaverDisplay,
   resolveWorkflowDisplayRound,
   resolveWorkflowDisplayState,
 } from "./ThreadDetailsWorkflow.logic";
@@ -48,7 +43,7 @@ function makeWorkflowState(overrides?: Partial<ThreadWorkflowState>): ThreadWork
     repairRound: 1,
     ownerRunId: RunId.make("run-main-1"),
     planOnly: false,
-    outcome: "Ship T3 workflow and TokenSaver v1",
+    outcome: "Ship T3 workflow v1",
     scope: "apps/web thread status surface",
     acceptanceChecks: [
       {
@@ -198,59 +193,6 @@ describe("ThreadDetailsWorkflow.logic", () => {
     ]);
   });
 
-  it("distinguishes measured zero from unavailable, saved, negative, loading, and empty states", () => {
-    const measuredZero = zeroTokenSaverAccounting();
-    expect(resolveTokenSaverDisplay({ accounting: measuredZero })).toEqual({
-      kind: "zero",
-      accounting: measuredZero,
-    });
-
-    const unavailable = unavailableTokenSaverAccounting("omp-headroom protocol-2 binary missing");
-    expect(resolveTokenSaverDisplay({ accounting: unavailable })).toEqual({
-      kind: "unavailable",
-      reason: "omp-headroom protocol-2 binary missing",
-    });
-
-    const saved: TokenSaverAccountingSummary = {
-      ...measuredZero,
-      confirmedCount: 3,
-      grossSavedTokens: 15_000,
-      retrievedTokens: 2_500,
-      netSavedTokens: 12_500,
-      originalTokens: 18_000,
-      compressedTokens: 3_000,
-    };
-    expect(resolveTokenSaverDisplay({ accounting: saved })).toEqual({
-      kind: "saved",
-      netSavedTokens: 12_500,
-      accounting: saved,
-    });
-
-    const negative: TokenSaverAccountingSummary = {
-      ...measuredZero,
-      confirmedCount: 1,
-      grossSavedTokens: 100,
-      retrievedTokens: 250,
-      netSavedTokens: -150,
-    };
-    expect(resolveTokenSaverDisplay({ accounting: negative })).toEqual({
-      kind: "negative",
-      netSavedTokens: -150,
-      accounting: negative,
-    });
-
-    expect(resolveTokenSaverDisplay({ accounting: null, isPending: true })).toEqual({
-      kind: "loading",
-    });
-    expect(resolveTokenSaverDisplay({ accounting: null, error: "RPC timeout" })).toEqual({
-      kind: "unavailable",
-      reason: "RPC timeout",
-    });
-    expect(resolveTokenSaverDisplay({ accounting: null })).toEqual({
-      kind: "empty",
-    });
-  });
-
   it("maps 0-based repairRound to 1-based displayRound so Round 0 is never shown", () => {
     expect(resolveWorkflowDisplayRound(0)).toBe(1);
     expect(resolveWorkflowDisplayRound(1)).toBe(2);
@@ -258,13 +200,5 @@ describe("ThreadDetailsWorkflow.logic", () => {
     expect(resolveWorkflowDisplayRound(1.9)).toBe(2);
     expect(resolveWorkflowDisplayRound(-3)).toBe(1);
     expect(resolveWorkflowDisplayRound(Number.NaN)).toBe(1);
-  });
-
-  it("formats token savings amounts consistently", () => {
-    expect(formatTokenSavingsAmount(0, "en-US")).toBe("0");
-    expect(formatTokenSavingsAmount(420, "en-US")).toBe("420");
-    expect(formatTokenSavingsAmount(1_250, "en-US")).toBe("1.3k");
-    expect(formatTokenSavingsAmount(12_500, "en-US")).toBe("13k");
-    expect(formatTokenSavingsAmount(-150, "en-US")).toBe("-150");
   });
 });

@@ -444,7 +444,6 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { TokenSaverThreadStatsInput, TokenSaverThreadStatsResult } from "./tokenSaver.ts";
 import {
   UsagePricing,
   UsageQuotaHistory,
@@ -455,7 +454,6 @@ import {
   UsageSummary,
   UsageSummaryInput,
 } from "./usage.ts";
-import { SoulErasInput, SoulErasReport } from "./soulEras.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -714,9 +712,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
   serverGetThreadSpend: "server.getThreadSpend",
-  serverGetSoulEras: "server.getSoulEras",
   serverRefreshUsageRates: "server.refreshUsageRates",
-  tokenSaverGetThreadStats: "tokenSaver.getThreadStats",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1376,21 +1372,9 @@ const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
-const WsServerGetSoulErasRpc = Rpc.make(WS_METHODS.serverGetSoulEras, {
-  payload: SoulErasInput,
-  success: SoulErasReport,
-  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
-});
-
 const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
   payload: Schema.Struct({}),
   success: UsagePricing,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsTokenSaverGetThreadStatsRpc = Rpc.make(WS_METHODS.tokenSaverGetThreadStats, {
-  payload: TokenSaverThreadStatsInput,
-  success: TokenSaverThreadStatsResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2899,7 +2883,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerGetUsageQuotaHistoryRpc,
   WsServerGetThreadSpendRpc,
-  WsServerGetSoulErasRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
@@ -3094,5 +3077,4 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-  WsTokenSaverGetThreadStatsRpc,
 ).middleware(RpcScopeAuthorization);

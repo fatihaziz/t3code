@@ -24,7 +24,6 @@ import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
-  approveGuestShare,
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
@@ -47,7 +46,6 @@ import {
   respondToThreadUserInput,
   dismissThreadUserInput,
   revertThreadCheckpoint,
-  setThreadAssistantMode,
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
@@ -262,14 +260,6 @@ export function createThreadEnvironmentAtoms<R, E>(
 
     create: threadCommand("create", createThread),
     delete: threadCommand("delete", deleteThread),
-    approveGuestShare: inThreadOrder(
-      createEnvironmentCommand(runtime, {
-        label: "environment-data:commands:thread:approve-guest-share",
-        execute: (input: Parameters<typeof approveGuestShare>[0], registry) =>
-          approveGuestShare(input).pipe(withEnvironmentRpcPermissions(runtime, registry)),
-      }),
-      (input) => input.threadId,
-    ),
     closeGuestShare: inThreadOrder(
       createEnvironmentCommand(runtime, {
         label: "environment-data:commands:thread:close-guest-share",
@@ -305,7 +295,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     unlinkIssue: threadCommand("unlink-issue", unlinkThreadIssue),
     setGroup: threadCommand("set-group", setThreadGroup),
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
-    setAssistantMode: threadCommand("set-assistant-mode", setThreadAssistantMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     startTurn: threadCommand("start-turn", startThreadTurn),

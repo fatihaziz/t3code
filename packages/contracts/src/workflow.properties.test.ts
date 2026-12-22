@@ -11,11 +11,6 @@ import {
 import { IsoDateTime, RunId } from "./baseSchemas.ts";
 import type { OrchestrationV2Run } from "./orchestrationV2.ts";
 import {
-  TokenSaverAccountingSummary,
-  unavailableTokenSaverAccounting,
-  zeroTokenSaverAccounting,
-} from "./tokenSaver.ts";
-import {
   applyWorkflowRunsUpdate,
   isBlockingWorkflowFindingCategory,
   ThreadWorkflowState,
@@ -39,8 +34,6 @@ const decodeWorkflowState = Schema.decodeUnknownSync(ThreadWorkflowState);
 const encodeWorkflowState = Schema.encodeSync(ThreadWorkflowState);
 const decodeWorkflowSummary = Schema.decodeUnknownSync(ThreadWorkflowSummary);
 const encodeWorkflowSummary = Schema.encodeSync(ThreadWorkflowSummary);
-const decodeTokenSaverSummary = Schema.decodeUnknownSync(TokenSaverAccountingSummary);
-const encodeTokenSaverSummary = Schema.encodeSync(TokenSaverAccountingSummary);
 
 const FIXED_NOW = DateTime.makeUnsafe("2026-12-09T20:00:00.000Z");
 const FIXED_ISO = IsoDateTime.make("2026-12-09T20:00:00.000Z");
@@ -898,30 +891,12 @@ describe("workflow contracts & state machine properties", () => {
     }
   });
 
-  it("keeps blocking finding classification exact and TokenSaver zero vs unavailable contracts distinct", () => {
+  it("keeps blocking finding classification exact", () => {
     for (const category of BLOCKING_CATEGORIES) {
       expect(isBlockingWorkflowFindingCategory(category)).toBe(true);
     }
     for (const category of NON_BLOCKING_CATEGORIES) {
       expect(isBlockingWorkflowFindingCategory(category)).toBe(false);
-    }
-
-    const rng = new SeededRng(0x5eed0007);
-    const zero = zeroTokenSaverAccounting();
-    expect(zero.status).toBe("available");
-    expect(zero.netSavedTokens).toBe(0);
-    expect(zero.unavailableReason).toBeNull();
-    expect(zero.complete).toBe(true);
-    expect(decodeTokenSaverSummary(encodeTokenSaverSummary(zero))).toEqual(zero);
-
-    for (let trial = 0; trial < 50; trial++) {
-      const reason = `helper-unavailable-${trial}-${rng.int(1, 999)}`;
-      const unavail = unavailableTokenSaverAccounting(reason);
-      expect(unavail.status).toBe("unavailable");
-      expect(unavail.netSavedTokens).toBeNull();
-      expect(unavail.unavailableReason).toBe(reason);
-      expect(unavail.complete).toBe(false);
-      expect(decodeTokenSaverSummary(encodeTokenSaverSummary(unavail))).toEqual(unavail);
     }
   });
 });

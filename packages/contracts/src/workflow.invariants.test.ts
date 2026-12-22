@@ -4,11 +4,6 @@ import * as Schema from "effect/Schema";
 
 import { RunId } from "./baseSchemas.ts";
 import {
-  TokenSaverAccountingSummary,
-  unavailableTokenSaverAccounting,
-  zeroTokenSaverAccounting,
-} from "./tokenSaver.ts";
-import {
   applyWorkflowRunsUpdate,
   isBlockingWorkflowFindingCategory,
   ThreadWorkflowState,
@@ -192,9 +187,6 @@ function stepWorkflowModel(input: {
   const op = input.operation;
 
   switch (op.action) {
-    case "set_assistant_mode":
-      if (!state) return Result.fail("Cannot set assistant mode before workflow starts.");
-      return Result.succeed({ ...state, assistantMode: op.assistantMode, updatedAt: FIXED_NOW });
     case "set_auto": {
       const base = state ?? createInitialState(ownerRunId, op.auto);
       return Result.succeed({ ...base, auto: op.auto, ownerRunId, updatedAt: FIXED_NOW });
@@ -262,7 +254,6 @@ function stepWorkflowModel(input: {
         interruptedStage: null,
         blocker: null,
         auto: op.auto ?? base.auto,
-        ...(op.assistantMode ? { assistantMode: op.assistantMode } : {}),
         planOnly: op.planOnly ?? base.planOnly,
         ownerRunId,
         outcome: op.outcome,
@@ -490,7 +481,6 @@ function resolveDisplayRound(repairRound: number): number {
 
 const decodeWorkflowState = Schema.decodeUnknownSync(ThreadWorkflowState);
 const decodeWorkflowSummary = Schema.decodeUnknownSync(ThreadWorkflowSummary);
-const decodeTokenSaverSummary = Schema.decodeUnknownSync(TokenSaverAccountingSummary);
 
 function assertSummaryConsistency(state: ThreadWorkflowState): void {
   const decodedState = decodeWorkflowState(state);
@@ -982,247 +972,6 @@ describe("Workflow State Machine Bounded Exhaustive Invariant Proofs", () => {
           assertSummaryConsistency(state);
         }
       }
-    }
-  });
-});
-
-describe("TokenSaver Accounting & Isolation Bounded Invariant Proofs", () => {
-  interface JournalCandidate {
-    readonly sessionId: string;
-    readonly occurrenceId: string;
-    readonly part: number;
-    readonly digest: string;
-    readonly hash: string;
-    readonly originalTokens: number;
-    readonly compressedTokens: number;
-    readonly settled: "pending" | "confirmed" | "rejected";
-  }
-
-  interface TokenSaverModelState {
-    readonly candidates: ReadonlyArray<JournalCandidate>;
-    readonly hashOwners: ReadonlyArray<string>; // `${sessionId}:${hash}`
-    readonly debitedRetrievals: ReadonlyArray<string>; // `${sessionId}:${hash}`
-    readonly confirmedCount: number;
-    readonly grossSavedTokens: number;
-    readonly retrievedTokens: number;
-    readonly rejectedCount: number;
-    readonly retrievalSuccessCount: number;
-    readonly retrievalDeniedCount: number;
-    readonly binaryRetrieveCalls: number;
-  }
-
-  const EMPTY_MODEL: TokenSaverModelState = {
-    candidates: [],
-    hashOwners: [],
-    debitedRetrievals: [],
-    confirmedCount: 0,
-    grossSavedTokens: 0,
-    retrievedTokens: 0,
-    rejectedCount: 0,
-    retrievalSuccessCount: 0,
-    retrievalDeniedCount: 0,
-    binaryRetrieveCalls: 0,
-  };
-
-  function modelCompress(
-    state: TokenSaverModelState,
-    sessionId: string,
-    occurrenceId: string,
-    hash: string,
-    digest: string,
-    originalTokens: number,
-    compressedTokens: number,
-  ): TokenSaverModelState {
-    const ownerKey = `${sessionId}:${hash}`;
-    return {
-      ...state,
-      candidates: [
-        ...state.candidates,
-        {
-          sessionId,
-          occurrenceId,
-          part: 0,
-          digest,
-          hash,
-          originalTokens,
-          compressedTokens,
-          settled: "pending",
-        },
-      ],
-      hashOwners: state.hashOwners.includes(ownerKey)
-        ? state.hashOwners
-        : [...state.hashOwners, ownerKey],
-    };
-  }
-
-  function modelConfirm(
-    state: TokenSaverModelState,
-    sessionId: string,
-    occurrenceId: string,
-    deliveredDigest: string,
-  ): TokenSaverModelState {
-    let confirmedDelta = 0;
-    let savedDelta = 0;
-    let rejectedDelta = 0;
-    const candidates = state.candidates.map((c) => {
-      if (c.sessionId !== sessionId || c.occurrenceId !== occurrenceId || c.settled !== "pending") {
-        return c;
-      }
-      if (c.digest === deliveredDigest) {
-        confirmedDelta += 1;
-        savedDelta += Math.max(0, c.originalTokens - c.compressedTokens);
-        return { ...c, settled: "confirmed" as const };
-      }
-      rejectedDelta += 1;
-      return { ...c, settled: "rejected" as const };
-    });
-    return {
-      ...state,
-      candidates,
-      confirmedCount: state.confirmedCount + confirmedDelta,
-      grossSavedTokens: state.grossSavedTokens + savedDelta,
-      rejectedCount: state.rejectedCount + rejectedDelta,
-    };
-  }
-
-  function modelRetrieve(
-    state: TokenSaverModelState,
-    sessionId: string,
-    hash: string,
-  ): { readonly state: TokenSaverModelState; readonly outcome: "ok" | "access_denied" } {
-    const ownerKey = `${sessionId}:${hash}`;
-    if (!state.hashOwners.includes(ownerKey)) {
-      // INV-T3: ownership check fails BEFORE binary call
-      return {
-        state: { ...state, retrievalDeniedCount: state.retrievalDeniedCount + 1 },
-        outcome: "access_denied",
-      };
-    }
-    const alreadyDebited = state.debitedRetrievals.includes(ownerKey);
-    const candidate = state.candidates.find((c) => c.sessionId === sessionId && c.hash === hash);
-    const debit = alreadyDebited ? 0 : (candidate?.originalTokens ?? 0);
-    return {
-      state: {
-        ...state,
-        debitedRetrievals: alreadyDebited
-          ? state.debitedRetrievals
-          : [...state.debitedRetrievals, ownerKey],
-        retrievedTokens: state.retrievedTokens + debit,
-        retrievalSuccessCount: state.retrievalSuccessCount + (alreadyDebited ? 0 : 1),
-        binaryRetrieveCalls: state.binaryRetrieveCalls + 1,
-      },
-      outcome: "ok",
-    };
-  }
-
-  it("INV-T1/T2/T3: bounded BFS proves at-most-once credit, digest-mismatch zero credit, and session-scoped retrieval isolation", () => {
-    const SESSION_A = "thread-a";
-    const SESSION_B = "thread-b";
-    const HASH_A = "aaaaaaaaaaaaaaaaaaaaaaaa";
-    const DIGEST_GOOD = "digest-good";
-    const DIGEST_BAD = "digest-tampered";
-    const ORIG = 1000;
-    const COMP = 250;
-    const MAX_DEPTH = 6;
-
-    const keyOf = (s: TokenSaverModelState) =>
-      `${s.candidates.map((c) => `${c.occurrenceId}:${c.settled}`).join(",")}|${s.confirmedCount}|${s.grossSavedTokens}|${s.retrievedTokens}|${s.rejectedCount}|${s.debitedRetrievals.join(",")}`;
-
-    // Start from compressed occurrence in SESSION_A
-    const initial = modelCompress(EMPTY_MODEL, SESSION_A, "occ-1", HASH_A, DIGEST_GOOD, ORIG, COMP);
-    const visited = new Set<string>([keyOf(initial)]);
-    const queue: Array<{ readonly state: TokenSaverModelState; readonly depth: number }> = [
-      { state: initial, depth: 0 },
-    ];
-
-    let explored = 0;
-
-    while (queue.length > 0) {
-      const { state, depth } = queue.shift()!;
-      explored += 1;
-
-      // INV-T1: at-most-once savings credit for occ-1
-      expect(state.confirmedCount).toBeLessThanOrEqual(1);
-      expect(state.grossSavedTokens).toBeLessThanOrEqual(ORIG - COMP);
-      expect(state.grossSavedTokens).toBe(state.confirmedCount * (ORIG - COMP));
-
-      // INV-T2: if occ-1 was rejected due to digest mismatch, credit MUST remain 0
-      const occ = state.candidates[0]!;
-      if (occ.settled === "rejected") {
-        expect(state.confirmedCount).toBe(0);
-        expect(state.grossSavedTokens).toBe(0);
-        expect(state.rejectedCount).toBe(1);
-      }
-
-      // INV-T3: SESSION_B can NEVER retrieve HASH_A (and never triggers a binary call)
-      const crossRetrieve = modelRetrieve(state, SESSION_B, HASH_A);
-      expect(crossRetrieve.outcome).toBe("access_denied");
-      expect(crossRetrieve.state.binaryRetrieveCalls).toBe(state.binaryRetrieveCalls);
-
-      // INV-T3: at-most-once retrieval debit for (SESSION_A, HASH_A)
-      expect(state.retrievedTokens).toBeLessThanOrEqual(ORIG);
-      expect(state.retrievalSuccessCount).toBeLessThanOrEqual(1);
-
-      if (depth >= MAX_DEPTH) continue;
-
-      const nextStates: Array<TokenSaverModelState> = [
-        // Confirm with matching digest (and replays)
-        modelConfirm(state, SESSION_A, "occ-1", DIGEST_GOOD),
-        // Confirm with mismatched digest
-        modelConfirm(state, SESSION_A, "occ-1", DIGEST_BAD),
-        // Confirm from foreign session (must be ignored)
-        modelConfirm(state, SESSION_B, "occ-1", DIGEST_GOOD),
-        // Same-session retrieve (and replays)
-        modelRetrieve(state, SESSION_A, HASH_A).state,
-      ];
-
-      for (const next of nextStates) {
-        const k = keyOf(next);
-        if (!visited.has(k)) {
-          visited.add(k);
-          queue.push({ state: next, depth: depth + 1 });
-        }
-      }
-    }
-
-    expect(explored).toBeGreaterThanOrEqual(6);
-  });
-
-  it("INV-T4: measured-zero and unavailable TokenSaver summaries are strictly disjoint and schema-valid", () => {
-    const unavailable = decodeTokenSaverSummary(unavailableTokenSaverAccounting("binary missing"));
-    const zero = decodeTokenSaverSummary(zeroTokenSaverAccounting());
-
-    expect(unavailable.status).toBe("unavailable");
-    expect(unavailable.netSavedTokens).toBeNull();
-    expect(unavailable.complete).toBe(false);
-    expect(unavailable.unavailableReason).toBe("binary missing");
-
-    expect(zero.status).toBe("available");
-    expect(zero.netSavedTokens).toBe(0);
-    expect(zero.complete).toBe(true);
-    expect(zero.unavailableReason).toBeNull();
-
-    // Disjointness predicate
-    expect(unavailable.status).not.toBe(zero.status);
-    expect(unavailable.netSavedTokens).not.toBe(zero.netSavedTokens);
-
-    // Available summaries with positive, zero, and negative net savings all decode cleanly
-    for (const [gross, retrieved] of [
-      [0, 0],
-      [500, 0],
-      [500, 500],
-      [500, 800],
-    ] as const) {
-      const summary = decodeTokenSaverSummary({
-        ...zero,
-        confirmedCount: gross > 0 ? 1 : 0,
-        grossSavedTokens: gross,
-        retrievedTokens: retrieved,
-        netSavedTokens: gross - retrieved,
-      });
-      expect(summary.status).toBe("available");
-      expect(summary.netSavedTokens).toBe(gross - retrieved);
-      expect(summary.netSavedTokens).not.toBeNull();
     }
   });
 });

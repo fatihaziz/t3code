@@ -56,7 +56,6 @@ import {
   visibleThreadPullRequests,
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import * as TokenSaverService from "../../../tokenSaver/TokenSaverService.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
@@ -453,7 +452,6 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const projects = yield* ProjectService.ProjectService;
-  const tokenSaverOption = yield* Effect.serviceOption(TokenSaverService.TokenSaverService);
   const random = yield* SecureRandom.SecureRandom;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
@@ -1703,19 +1701,7 @@ const make = Effect.gen(function* () {
             ...(input.check === undefined ? {} : { check: input.check }),
           })
           .pipe(Effect.mapError(forgeFailure));
-        if (Option.isNone(tokenSaverOption) || !TokenSaverService.hasEligibleCiLogs(checks)) {
-          return { ...identityOf(target), checks };
-        }
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const sessionId =
-          scope.thread?.threadId ?? scope.client?.sessionId ?? scope.requestNamespace;
-        const callId = yield* random.uuidV4().pipe(Effect.orDie);
-        const delivered = yield* tokenSaverOption.value.compressCiLogs({
-          sessionId,
-          callId,
-          checks,
-        });
-        return { ...identityOf(target), checks: delivered.checks };
+        return { ...identityOf(target), checks };
       }),
     ),
     ci_rerun: McpToolAccess.writesWithCapability((input) =>

@@ -6,7 +6,6 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
-  isListedThreadLineage,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -78,8 +77,6 @@ import {
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
-import { assistantRoute, reviewedTarget, runAssistantReview } from "./assistantReview.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   continuationSourceRunId,
@@ -3515,22 +3512,13 @@ const make = Effect.gen(function* () {
             model: pin.model,
             options: pin.options,
           }
-        : team && !isRetryOfAcceptedDelegation
-          ? input.target !== undefined
-            ? input.target
-            : "review"
-          : assistantRoute({
-              workflow: parent.thread.workflowState,
-              main:
-                parent.thread.workflowState != null && isListedThreadLineage(parent.thread.lineage),
-              replay: isRetryOfAcceptedDelegation,
-              target: input.target,
-            });
-      const home = yield* HostProcess.HomeDirectory;
-      const windows = yield* HostProcess.isWindows;
+        : input.target !== undefined
+          ? input.target
+          : team && !isRetryOfAcceptedDelegation
+            ? "review"
+            : undefined;
       const providers = yield* loadProviders;
       let requestedTarget = route === "review" ? undefined : route;
-      let pick: Awaited<ReturnType<typeof runAssistantReview>>;
       if (route === "review") {
         const capable = yield* loadOrchestrationCapableInstanceIds();
         const settings = yield* serverSettings.getSettings.pipe(
@@ -3560,28 +3548,26 @@ const make = Effect.gen(function* () {
                   ))),
           ),
         }));
-        if (team && !available.some((provider) => provider.models.length)) {
+        const eligible = available.filter((provider) => provider.models.length > 0);
+        if (eligible.length === 0) {
           return yield* failure(
             "model_unavailable",
             `No eligible models for ${title ?? "automatic assignment"}.`,
           );
         }
-        pick = yield* Effect.tryPromise({
-          try: (signal) =>
-            runAssistantReview(input.role ?? "general", signal, home, windows, available),
-          catch: () =>
-            failure(
-              "provider_unavailable",
-              "Assistant review failed or returned no eligible selection. No child started.",
-            ),
-        });
-        if (pick) requestedTarget = reviewedTarget(pick, available);
-        if ((pick || team) && !requestedTarget) {
-          return yield* failure(
-            "model_unavailable",
-            "No unique enabled T3 provider advertises the reviewed model and effort. No child started.",
-          );
-        }
+        const preferredProvider = eligible.find(
+          (provider) =>
+            provider.instanceId === parent.thread.modelSelection.instanceId &&
+            provider.models.some((model) => model.slug === parent.thread.modelSelection.model),
+        );
+        const chosenProvider = preferredProvider ?? eligible[0]!;
+        const chosenModel = preferredProvider
+          ? parent.thread.modelSelection.model
+          : chosenProvider.models[0]!.slug;
+        requestedTarget = {
+          providerInstanceId: chosenProvider.instanceId,
+          model: chosenModel,
+        };
       }
       const target = yield* resolveTargetRechecking({
         parent,
@@ -3699,7 +3685,6 @@ const make = Effect.gen(function* () {
             .dispatch({
               type: "delegated_task.request",
               ...(input.role ? { workerRole: input.role } : {}),
-              ...(pick ? { workerDecision: pick } : {}),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,

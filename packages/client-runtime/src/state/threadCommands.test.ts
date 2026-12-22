@@ -7,7 +7,6 @@ import {
   type AuthSessionState,
   CommandId,
   EnvironmentId,
-  GuestShareId,
   MessageId,
   RunId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -322,59 +321,50 @@ describe("history loading", () => {
   );
 });
 
-it.effect.each(["approve", "close"] as const)(
-  "dispatches guest share %s only with all three grants on this environment",
-  (decision) =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const shareId = GuestShareId.make("invited");
-      const run = () =>
-        decision === "approve"
-          ? h.commands.approveGuestShare.run(h.registry, {
-              environmentId: ENVIRONMENT_ID,
-              input: { threadId: THREAD_ID, shareId },
-            })
-          : h.commands.closeGuestShare.run(h.registry, {
-              environmentId: ENVIRONMENT_ID,
-              input: { threadId: THREAD_ID, expectedShareId: shareId },
-            });
-      const required = [
-        AuthAccessWriteScope,
-        AuthOrchestrationOperateScope,
-        AuthOrchestrationReadScope,
-      ];
-      h.registry.mount(sessions(ENVIRONMENT_ID));
-      const grant = (permissions: typeof required) =>
-        h.registry.set(
-          sessions(ENVIRONMENT_ID),
-          AsyncResult.success({
-            authenticated: true,
-            auth: {
-              policy: "remote-reachable",
-              bootstrapMethods: [],
-              sessionMethods: [],
-              sessionCookieName: "test",
-            },
-            scopes: permissions,
-            permissions,
-          }),
-        );
-      for (const missing of required) {
-        grant(required.filter((scope) => scope !== missing));
-        expect(yield* run().pipe(Effect.flip)).toMatchObject({ requiredScope: missing });
-      }
-      expect(yield* Queue.size(h.requests)).toBe(0);
-      grant(required);
-      const submitted = yield* Effect.forkChild(run(), { startImmediately: true });
-      const request = yield* Queue.take(h.requests);
-      expect(request.command).toMatchObject({
-        type: `thread.guest-share.${decision}`,
-        threadId: THREAD_ID,
-        ...(decision === "approve" ? { shareId } : { expectedShareId: shareId }),
+it.effect("dispatches guest share close only with all three grants on this environment", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness();
+    const run = () =>
+      h.commands.closeGuestShare.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: { threadId: THREAD_ID },
       });
-      yield* Deferred.succeed(request.reply, { sequence: 20 });
-      expect(yield* Fiber.join(submitted)).toEqual({ sequence: 20 });
-    }),
+    const required = [
+      AuthAccessWriteScope,
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+    ];
+    h.registry.mount(sessions(ENVIRONMENT_ID));
+    const grant = (permissions: typeof required) =>
+      h.registry.set(
+        sessions(ENVIRONMENT_ID),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "remote-reachable",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: permissions,
+          permissions,
+        }),
+      );
+    for (const missing of required) {
+      grant(required.filter((scope) => scope !== missing));
+      expect(yield* run().pipe(Effect.flip)).toMatchObject({ requiredScope: missing });
+    }
+    expect(yield* Queue.size(h.requests)).toBe(0);
+    grant(required);
+    const submitted = yield* Effect.forkChild(run(), { startImmediately: true });
+    const request = yield* Queue.take(h.requests);
+    expect(request.command).toMatchObject({
+      type: "thread.guest-share.close",
+      threadId: THREAD_ID,
+    });
+    yield* Deferred.succeed(request.reply, { sequence: 20 });
+    expect(yield* Fiber.join(submitted)).toEqual({ sequence: 20 });
+  }),
 );
 
 describe("interrupt turn", () => {

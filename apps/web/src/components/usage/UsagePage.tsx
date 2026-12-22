@@ -116,7 +116,6 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageCompareBar, UsageDeltaBadge, type UsageComparePreset } from "./UsageCompareBar";
 import { UsageLimitsSection } from "./UsageLimits";
-import { UsageSoulErasSection } from "./UsageSoulEras";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import {
@@ -380,8 +379,7 @@ export function UsagePage() {
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
-  const showingSoul = metric === "soul";
-  const hideUsagePeriod = showingLimits || showingSoul;
+  const hideUsagePeriod = showingLimits;
   const comparePreset: UsageComparePreset = preferences.comparePreset ?? "off";
   const todayMode: UsageComparisonTodayMode = preferences.compareTodayMode ?? "elapsed";
   const completedDaysOnly = preferences.compareCompletedDaysOnly === true;
@@ -396,7 +394,6 @@ export function UsagePage() {
   const [customBaseline, setCustomBaseline] = useState<UsageDayRange | undefined>(undefined);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const soulRefresh = useRef<(() => void) | null>(null);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
@@ -429,7 +426,7 @@ export function UsagePage() {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    showingSoul ? "environments-only" : !comparing || isTooEarly,
+    !comparing || isTooEarly,
   );
   const fallbackCompareInput = window;
   const comparisonUsage = useUsageComparison(
@@ -655,10 +652,6 @@ export function UsagePage() {
   const refreshWindow = () => {
     if (refreshingRef.current) return;
 
-    if (showingSoul) {
-      soulRefresh.current?.();
-      return;
-    }
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
@@ -803,7 +796,7 @@ export function UsagePage() {
         </span>
       ) : null}
       <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-        {/* Limits and SOUL eras manage their own period controls. The period sits before the metric
+        {/* Limits manages its own period controls. The period sits before the metric
             tabs so dropping it never moves them. */}
         {hideUsagePeriod ? null : (
           <ToggleGroup
@@ -855,13 +848,7 @@ export function UsagePage() {
         </ToggleGroup>
         <Button
           onClick={refreshWindow}
-          aria-label={
-            showingSoul
-              ? gt`Refresh SOUL eras`
-              : showingLimits
-                ? gt`Refresh limits`
-                : gt`Refresh usage`
-          }
+          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
           size="icon-sm"
@@ -943,13 +930,7 @@ export function UsagePage() {
         ) : null}
         <Button
           onClick={refreshWindow}
-          aria-label={
-            showingSoul
-              ? gt`Refresh SOUL eras`
-              : showingLimits
-                ? gt`Refresh limits`
-                : gt`Refresh usage`
-          }
+          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
           size="icon-sm"
@@ -983,12 +964,6 @@ export function UsagePage() {
                     ? gt`Select an environment to see limits.`
                     : gt`Select an environment to see usage.`}
               </p>
-            ) : showingSoul ? (
-              <UsageSoulErasSection
-                key={selectedEnvironments[0]!.environmentId}
-                environmentId={selectedEnvironments[0]!.environmentId}
-                refreshRef={soulRefresh}
-              />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}

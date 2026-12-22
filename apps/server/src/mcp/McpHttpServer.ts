@@ -116,8 +116,6 @@ import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as WorktreeDependencies from "../workspace/WorktreeDependencies.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
-import * as TokenSaverHandlers from "./toolkits/tokenSaver/handlers.ts";
-import { TokenSaverToolkit } from "./toolkits/tokenSaver/tools.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
@@ -1708,11 +1706,6 @@ export const layerPullRequestsToolkit = servedToolkitRegistration(
   PullRequestsHandlers.layer,
 ).pipe(Layer.provide(PullRequestWatchService.layer));
 
-export const layerTokenSaverToolkit = servedToolkitRegistration(
-  TokenSaverToolkit,
-  TokenSaverHandlers.layer,
-);
-
 const layerIssuesToolkit = servedToolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
@@ -1775,7 +1768,6 @@ export const layerTools = Layer.mergeAll(
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
-  layerTokenSaverToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,

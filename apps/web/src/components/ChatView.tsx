@@ -347,7 +347,6 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
-import { useThreadTokenSaverStats } from "../state/tokenSaver";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
@@ -398,8 +397,6 @@ import {
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { ThreadWorkflowStatusBar } from "./chat/ThreadDetailsWorkflow";
-import { KyotoRainRadioMiniPlayer } from "./chat/KyotoRainRadio";
-import type { ThreadWorkflowAssistantMode } from "@t3tools/contracts";
 import { SwarmHive } from "./chat/SwarmHive";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -643,7 +640,6 @@ export default function ChatView(props: ChatViewProps) {
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
-  const setThreadAssistantMode = useOrchestrationCommand(threadEnvironment.setAssistantMode);
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
@@ -741,10 +737,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
-  const threadTokenSaver = useThreadTokenSaverStats(
-    routeThreadDetailRef?.environmentId ?? null,
-    routeThreadDetailRef?.threadId ?? null,
-  );
   const loadOldestTimelineHistory = (signal: AbortSignal) => {
     if (routeThreadDetailRef === null) return;
     return loadEarlierThreadHistory(
@@ -1628,28 +1620,6 @@ export default function ChatView(props: ChatViewProps) {
     attachmentEnvironmentConfig,
     preparedConnection,
   );
-  const workflowThreadId = serverProjection?.thread.id ?? null;
-  const [assistantModePendingThreadId, setAssistantModePendingThreadId] = useState<string | null>(
-    null,
-  );
-  const handleWorkflowAssistantModeChange = useStableCallback(
-    (assistantMode: ThreadWorkflowAssistantMode) => {
-      if (!workflowThreadId || assistantModePendingThreadId === workflowThreadId) return;
-      const targetThreadId = workflowThreadId;
-      setAssistantModePendingThreadId(targetThreadId);
-      void setThreadAssistantMode({
-        environmentId,
-        input: {
-          threadId: targetThreadId,
-          assistantMode,
-        },
-      }).finally(() => {
-        setAssistantModePendingThreadId((current) => (current === targetThreadId ? null : current));
-      });
-    },
-  );
-  const radioHttpBaseUrl = preparedConnection?.httpBaseUrl ?? null;
-  const kyotoRadioDock = <KyotoRainRadioMiniPlayer httpBaseUrl={radioHttpBaseUrl} />;
   const envLocked =
     Boolean(activeThread) &&
     isThreadEnvironmentLocked({
@@ -4906,19 +4876,8 @@ export default function ChatView(props: ChatViewProps) {
                               {!embedded ? (
                                 <ThreadWorkflowStatusBar
                                   action={hiveControl}
-                                  trailingDock={kyotoRadioDock}
-                                  {...(canOperateThread && workflowThreadId !== null
-                                    ? {
-                                        onAssistantModeChange: handleWorkflowAssistantModeChange,
-                                        assistantModePending:
-                                          assistantModePendingThreadId === workflowThreadId,
-                                      }
-                                    : {})}
                                   workflowState={serverProjection?.thread.workflowState ?? null}
                                   workflowSummary={serverThread?.workflow ?? null}
-                                  tokenSaver={threadTokenSaver.accounting}
-                                  tokenSaverPending={threadTokenSaver.isPending}
-                                  tokenSaverError={threadTokenSaver.error}
                                 />
                               ) : null}
                             </div>
@@ -5043,9 +5002,6 @@ export default function ChatView(props: ChatViewProps) {
               taskList={detailsTaskList}
               workflowState={serverProjection?.thread.workflowState ?? null}
               workflowSummary={serverThread?.workflow ?? null}
-              tokenSaver={threadTokenSaver.accounting}
-              tokenSaverPending={threadTokenSaver.isPending}
-              tokenSaverError={threadTokenSaver.error}
             />
 
             <PullRequestThreadDialogHost

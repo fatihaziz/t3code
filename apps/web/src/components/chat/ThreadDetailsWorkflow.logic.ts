@@ -7,10 +7,7 @@ import {
   type ThreadWorkflowState,
   type ThreadWorkflowSummary,
   type ThreadWorkflowWorkerCounts,
-  type TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
-
-import { formatContextWindowTokens } from "../../lib/contextWindow";
 
 const WORKFLOW_CORE_STAGES: readonly ThreadWorkflowCoreStage[] = [
   "FRAME",
@@ -27,7 +24,6 @@ export interface WorkflowStageStepItem {
 }
 
 export interface WorkflowDisplayState {
-  readonly assistantMode: ThreadWorkflowSummary["assistantMode"];
   readonly executions: NonNullable<ThreadWorkflowSummary["executions"]>;
   readonly usageTruncated: boolean;
   readonly steeringUsage: ThreadWorkflowSummary["steeringUsage"];
@@ -48,25 +44,6 @@ export interface WorkflowDisplayState {
   readonly blocker: ThreadWorkflowBlocker | null;
   readonly steps: readonly WorkflowStageStepItem[];
 }
-
-export type TokenSaverDisplayState =
-  | { readonly kind: "empty" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "unavailable"; readonly reason: string | null }
-  | {
-      readonly kind: "zero";
-      readonly accounting: TokenSaverAccountingSummary;
-    }
-  | {
-      readonly kind: "saved";
-      readonly netSavedTokens: number;
-      readonly accounting: TokenSaverAccountingSummary;
-    }
-  | {
-      readonly kind: "negative";
-      readonly netSavedTokens: number;
-      readonly accounting: TokenSaverAccountingSummary;
-    };
 
 export function resolveStageProgressSteps(input: {
   readonly stage: ThreadWorkflowStage;
@@ -138,7 +115,6 @@ export function resolveWorkflowDisplayState(
     currentTask: summary.currentTask,
     planOnly: summary.planOnly,
     workerCounts: summary.workerCounts,
-    assistantMode: summary.assistantMode,
     executions: summary.executions ?? [],
     usageTruncated: summary.usageTruncated === true,
     steeringUsage: summary.steeringUsage,
@@ -158,51 +134,6 @@ export function resolveWorkflowDisplayState(
   };
 }
 
-export function resolveTokenSaverDisplay(input: {
-  readonly accounting: TokenSaverAccountingSummary | null | undefined;
-  readonly isPending?: boolean;
-  readonly error?: string | null;
-}): TokenSaverDisplayState {
-  const { accounting, isPending = false, error = null } = input;
-  if (accounting == null) {
-    if (isPending) {
-      return { kind: "loading" };
-    }
-    if (error !== null) {
-      return { kind: "unavailable", reason: error };
-    }
-    return { kind: "empty" };
-  }
-
-  if (accounting.status === "unavailable" || accounting.netSavedTokens === null) {
-    return {
-      kind: "unavailable",
-      reason: accounting.unavailableReason,
-    };
-  }
-
-  if (accounting.netSavedTokens === 0) {
-    return {
-      kind: "zero",
-      accounting,
-    };
-  }
-
-  if (accounting.netSavedTokens > 0) {
-    return {
-      kind: "saved",
-      netSavedTokens: accounting.netSavedTokens,
-      accounting,
-    };
-  }
-
-  return {
-    kind: "negative",
-    netSavedTokens: accounting.netSavedTokens,
-    accounting,
-  };
-}
-
 export function estimatedContextSaved(
   executions: WorkflowDisplayState["executions"],
   truncated = false,
@@ -216,12 +147,4 @@ export function estimatedContextSaved(
     bytes += basis.toolBytes - basis.handoffBytes;
   }
   return Math.trunc(bytes / 4) || 0;
-}
-
-export function formatTokenSavingsAmount(value: number, locale: string | undefined): string {
-  if (!Number.isFinite(value) || value === 0) {
-    return "0";
-  }
-  const sign = value < 0 ? "-" : "";
-  return `${sign}${formatContextWindowTokens(Math.abs(value), locale)}`;
 }

@@ -154,7 +154,7 @@ export function clientRpcRequiredScopes(
     typeof input === "object" &&
     input !== null &&
     "type" in input &&
-    (input.type === "thread.guest-share.approve" || input.type === "thread.guest-share.close")
+    input.type === "thread.guest-share.close"
   ) {
     return [AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
   }

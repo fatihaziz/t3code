@@ -1,5 +1,4 @@
 import {
-  GuestShareId,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
@@ -932,14 +931,6 @@ it.effect("requires provider management to send /logout through chat", () =>
       Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
     );
     const dispatch = operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
-    expect(
-      yield* dispatch({
-        type: "thread.guest-share.approve",
-        commandId: CommandId.make("restricted-approve"),
-        threadId: ThreadId.make("shared"),
-        shareId: GuestShareId.make("share-1"),
-      }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
     yield* dispatch(message("hello", "hello"));
     yield* dispatch({ ...message("attached", "/logout"), attachments });
     yield* dispatch({ ...edit("attached-edit"), attachments });

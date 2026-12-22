@@ -3329,38 +3329,3 @@ it("a delegated thread names its source by the environment's current name in bot
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
 });
-
-it("enables the inline Assistant mode toggle on a server thread before workflow starts", async () => {
-  const thread = threadWithHistory("assistant-before-workflow", 0);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  await page.viewport(920, 760);
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-
-  const toggle = page.getByRole("switch", { name: "Assistant mode" });
-  await expect.element(toggle).toBeVisible();
-  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
-  await expect.element(toggle).toBeEnabled();
-  await toggle.click();
-
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({
-        type: "thread.workflow-phase",
-        threadId: thread.id,
-        actorRole: "user",
-        operation: {
-          action: "set_assistant_mode",
-          assistantMode: { enabled: true },
-        },
-      }),
-    ),
-  );
-});

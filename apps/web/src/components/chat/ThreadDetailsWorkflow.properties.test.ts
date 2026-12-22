@@ -4,8 +4,6 @@ import {
   NodeId,
   RunId,
   threadWorkflowSummary,
-  unavailableTokenSaverAccounting,
-  zeroTokenSaverAccounting,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type ThreadWorkflowAcceptanceCheck,
@@ -14,16 +12,13 @@ import {
   type ThreadWorkflowState,
   type ThreadWorkflowWorker,
   type ThreadWorkflowWorkerStatus,
-  type TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveActionablePlanRun } from "../../proposedPlan";
 import {
-  formatTokenSavingsAmount,
   resolveStageProgressSteps,
-  resolveTokenSaverDisplay,
   resolveWorkflowDisplayRound,
   resolveWorkflowDisplayState,
 } from "./ThreadDetailsWorkflow.logic";
@@ -212,123 +207,6 @@ describe("ThreadDetailsWorkflow display properties", () => {
       expect(fromState!.displayRound).toBe(state.repairRound + 1);
       expect(fromState!.displayRound).toBeGreaterThanOrEqual(1);
       expect(`Round ${fromState!.displayRound}`).not.toBe("Round 0");
-    }
-  });
-
-  it("never conflates TokenSaver measured zero with unavailable across 300 seeded accounting states", () => {
-    const rng = new SeededRng(0xbeef0002);
-    const locales = [undefined, "en-US", "de-DE", "ja-JP"];
-
-    for (let trial = 0; trial < 300; trial++) {
-      const base = zeroTokenSaverAccounting();
-      const mode = rng.int(0, 5);
-
-      if (mode === 0) {
-        // Explicitly unavailable helper (even if other counters are non-zero).
-        const reason = rng.bool(0.8) ? `helper-down-${trial}` : null;
-        const accounting: TokenSaverAccountingSummary = {
-          ...unavailableTokenSaverAccounting(reason ?? "missing"),
-          unavailableReason: reason,
-          grossSavedTokens: rng.int(0, 50_000),
-          confirmedCount: rng.int(0, 10),
-          netSavedTokens: rng.bool(0.5) ? null : rng.int(-500, 50_000),
-        };
-        const display = resolveTokenSaverDisplay({ accounting });
-        expect(display.kind).toBe("unavailable");
-        expect(display.kind).not.toBe("zero");
-        if (display.kind === "unavailable") {
-          expect(display.reason).toBe(reason);
-        }
-      } else if (mode === 1) {
-        // Available status but null netSavedTokens must still be unavailable, never zero.
-        const accounting: TokenSaverAccountingSummary = {
-          ...base,
-          status: "available",
-          unavailableReason: "incomplete-telemetry",
-          netSavedTokens: null,
-        };
-        const display = resolveTokenSaverDisplay({ accounting });
-        expect(display.kind).toBe("unavailable");
-      } else if (mode === 2) {
-        // Measured zero with available helper.
-        const gross = rng.int(0, 10_000);
-        const accounting: TokenSaverAccountingSummary = {
-          ...base,
-          status: "available",
-          grossSavedTokens: gross,
-          retrievedTokens: gross,
-          netSavedTokens: 0,
-        };
-        const display = resolveTokenSaverDisplay({ accounting });
-        expect(display.kind).toBe("zero");
-      } else if (mode === 3) {
-        // Positive savings.
-        const net = rng.int(1, 500_000);
-        const accounting: TokenSaverAccountingSummary = {
-          ...base,
-          status: "available",
-          confirmedCount: rng.int(1, 20),
-          grossSavedTokens: net + rng.int(0, 5_000),
-          retrievedTokens: rng.int(0, 5_000),
-          netSavedTokens: net,
-        };
-        const display = resolveTokenSaverDisplay({ accounting });
-        expect(display.kind).toBe("saved");
-        if (display.kind === "saved") {
-          expect(display.netSavedTokens).toBe(net);
-        }
-      } else if (mode === 4) {
-        // Negative net savings.
-        const net = -rng.int(1, 50_000);
-        const accounting: TokenSaverAccountingSummary = {
-          ...base,
-          status: "available",
-          confirmedCount: rng.int(1, 5),
-          grossSavedTokens: rng.int(0, 1_000),
-          retrievedTokens: rng.int(1_001, 51_000),
-          netSavedTokens: net,
-        };
-        const display = resolveTokenSaverDisplay({ accounting });
-        expect(display.kind).toBe("negative");
-        if (display.kind === "negative") {
-          expect(display.netSavedTokens).toBe(net);
-        }
-      } else {
-        // Absent accounting: loading vs error vs empty.
-        const isPending = rng.bool();
-        const error = rng.bool() ? `rpc-error-${trial}` : null;
-        const display = resolveTokenSaverDisplay({ accounting: null, isPending, error });
-        if (isPending) {
-          expect(display.kind).toBe("loading");
-        } else if (error !== null) {
-          expect(display).toEqual({ kind: "unavailable", reason: error });
-        } else {
-          expect(display.kind).toBe("empty");
-        }
-      }
-
-      // Amount formatter never emits "-0" and preserves sign for finite non-zero values.
-      const locale = rng.pick(locales);
-      const amount = rng.int(-200_000, 200_000);
-      const formatted = formatTokenSavingsAmount(amount, locale);
-      expect(formatted).not.toBe("-0");
-      if (amount === 0) {
-        expect(formatted).toBe("0");
-      } else if (amount < 0) {
-        expect(formatted.startsWith("-")).toBe(true);
-      } else {
-        expect(formatted.startsWith("-")).toBe(false);
-      }
-    }
-
-    for (const nonFinite of [
-      0,
-      -0,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      Number.NEGATIVE_INFINITY,
-    ]) {
-      expect(formatTokenSavingsAmount(nonFinite, "en-US")).toBe("0");
     }
   });
 

@@ -501,12 +501,6 @@ const WorkflowTurn = Schema.Struct({
   workerId: Schema.NullOr(Schema.String),
 });
 
-export const ThreadWorkflowAssistantMode = Schema.Struct({
-  enabled: Schema.Boolean,
-  workerModel: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-});
-export type ThreadWorkflowAssistantMode = typeof ThreadWorkflowAssistantMode.Type;
-
 export const ThreadWorkflowWorkerDecision = Schema.Struct({
   source: Schema.Literals(["jev", "omp", "decision2"]),
   judge: Schema.optional(TrimmedNonEmptyString),
@@ -614,7 +608,6 @@ export const ThreadWorkflowWorkerCounts = Schema.Struct({
 export type ThreadWorkflowWorkerCounts = typeof ThreadWorkflowWorkerCounts.Type;
 
 export const ThreadWorkflowState = Schema.Struct({
-  assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
   stage: ThreadWorkflowStage,
   /** Preserved stage when `stage === "BLOCKED"`, so resume returns to it. */
   interruptedStage: Schema.NullOr(ThreadWorkflowCoreStage),
@@ -652,7 +645,6 @@ export const ThreadWorkflowState = Schema.Struct({
 export type ThreadWorkflowState = typeof ThreadWorkflowState.Type;
 
 export const ThreadWorkflowSummary = Schema.Struct({
-  assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
   stage: ThreadWorkflowStage,
   interruptedStage: Schema.NullOr(ThreadWorkflowCoreStage),
   auto: Schema.Boolean,
@@ -720,12 +712,7 @@ export type ThreadWorkflowAcceptedPlanInput = typeof ThreadWorkflowAcceptedPlanI
 
 export const ThreadWorkflowPhaseOperation = Schema.Union([
   Schema.Struct({
-    action: Schema.Literal("set_assistant_mode"),
-    assistantMode: ThreadWorkflowAssistantMode,
-  }),
-  Schema.Struct({
     action: Schema.Literal("frame"),
-    assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
     outcome: TrimmedNonEmptyString,
     scope: TrimmedNonEmptyString,
     acceptanceChecks: Schema.Array(ThreadWorkflowCheckInput),
@@ -840,7 +827,6 @@ export function threadWorkflowSummary(
   const workerTurns = state.usageTurns?.filter((row) => row.workerId !== null);
   return {
     stage: state.stage,
-    ...(state.assistantMode ? { assistantMode: state.assistantMode } : {}),
     ...(executions.length || state.usageTurns?.length
       ? {
           executions,

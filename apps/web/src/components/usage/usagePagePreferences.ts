@@ -16,7 +16,7 @@ const UsageComparePresetPreferenceSchema = Schema.Literals([
 export type UsageComparePresetPreference = typeof UsageComparePresetPreferenceSchema.Type;
 
 const UsagePagePreferencesSchema = Schema.Struct({
-  metric: Schema.Literals(["cost", "tokens", "limits", "soul"]),
+  metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
   hiddenProviders: Schema.optional(Schema.Array(UsageReportingKind)),
   comparePreset: Schema.optional(UsageComparePresetPreferenceSchema),

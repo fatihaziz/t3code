@@ -80,7 +80,7 @@ const makeLayerGuest = () => {
     ProviderReplayHarness.layerWithRegistry(
       { name: "guest-http" },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
-      { databaseLayer: layerDatabase, runEffectWorker: false, settings: { guestSharingEnabled: true } },
+      { databaseLayer: layerDatabase, runEffectWorker: false },
     ),
   );
   const layerRelayClient = Layer.unwrap(
@@ -149,7 +149,7 @@ async function readFirstThreadSseEventJson(response: Response): Promise<string> 
   const decoder = new TextDecoder();
   let buffer = "";
   try {
-    for (; ;) {
+    for (;;) {
       const { value, done } = await reader!.read();
       if (value) buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
@@ -170,7 +170,7 @@ async function readFirstThreadSseEventJson(response: Response): Promise<string> 
 
 it.live("negotiates compact guest SSE snapshots and history pages on the wire", () =>
   Effect.scoped(
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const threadId = ThreadId.make("thread:guest-compact");
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -260,12 +260,6 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       const { url } = yield* realGuestShares.create({ threadId });
       const credential = url.slice(url.indexOf("#") + 1);
       const { token, shareId } = yield* realGuestShares.redeem({ credential, name: "Sam" });
-      yield* orchestrator.dispatch({
-        type: "thread.guest-share.approve",
-        threadId,
-        shareId,
-        commandId: CommandId.make("approve:guest-compact"),
-      });
 
       const seenStreamOptions: Array<
         Parameters<GuestShareService.GuestShareService["Service"]["stream"]>[1]

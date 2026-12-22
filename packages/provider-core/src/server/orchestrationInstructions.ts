@@ -65,11 +65,10 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
 
 - In a Git worktree, run project code or checks only after dependencies exist. For coding work, call \`t3_worktree_install_dependencies\` once when \`node_modules\` is missing; it installs at the workspace root under existing permission checks. Skip it for read-only research or planning. Never run package-manager installs directly in a worktree.
 - At worker completion or retirement, call \`t3_worktree_artifacts\` to identify generated dependency and build artifacts and verify work preservation; include the review offer in your final reply. Never delete artifacts or worktree files automatically.`,
-  `### Thread workflow and TokenSaver
+  `### Thread workflow
 
 - On every main server thread task (coding, debugging, research, planning, or multi-step work), call \`workflow_phase\` (\`action: "frame"\`) first before editing files or delegating, then advance \`FRAME\` -> \`EXPLORE\` -> \`BUILD\` -> \`PROVE\` -> \`DONE\` (or \`BLOCKED\` when waiting on an external dependency). Skip only for 1-line casual chat or simple definitions. Only the main run advances the parent workflow; child/subagent runs report back to the parent.
-- Record outcome, scope, and acceptance checks in \`FRAME\`; design decision and supporting observation in \`EXPLORE\`; deliverable and workers in \`BUILD\`; and concrete check evidence in \`PROVE\` before calling \`complete\` to enter \`DONE\`.
-- When \`ci_logs\` returns a compressed log containing a \`<<ccr:HASH>>\` marker and exact lines are needed, call \`headroom_retrieve\` with that hash to recover the original bytes.`,
+- Record outcome, scope, and acceptance checks in \`FRAME\`; design decision and supporting observation in \`EXPLORE\`; deliverable and workers in \`BUILD\`; and concrete check evidence in \`PROVE\` before calling \`complete\` to enter \`DONE\`.`,
 ];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
@@ -235,7 +234,7 @@ export function t3OrchestrationSystemPrompt(
 export const THREAD_WORKFLOW_NOT_STARTED_REMINDER =
   'Thread workflow: not started. For any coding, debugging, research, planning, or multi-step task, call workflow_phase(action="frame", ...) first, then advance through explore/build/prove/complete (skip only for 1-line casual chat).';
 
-type ReminderState = Pick<ThreadWorkflowState, "stage" | "repairRound" | "assistantMode">;
+type ReminderState = Pick<ThreadWorkflowState, "stage" | "repairRound">;
 
 export function formatThreadWorkflowTurnReminder(
   workflowState: ReminderState | null | undefined,
@@ -243,13 +242,8 @@ export function formatThreadWorkflowTurnReminder(
   if (workflowState == null) {
     return THREAD_WORKFLOW_NOT_STARTED_REMINDER;
   }
-  const off =
-    workflowState.assistantMode?.enabled !== true
-      ? "Assistant mode is off. Work directly unless the user explicitly requests delegation."
-      : null;
-  if (workflowState.stage === "DONE") return off;
-  const progress = `Thread workflow: active at ${workflowState.stage} (round ${workflowState.repairRound}). Keep progress updated via workflow_phase and call complete once checks pass.`;
-  return off ? `${progress} ${off}` : progress;
+  if (workflowState.stage === "DONE") return null;
+  return `Thread workflow: active at ${workflowState.stage} (round ${workflowState.repairRound}). Keep progress updated via workflow_phase and call complete once checks pass.`;
 }
 
 export function formatT3CodeWorkflowStatusBlock(reminder: string): string {

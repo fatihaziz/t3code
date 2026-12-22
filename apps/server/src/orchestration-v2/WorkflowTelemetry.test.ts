@@ -97,7 +97,6 @@ function phase(
 }
 const framed = phase(null, {
   action: "frame",
-  assistantMode: { enabled: true, workerModel: "preferred" },
   outcome: "Telemetry",
   scope: "server",
   acceptanceChecks: [{ id: "proof", description: "Review", owner: task.id }],
@@ -132,32 +131,11 @@ it("keeps executions distinct across block, resume and handoff without promoting
   const decoded = decodeState(JSON.parse(JSON.stringify(resumed)));
   expect(decoded.workers).toHaveLength(2);
   expect(decoded.workers[0]?.workerDecision).toEqual(task.workerDecision);
-  expect(decoded.assistantMode).toEqual(framed.assistantMode);
   expect(decoded.workers[0]?.executedModel).toBe("actual");
   expect(threadWorkflowSummary(decoded)?.workerUsage).toEqual({
     usageStatus: "partial",
     inputTokens: 30,
     outputTokens: 7,
-  });
-});
-
-it("persists an explicit assistant preference through reframe and blocked updates", () => {
-  const reframed = phase(framed, {
-    action: "frame",
-    outcome: "New outcome",
-    scope: "server",
-    acceptanceChecks: [{ id: "proof", description: "Review" }],
-  });
-  expect(reframed.assistantMode).toEqual(framed.assistantMode);
-  const blocked = phase(reframed, { action: "block", reason: "pending", resumeCondition: "reply" });
-  const disabled = phase(blocked, {
-    action: "set_assistant_mode",
-    assistantMode: { enabled: false, workerModel: null },
-  });
-  expect(disabled.stage).toBe("BLOCKED");
-  expect(threadWorkflowSummary(phase(disabled, { action: "resume" }))?.assistantMode).toEqual({
-    enabled: false,
-    workerModel: null,
   });
 });
 
@@ -274,14 +252,13 @@ it("flags incomplete execution history even if all retained handoffs were measur
   expect(summary?.usageTruncated).toBe(true);
 });
 
-it("retains the assistant preference but clears old evidence and workers on a changed task", () => {
+it("clears old evidence and workers on a changed task", () => {
   const next = phase(projectWorkflowTelemetry(framed, task, turn), {
     action: "frame",
     scope: "another task",
     outcome: "Another outcome",
     acceptanceChecks: [{ id: "next", description: "Next check" }],
   });
-  expect(next.assistantMode).toEqual(framed.assistantMode);
   expect(next.workers).toEqual([]);
   expect(next.usageTurns).toBeUndefined();
 });

@@ -94,7 +94,6 @@ export const THREAD_SHELL_WIRE_POLICY = {
   usageLimitResetAt: "null",
   pendingRuntimeRequest: "null",
   pendingGuestMessageCount: { default: 0 },
-  pendingGuestConnection: "keep",
   workflow: "keep",
   latestVisibleMessage: "null",
   latestUserMessageAt: "null",

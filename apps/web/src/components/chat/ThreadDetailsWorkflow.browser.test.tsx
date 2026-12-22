@@ -3,10 +3,7 @@ import {
   IsoDateTime,
   RunId,
   threadWorkflowSummary,
-  unavailableTokenSaverAccounting,
-  zeroTokenSaverAccounting,
   type ThreadWorkflowState,
-  type TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -37,7 +34,7 @@ function makeBuildWorkflowState(overrides?: Partial<ThreadWorkflowState>): Threa
     repairRound: 1,
     ownerRunId: RunId.make("run-main-42"),
     planOnly: false,
-    outcome: "Deliver T3 workflow status and TokenSaver v1 UI",
+    outcome: "Deliver T3 workflow status UI",
     scope: "apps/web thread details surface",
     acceptanceChecks: [
       {
@@ -69,7 +66,7 @@ function makeBuildWorkflowState(overrides?: Partial<ThreadWorkflowState>): Threa
     workers: [
       { workerId: "desktop-ui", scope: "apps/web", status: "active", updatedAt: NOW },
       { workerId: "workflow-backend", scope: "apps/server", status: "active", updatedAt: NOW },
-      { workerId: "tokensaver-backend", scope: "apps/server", status: "completed", updatedAt: NOW },
+      { workerId: "verifier", scope: "apps/server", status: "completed", updatedAt: NOW },
     ],
     acceptedPlans: [],
     satisfiedStages: ["FRAME", "EXPLORE"],
@@ -81,27 +78,13 @@ function makeBuildWorkflowState(overrides?: Partial<ThreadWorkflowState>): Threa
   };
 }
 
-function makeSavedAccounting(): TokenSaverAccountingSummary {
-  return {
-    ...zeroTokenSaverAccounting(),
-    confirmedCount: 4,
-    grossSavedTokens: 14_200,
-    retrievedTokens: 1_800,
-    netSavedTokens: 12_400,
-    originalTokens: 18_500,
-    compressedTokens: 4_300,
-  };
-}
-
 describe("ThreadDetailsWorkflow browser rendering", () => {
   it.each([390, 920])(
     "shows actual worker models and separate turn usage at %i px",
     async (width) => {
       using _style = mountStylesheet();
       await page.viewport(width, 780);
-      const changes: unknown[] = [];
       const state = makeBuildWorkflowState({
-        assistantMode: { enabled: true, workerModel: "preferred" },
         workers: [
           {
             workerId: "desktop-ui",
@@ -138,11 +121,7 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       });
       await using _screen = await render(
         <TooltipProvider>
-          <ThreadWorkflowStatusBar
-            workflowState={state}
-            tokenSaver={makeSavedAccounting()}
-            onAssistantModeChange={(mode) => changes.push(mode)}
-          />
+          <ThreadWorkflowStatusBar workflowState={state} />
         </TooltipProvider>,
       );
       const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
@@ -150,11 +129,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
       expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
       expect(bar.querySelector("[data-workflow-auto-badge]")).toBeNull();
-      const assistantSwitch = page.getByRole("switch", { name: "Assistant mode" });
-      await expect.element(assistantSwitch).toBeVisible();
-      await expect.element(assistantSwitch).toHaveAttribute("aria-checked", "true");
-      await userEvent.click(assistantSwitch);
-      expect(changes).toEqual([{ enabled: false, workerModel: "preferred" }]);
       await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
       const chip = bar.querySelector("[data-workflow-worker-chip]")!;
       expect(chip.textContent).toContain("Aster · reported-model");
@@ -183,77 +157,69 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     { source: "decision2", judge: "google/gemini-decision-2", width: 920 },
     { source: "jev", judge: "typesafe/jev-1.14.0", width: 390 },
     { source: "jev", judge: "typesafe/jev-1.14.0", width: 920 },
-  ] as const)(
-    "distinguishes $source evidence from TokenSaver at $width px",
-    async ({ source, judge, width }) => {
-      using _style = mountStylesheet();
-      await page.viewport(width, 780);
-      const state = makeBuildWorkflowState({
-        workers: [
-          {
-            workerId: "desktop-ui",
-            name: "Assistant",
-            origin: "app_owned",
-            scope: "audit",
-            role: "review",
-            provider: "codex",
-            selectedProvider: "codex",
-            selectedModel: "gpt-6.3-astra",
-            selectedEffort: "medium",
-            executedModel: "gpt-6.3-astra",
-            executedEffort: "medium",
-            workerDecision: {
-              source,
-              selector: "openai-codex/gpt-6.3-astra",
-              thinking: "medium",
-              spawnModel: "openai-codex/gpt-6.3-astra:medium",
-              judge,
-              fitJudge: judge,
-              quota: "available",
-            },
-            executionStatus: "completed",
-            status: "completed",
-            updatedAt: NOW,
-            usage: { usageStatus: "complete", inputTokens: 2800, outputTokens: 200 },
-            delegationContext: { toolBytes: 4000, handoffBytes: 800 },
+  ] as const)("renders $source evidence at $width px", async ({ source, judge, width }) => {
+    using _style = mountStylesheet();
+    await page.viewport(width, 780);
+    const state = makeBuildWorkflowState({
+      workers: [
+        {
+          workerId: "desktop-ui",
+          name: "Assistant",
+          origin: "app_owned",
+          scope: "audit",
+          role: "review",
+          provider: "codex",
+          selectedProvider: "codex",
+          selectedModel: "gpt-6.3-astra",
+          selectedEffort: "medium",
+          executedModel: "gpt-6.3-astra",
+          executedEffort: "medium",
+          workerDecision: {
+            source,
+            selector: "openai-codex/gpt-6.3-astra",
+            thinking: "medium",
+            spawnModel: "openai-codex/gpt-6.3-astra:medium",
+            judge,
+            fitJudge: judge,
+            quota: "available",
           },
-        ],
-      });
-      await using screen = await render(
-        <TooltipProvider>
-          <ThreadWorkflowStatusBar workflowState={state} tokenSaver={makeSavedAccounting()} />
-        </TooltipProvider>,
-      );
-      const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
-      expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
-      expect(bar.querySelector("[data-token-saver-state]")?.textContent).toContain("TokenSaver");
-      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
-      expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
-      await userEvent.click(screen.getByRole("button", { name: "Expand workflow details" }));
-      const chip = bar.querySelector("[data-workflow-worker-chip]")!;
-      expect(chip.textContent).toContain("gpt-6.3-astra@medium");
-      expect(chip.textContent).toContain("Completed");
-      expect(chip.textContent).toContain("W1");
-      expect(bar.querySelector("[data-delegation-estimate]")?.textContent).toContain("800 tokens");
-      expect(bar.textContent).toContain(judge);
-      expect(bar.textContent).toContain(source.toUpperCase() + " · openai-codex/gpt-6.3-astra");
-      expect(bar.textContent).toContain("4 bytes per token");
-      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
-    },
-  );
+          executionStatus: "completed",
+          status: "completed",
+          updatedAt: NOW,
+          usage: { usageStatus: "complete", inputTokens: 2800, outputTokens: 200 },
+          delegationContext: { toolBytes: 4000, handoffBytes: 800 },
+        },
+      ],
+    });
+    await using screen = await render(
+      <TooltipProvider>
+        <ThreadWorkflowStatusBar workflowState={state} />
+      </TooltipProvider>,
+    );
+    const bar = document.querySelector<HTMLElement>("[data-thread-workflow-status-bar]")!;
+    expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
+    expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+    expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
+    await userEvent.click(screen.getByRole("button", { name: "Expand workflow details" }));
+    const chip = bar.querySelector("[data-workflow-worker-chip]")!;
+    expect(chip.textContent).toContain("gpt-6.3-astra@medium");
+    expect(chip.textContent).toContain("Completed");
+    expect(chip.textContent).toContain("W1");
+    expect(bar.querySelector("[data-delegation-estimate]")?.textContent).toContain("800 tokens");
+    expect(bar.textContent).toContain(judge);
+    expect(bar.textContent).toContain(source.toUpperCase() + " · openai-codex/gpt-6.3-astra");
+    expect(bar.textContent).toContain("4 bytes per token");
+    expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+  });
 
-  it("renders stage, auto, repair round, current task, worker counts, savings, and expands open acceptance check with owner and evidence", async () => {
+  it("renders stage, auto, repair round, current task, worker counts, and expands open acceptance check with owner and evidence", async () => {
     using _style = mountStylesheet();
     const screen = await render(
       <StrictMode>
         <TooltipProvider>
           <div className="bg-background p-4 text-foreground">
             <div className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70">
-              <ThreadDetailsWorkflow
-                workflowState={makeBuildWorkflowState()}
-                tokenSaver={makeSavedAccounting()}
-                compact={false}
-              />
+              <ThreadDetailsWorkflow workflowState={makeBuildWorkflowState()} compact={false} />
             </div>
           </div>
         </TooltipProvider>
@@ -270,7 +236,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       .element(page.getByText("Wire ThreadDetailsWorkflow into ThreadDetailsPanel and ChatView"))
       .toBeVisible();
     await expect.element(page.getByText("2 active · 1 done")).toBeVisible();
-    await expect.element(page.getByText("12k saved")).toBeVisible();
 
     const expandButton = page.getByRole("button", { name: "Expand workflow details" });
     await expect.element(expandButton).toHaveAttribute("aria-expanded", "false");
@@ -293,70 +258,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     await screen.unmount();
   });
 
-  it("clearly distinguishes measured zero (0 saved) from unavailable helper state", async () => {
-    using _style = mountStylesheet();
-    const screen = await render(
-      <StrictMode>
-        <TooltipProvider>
-          <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
-            <div
-              data-testid="measured-zero-card"
-              className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70"
-            >
-              <ThreadDetailsWorkflow
-                workflowState={makeBuildWorkflowState({ stage: "PROVE", repairRound: 0 })}
-                tokenSaver={zeroTokenSaverAccounting()}
-                compact={false}
-                defaultExpanded
-              />
-            </div>
-            <div
-              data-testid="unavailable-card"
-              className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70"
-            >
-              <ThreadDetailsWorkflow
-                workflowState={makeBuildWorkflowState({ stage: "PROVE", repairRound: 0 })}
-                tokenSaver={unavailableTokenSaverAccounting(
-                  "omp-headroom protocol-2 not installed",
-                )}
-                compact={false}
-                defaultExpanded
-              />
-            </div>
-          </div>
-        </TooltipProvider>
-      </StrictMode>,
-    );
-
-    const zeroCard = page.getByTestId("measured-zero-card");
-    const unavailableCard = page.getByTestId("unavailable-card");
-
-    await expect.element(zeroCard.getByText("0 saved")).toBeVisible();
-    await expect.element(zeroCard.getByText("Round 1")).toBeVisible();
-    await expect.element(zeroCard.getByText("Round 0")).not.toBeInTheDocument();
-    await expect.element(zeroCard.getByText("Unavailable")).not.toBeInTheDocument();
-    expect(
-      document.querySelector(
-        '[data-testid="measured-zero-card"] [data-token-saver-state="measured-zero"]',
-      ),
-    ).not.toBeNull();
-
-    await expect.element(unavailableCard.getByText("Unavailable")).toBeVisible();
-    await expect.element(unavailableCard.getByText("0 saved")).not.toBeInTheDocument();
-    await expect
-      .element(
-        unavailableCard.getByText("TokenSaver unavailable: omp-headroom protocol-2 not installed"),
-      )
-      .toBeVisible();
-    expect(
-      document.querySelector(
-        '[data-testid="unavailable-card"] [data-token-saver-state="unavailable"]',
-      ),
-    ).not.toBeNull();
-
-    await screen.unmount();
-  });
-
   it("renders BLOCKED state with interrupted stage, blocker reason, and resume condition", async () => {
     using _style = mountStylesheet();
     const screen = await render(
@@ -375,7 +276,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
                     blockedAt: NOW,
                   },
                 })}
-                tokenSaver={unavailableTokenSaverAccounting("binary missing")}
                 compact={false}
                 defaultExpanded
               />
@@ -405,12 +305,7 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         <TooltipProvider>
           <div className="bg-background p-4 text-foreground">
             <div className="dropdown-glass w-[300px] overflow-hidden rounded-2xl border border-border/70">
-              <ThreadDetailsWorkflow
-                workflowState={null}
-                workflowSummary={null}
-                tokenSaver={zeroTokenSaverAccounting()}
-                compact={false}
-              />
+              <ThreadDetailsWorkflow workflowState={null} workflowSummary={null} compact={false} />
             </div>
           </div>
         </TooltipProvider>
@@ -418,7 +313,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     );
 
     await expect.element(page.getByText("Starts on first phase")).toBeVisible();
-    await expect.element(page.getByText("0 saved")).toBeVisible();
     expect(document.querySelector('[data-workflow-state="uninitialized"]')).not.toBeNull();
 
     await screen.unmount();
@@ -431,10 +325,7 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         <TooltipProvider>
           <div className="w-[720px] bg-background p-4 text-foreground">
             <div className="overflow-hidden rounded-2xl border border-border/70">
-              <ThreadWorkflowStatusBar
-                workflowState={makeBuildWorkflowState()}
-                tokenSaver={makeSavedAccounting()}
-              />
+              <ThreadWorkflowStatusBar workflowState={makeBuildWorkflowState()} />
             </div>
           </div>
         </TooltipProvider>
@@ -446,13 +337,8 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
     expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
     await expect.element(page.getByText("BUILD")).toBeVisible();
-    await expect.element(page.getByRole("switch", { name: "Assistant mode" })).toBeVisible();
-    await expect
-      .element(page.getByRole("switch", { name: "Assistant mode" }))
-      .toHaveAttribute("aria-checked", "false");
     await expect.element(page.getByText("Auto on")).not.toBeInTheDocument();
     await expect.element(page.getByText("Round 2")).toBeVisible();
-    await expect.element(page.getByText("12k saved")).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
     expect(document.querySelector("[data-thread-workflow-status-bar-details]")).not.toBeNull();
@@ -599,10 +485,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       ).not.toBeNull();
       if (id === "summary-details") {
         await expect.element(container.getByText("Auto on")).toBeVisible();
-      } else {
-        await expect
-          .element(container.getByRole("switch", { name: "Assistant mode" }))
-          .toBeVisible();
       }
       await expect.element(container.getByText("Round 2")).toBeVisible();
       await expect
@@ -628,69 +510,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         .toBeVisible();
     }
 
-    await screen.unmount();
-  });
-
-  it("renders enabled Assistant mode toggle in ThreadWorkflowStatusBar before workflow starts", async () => {
-    using _style = mountStylesheet();
-    document.documentElement.classList.add("dark");
-    await page.viewport(920, 640);
-    const changes: unknown[] = [];
-
-    const screen = await render(
-      <StrictMode>
-        <TooltipProvider>
-          <div className="flex flex-col gap-3 bg-background p-4 text-foreground">
-            <div
-              data-testid="uninitialized-enabled"
-              className="overflow-hidden rounded-xl border border-border/70"
-            >
-              <ThreadWorkflowStatusBar
-                workflowState={null}
-                workflowSummary={null}
-                tokenSaver={zeroTokenSaverAccounting()}
-                onAssistantModeChange={(mode) => changes.push(mode)}
-              />
-            </div>
-            <div
-              data-testid="uninitialized-disabled"
-              className="overflow-hidden rounded-xl border border-border/70"
-            >
-              <ThreadWorkflowStatusBar
-                workflowState={null}
-                workflowSummary={null}
-                tokenSaver={zeroTokenSaverAccounting()}
-              />
-            </div>
-          </div>
-        </TooltipProvider>
-      </StrictMode>,
-    );
-
-    const enabledBar = document.querySelector<HTMLElement>(
-      '[data-testid="uninitialized-enabled"] [data-thread-workflow-status-bar]',
-    )!;
-    expect(enabledBar.dataset.workflowState).toBe("uninitialized");
-    expect(enabledBar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
-    expect(enabledBar.scrollWidth).toBeLessThanOrEqual(enabledBar.clientWidth);
-
-    const enabledSwitch = document.querySelector<HTMLButtonElement>(
-      '[data-testid="uninitialized-enabled"] [role="switch"][aria-label="Assistant mode"]',
-    )!;
-    const disabledSwitch = document.querySelector<HTMLButtonElement>(
-      '[data-testid="uninitialized-disabled"] [role="switch"][aria-label="Assistant mode"]',
-    )!;
-    expect(enabledSwitch).not.toBeNull();
-    expect(enabledSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(enabledSwitch.disabled).toBe(false);
-    expect(disabledSwitch).not.toBeNull();
-    expect(disabledSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(disabledSwitch.disabled).toBe(true);
-
-    await userEvent.click(enabledSwitch);
-    expect(changes).toEqual([{ enabled: true }]);
-
-    document.documentElement.classList.remove("dark");
     await screen.unmount();
   });
 });

@@ -36,7 +36,6 @@ import type { themeCommand } from "./cli/theme.ts";
 import type { threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
-import type { usageCommand } from "./cli/usage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
 import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
@@ -141,7 +140,6 @@ type LoadedCliSubcommand =
   | typeof themeCommand
   | typeof traceCommand
   | typeof doctorCommand
-  | typeof usageCommand
   | typeof policyCommand
   | typeof triageCommand
   | typeof connectCommand
@@ -311,11 +309,6 @@ function makeSubcommandEntries(
       load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
     },
     {
-      name: "usage",
-      description: "Import or inspect usage history.",
-      load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
-    },
-    {
       name: "policy",
       description: "Inspect the administrator's managed policy.",
       load: () => import("./cli/policy.ts").then((m) => m.policyCommand),
@@ -328,11 +321,11 @@ function makeSubcommandEntries(
     },
     cloudEnabled
       ? {
-        name: "connect",
-        description:
-          "Set up T3 Connect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
-        load: () => import("./cli/up.ts").then((m) => m.connectCommand),
-      }
+          name: "connect",
+          description:
+            "Set up T3 Connect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
+          load: () => import("./cli/up.ts").then((m) => m.connectCommand),
+        }
       : connectUnavailableCommand,
   ];
 }
@@ -417,19 +410,19 @@ export function runCli() {
   const maybeOfferInstall = !interactive
     ? Effect.succeed(true)
     : Effect.flatMap(HostProcess.Environment, (env) =>
-      env.CI || env.SUDO_USER
-        ? Effect.succeed(true)
-        : Effect.promise(() => import("./cli/install.ts")).pipe(
-          Effect.flatMap(({ confirmCliInstall, inTerminalForeground, offerCliInstall }) =>
-            offerCliInstall({
-              args,
-              interactive,
-              foreground: inTerminalForeground,
-              confirm: confirmCliInstall,
-            }),
-          ),
-        ),
-    );
+        env.CI || env.SUDO_USER
+          ? Effect.succeed(true)
+          : Effect.promise(() => import("./cli/install.ts")).pipe(
+              Effect.flatMap(({ confirmCliInstall, inTerminalForeground, offerCliInstall }) =>
+                offerCliInstall({
+                  args,
+                  interactive,
+                  foreground: inTerminalForeground,
+                  confirm: confirmCliInstall,
+                }),
+              ),
+            ),
+      );
 
   maybeOfferInstall.pipe(
     // The offer handles its own errors; even an unexpected defect must not stop the command.
@@ -437,11 +430,11 @@ export function runCli() {
     Effect.flatMap((proceed) =>
       proceed
         ? makeCli({ args }).pipe(
-          Effect.flatMap((command) => Command.run(command, { version: packageJson.version })),
-        )
+            Effect.flatMap((command) => Command.run(command, { version: packageJson.version })),
+          )
         : Effect.sync(() => {
-          process.exitCode = 130;
-        }),
+            process.exitCode = 130;
+          }),
     ),
     Effect.scoped,
     Effect.provide(layerCliRuntime),

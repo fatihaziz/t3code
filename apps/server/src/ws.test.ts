@@ -414,7 +414,6 @@ const provideServiceOverride =
 
 const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironmentScope> = []) =>
   Ws.layerServerConfigWsRpc({
-    guestOrigins: Stream.succeed([]),
     currentSession: {
       sessionId: AuthSessionId.make(id),
       subject: id,

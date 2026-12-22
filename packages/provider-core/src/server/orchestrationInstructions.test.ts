@@ -226,39 +226,13 @@ describe("thread workflow turn reminder", () => {
   });
 
   it("formats not-started, active stage, and DONE states consistently", () => {
-    assert.include(
-      formatThreadWorkflowTurnReminder({
-        stage: "DONE",
-        repairRound: 0,
-        assistantMode: { enabled: false },
-      }) ?? "",
-      "Assistant mode is off",
-    );
-    assert.include(
-      formatThreadWorkflowTurnReminder({ stage: "DONE", repairRound: 0 }) ?? "",
-      "Assistant mode is off",
-    );
     assert.equal(formatThreadWorkflowTurnReminder(null), THREAD_WORKFLOW_NOT_STARTED_REMINDER);
     assert.equal(formatThreadWorkflowTurnReminder(undefined), THREAD_WORKFLOW_NOT_STARTED_REMINDER);
     assert.equal(
       formatThreadWorkflowTurnReminder({ stage: "BUILD", repairRound: 2 }),
-      "Thread workflow: active at BUILD (round 2). Keep progress updated via workflow_phase and call complete once checks pass. Assistant mode is off. Work directly unless the user explicitly requests delegation.",
-    );
-    assert.equal(
-      formatThreadWorkflowTurnReminder({
-        stage: "BUILD",
-        repairRound: 2,
-        assistantMode: { enabled: true },
-      }),
       "Thread workflow: active at BUILD (round 2). Keep progress updated via workflow_phase and call complete once checks pass.",
     );
-    assert.isNull(
-      formatThreadWorkflowTurnReminder({
-        stage: "DONE",
-        repairRound: 0,
-        assistantMode: { enabled: true },
-      }),
-    );
+    assert.isNull(formatThreadWorkflowTurnReminder({ stage: "DONE", repairRound: 0 }));
     assert.equal(
       formatT3CodeWorkflowStatusBlock("Thread workflow: active at FRAME (round 0)."),
       "<t3_code_workflow_status>Thread workflow: active at FRAME (round 0).</t3_code_workflow_status>",
@@ -287,7 +261,7 @@ describe("thread workflow turn reminder", () => {
         },
         messageText: "Verify fix",
       }),
-      "Thread workflow: active at PROVE (round 1). Keep progress updated via workflow_phase and call complete once checks pass. Assistant mode is off. Work directly unless the user explicitly requests delegation.",
+      "Thread workflow: active at PROVE (round 1). Keep progress updated via workflow_phase and call complete once checks pass.",
     );
     assert.isNull(
       threadWorkflowTurnReminderForTurn({
@@ -296,21 +270,10 @@ describe("thread workflow turn reminder", () => {
         messageText: "Fix the bug",
       }),
     );
-    assert.equal(
-      threadWorkflowTurnReminderForTurn({
-        hasT3Mcp: true,
-        appThread: mainThread({ stage: "DONE", repairRound: 0 }),
-        messageText: "Thanks",
-      }),
-      "Assistant mode is off. Work directly unless the user explicitly requests delegation.",
-    );
     assert.isNull(
       threadWorkflowTurnReminderForTurn({
         hasT3Mcp: true,
-        appThread: {
-          ...mainThread({ stage: "DONE", repairRound: 0 }),
-          workflowState: { stage: "DONE", repairRound: 0, assistantMode: { enabled: true } },
-        },
+        appThread: mainThread({ stage: "DONE", repairRound: 0 }),
         messageText: "Thanks",
       }),
     );

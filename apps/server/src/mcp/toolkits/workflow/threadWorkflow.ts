@@ -4,7 +4,6 @@ import {
   RunId,
   ThreadId,
   ThreadWorkflowAcceptedPlanInput,
-  ThreadWorkflowAssistantMode,
   ThreadWorkflowCheckInput,
   ThreadWorkflowEvidenceInput,
   ThreadWorkflowFindingInput,
@@ -48,7 +47,6 @@ const WorkflowPhaseTool = Tool.make("workflow_phase", {
       "resume",
       "complete",
       "set_auto",
-      "set_assistant_mode",
       "accept_plan",
     ]),
     threadId: Schema.optional(ThreadId),
@@ -58,7 +56,6 @@ const WorkflowPhaseTool = Tool.make("workflow_phase", {
     acceptanceChecks: Schema.optional(Schema.Array(ThreadWorkflowCheckInput)),
     planOnly: Schema.optional(Schema.Boolean),
     auto: Schema.optional(Schema.Boolean),
-    assistantMode: Schema.optional(ThreadWorkflowAssistantMode),
     acceptedPlan: Schema.optional(ThreadWorkflowAcceptedPlanInput),
     designDecision: Schema.optional(TrimmedNonEmptyString),
     observations: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -101,7 +98,6 @@ const buildOperation = Effect.fn("ThreadWorkflowMcp.buildOperation")(function* (
         acceptanceChecks: yield* required(input.acceptanceChecks, "acceptanceChecks"),
         ...(input.planOnly === undefined ? {} : { planOnly: input.planOnly }),
         ...(input.auto === undefined ? {} : { auto: input.auto }),
-        ...(input.assistantMode ? { assistantMode: input.assistantMode } : {}),
         ...(input.acceptedPlan === undefined ? {} : { acceptedPlan: input.acceptedPlan }),
       };
     case "explore":
@@ -140,11 +136,6 @@ const buildOperation = Effect.fn("ThreadWorkflowMcp.buildOperation")(function* (
       };
     case "complete":
       return { action: "complete" as const };
-    case "set_assistant_mode":
-      return {
-        action: "set_assistant_mode" as const,
-        assistantMode: yield* required(input.assistantMode, "assistantMode"),
-      };
     case "set_auto":
       return {
         action: "set_auto" as const,

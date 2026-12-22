@@ -12,7 +12,6 @@ import {
   type ServerConfig,
   type ServerProvider,
   type ServerSettings,
-  type SoulErasInput,
   type UsageBucket,
   type UsageDay,
   type UsageQuotaHistory,
@@ -40,8 +39,6 @@ const mocks = vi.hoisted(() => ({
     Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, unknown>>
   >(),
   summaryAtoms: new Map<string, Atom.Writable<AsyncResult.AsyncResult<UsageSummary, unknown>>>(),
-  soulQueries: [] as SoulErasInput[],
-  soulCommands: [] as SoulErasInput[],
   quotaAtoms: new Map<string, Atom.Writable<AsyncResult.AsyncResult<UsageQuotaHistory, unknown>>>(),
   settingsAtoms: new Map<string, Atom.Writable<ServerSettings>>(),
   configAtoms: new Map<string, Atom.Writable<ServerConfig | null>>(),
@@ -112,40 +109,11 @@ vi.mock(import("../../state/server"), async (original) => {
     import("effect/reactivity"),
   ]);
   mocks.keybindingsAtom = Atom.make<ServerConfig["keybindings"]>([]).pipe(Atom.keepAlive);
-  const cohort = {
-    requests: 3,
-    corrections: 2,
-    repeats: 1,
-    stopped: 0,
-    met: 1,
-    missed: 1,
-    abandoned: 0,
-    unknown: 1,
-  };
-  const soulReport = Atom.make(
-    AsyncResult.success({
-      eras: [],
-      availableModels: [],
-      totalCommits: 40,
-      totalTasks: 0,
-      unmatchedTurns: 7,
-      outcomes: {
-        uninterrupted: cohort,
-        restarted: { ...cohort, met: 0, abandoned: 1, stopped: 1 },
-        restartEvents: 5,
-      },
-    }),
-  );
   return {
     ...actual,
     primaryServerKeybindingsAtom: mocks.keybindingsAtom as never,
-    reclassifySoulEras: "reclassifySoulEras" as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      soulEras: (({ input }: { input: SoulErasInput }) => {
-        mocks.soulQueries.push(input);
-        return soulReport;
-      }) as never,
       usageSummary: (({
         environmentId,
         input,
@@ -226,11 +194,7 @@ vi.mock(import("../../state/server"), async (original) => {
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: string) =>
-    async ({ input }: { input: SoulErasInput }) => {
-      if (command === "reclassifySoulEras") mocks.soulCommands.push(input);
-      return AsyncResult.success(undefined);
-    }) as never,
+  useAtomCommand: (() => async () => AsyncResult.success(undefined)) as never,
 }));
 
 vi.mock(import("../../hooks/useEnvironmentPin"), async (original) => {
@@ -476,53 +440,6 @@ function setupEnvironment(options?: {
     },
   };
 }
-
-describe("SOUL report refresh (Chromium)", () => {
-  it("forces only explicit requests, including repeated clicks, and skips cost scans", async () => {
-    await page.viewport(1280, 800);
-    using _env = setupEnvironment();
-    mocks.soulQueries.length = 0;
-    mocks.soulCommands.length = 0;
-    localStorage.setItem(
-      "t3code:usage-page-preferences:v1",
-      JSON.stringify({ metric: "soul", windowDays: 30, comparePreset: "off" }),
-    );
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <UsagePage />
-      </RegistryContext.Provider>,
-      { router: "/usage" },
-    );
-    const rerun = screen.getByRole("button", { name: "Re-run Decision API" });
-    await expect.element(rerun).toBeVisible();
-    await expect.element(screen.getByRole("table", { name: "T3 request outcomes" })).toBeVisible();
-    await expect.element(screen.getByText("No matching timed turns in this window")).toBeVisible();
-    await expect.element(screen.getByText(/7 without a matching SOUL revision/)).toBeVisible();
-    const table = screen.getByRole("table", { name: "T3 request outcomes" }).element();
-    expect(
-      Array.from(table.querySelectorAll("tbody tr"), (row) =>
-        Array.from(row.children, (cell) => cell.textContent),
-      ),
-    ).toEqual([
-      ["No restart", "3", "1", "1", "0", "1", "2", "1", "0"],
-      ["Restarted", "3", "0", "1", "1", "1", "2", "1", "1"],
-    ]);
-    await page.screenshot({ path: "__screenshots__/soul-outcomes.png" });
-    expect(mocks.soulCommands).toHaveLength(0);
-    await rerun.click();
-    await rerun.click();
-    await screen.getByRole("button", { name: "Refresh SOUL eras" }).click();
-    expect(mocks.soulCommands).toEqual(
-      Array.from({ length: 3 }, () => ({ model: "gpt-6.3-astra", days: 14, forceRefresh: true })),
-    );
-    await screen.getByRole("combobox", { name: "Model filter" }).click();
-    await page.getByRole("option", { name: "All models" }).click();
-    await expect.poll(() => mocks.soulQueries.at(-1)?.model).toBe("all");
-    expect(mocks.soulQueries.every((input) => !input.forceRefresh)).toBe(true);
-    expect(mocks.soulCommands).toHaveLength(3);
-    expect(mocks.summaryAtoms.size).toBe(0);
-  });
-});
 
 describe("Usage Limits includeTokenEfficiency RPC wiring (Chromium)", () => {
   it("compares a weekly-only CLI subscription locally, without skipping a missing baseline", async () => {

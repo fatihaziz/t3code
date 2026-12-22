@@ -1,5 +1,4 @@
 import { msg } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
 import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
@@ -43,7 +42,6 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
-import { primaryServerConfigAtom } from "~/state/server";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. */
@@ -118,13 +116,6 @@ function LabsWarning({ targetHash }: { readonly targetHash: string }) {
 
 function LabsSettings() {
   const gt = useGT();
-  const scope = useOptionalSettingsScope();
-  const primaryConfig = useAtomValue(primaryServerConfigAtom);
-  const configs = scope
-    ? scope.connectedEnvironments.map((env) => env.serverConfig)
-    : [primaryConfig];
-  const independent =
-    configs.length > 0 && configs.every((config) => Boolean(config?.independentGuestOrigin));
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
@@ -134,11 +125,7 @@ function LabsSettings() {
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
-        {hasCloudPublicConfig() && !independent ? (
-          <GuestLinksRowWithSignIn />
-        ) : (
-          <GuestLinksRow independent={independent} />
-        )}
+        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
@@ -303,7 +290,7 @@ function GuestLinksRowWithSignIn() {
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}
-      description={gt`Sign in to T3 Connect to share a thread. Once you allow a guest to join, they can watch the thread and send messages directly to the agent.`}
+      description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
       control={
         <Button size="sm" variant="outline" onClick={openAuthPrompt}>
           <T>Sign in</T>
@@ -313,7 +300,7 @@ function GuestLinksRowWithSignIn() {
   );
 }
 
-function GuestLinksRow({ independent = false }: { independent?: boolean }) {
+function GuestLinksRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -321,14 +308,11 @@ function GuestLinksRow({ independent = false }: { independent?: boolean }) {
   const messages = useMessages();
   const scope = useOptionalSettingsScope();
   const primaryPolicy = usePrimaryManagedPolicy();
+  // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
   const connectDenial = firstManagedDenial(
     scope
-      ? scope.connectedEnvironments
-          .filter((environment) => !environment.serverConfig?.independentGuestOrigin)
-          .map((environment) => environment.serverConfig?.managedPolicy)
-      : independent
-        ? []
-        : [primaryPolicy],
+      ? scope.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
+      : [primaryPolicy],
     (policy) => managedCapabilityDenial(policy, "connect", messages),
   );
   return (
@@ -339,21 +323,14 @@ function GuestLinksRow({ independent = false }: { independent?: boolean }) {
       // Turning guest links off still works without T3 Connect.
       managed={settings.guestSharingEnabled ? undefined : connectDenial}
       description={
-        independent ? (
-          <T>
-            Once you allow the guest to join, they can see the thread, including command output and
-            the agent&apos;s reasoning, and send messages directly to the agent.
-          </T>
-        ) : (
-          <T>
-            After you approve a guest, they can read the thread and message the agent. To use T3
-            Connect, sign in and link this machine in{" "}
-            <Link to="/settings/access" className="underline underline-offset-2">
-              Sharing & access
-            </Link>
-            . Turning it off stops every guest link.
-          </T>
-        )
+        <T>
+          Share a thread with a guest who watches it live in a browser and sends messages you
+          approve. Needs T3 Connect: sign in and link this machine in{" "}
+          <Link to="/settings/access" className="underline underline-offset-2">
+            Sharing & access
+          </Link>
+          . Turning it off stops every guest link.
+        </T>
       }
       control={
         <ScopedSwitch

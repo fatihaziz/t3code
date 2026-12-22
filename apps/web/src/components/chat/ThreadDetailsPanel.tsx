@@ -8,7 +8,6 @@ import {
   type ThreadId,
   type ThreadWorkflowState,
   type ThreadWorkflowSummary,
-  type TokenSaverAccountingSummary,
 } from "@t3tools/contracts";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -109,9 +108,6 @@ interface ThreadDetailsPanelProps
   taskList: TaskListPlan | null;
   workflowState?: ThreadWorkflowState | null;
   workflowSummary?: ThreadWorkflowSummary | null;
-  tokenSaver?: TokenSaverAccountingSummary | null;
-  tokenSaverPending?: boolean;
-  tokenSaverError?: string | null;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
@@ -380,9 +376,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               <ThreadDetailsWorkflow
                 workflowState={props.workflowState ?? null}
                 workflowSummary={props.workflowSummary ?? null}
-                tokenSaver={props.tokenSaver ?? null}
-                tokenSaverPending={props.tokenSaverPending ?? false}
-                tokenSaverError={props.tokenSaverError ?? null}
                 compact={density !== "full"}
               />
             ) : null,

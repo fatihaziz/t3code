@@ -73,7 +73,6 @@ import { speechHttpApiLayer } from "./speech/http.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
-import * as KyotoRainRadio from "./kyotoRainRadio.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -222,9 +221,6 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
-import { IndependentGuestOrigins } from "./guest/GuestShareService.ts";
-import * as IndependentGuestIngress from "./guest/independentIngress.ts";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
@@ -263,7 +259,6 @@ import * as MuseUsageHome from "@t3tools/provider-muse/server/MuseUsageHome";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as UsageService from "./usage/UsageService.ts";
-import * as TokenSaverService from "./tokenSaver/TokenSaverService.ts";
 import * as UsageQuotaHistoryService from "./usage/UsageQuotaHistoryService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
@@ -1026,7 +1021,6 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer,
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
-    KyotoRainRadio.layerRoutes,
   ),
   McpGatewayHttp.layer.pipe(
     Layer.provide(
@@ -1073,7 +1067,6 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
-  Layer.provide(TokenSaverService.layer()),
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
   // The same activity instance RunExecutionService reports to, by layer memoization.
@@ -1133,36 +1126,6 @@ const layerMakeServer = Layer.unwrap(
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
-    const guestOrigins = yield* SubscriptionRef.make<ReadonlyArray<string>>([]);
-    const guestStaticDir = config.staticDir;
-    const layerGuestIngress = guestStaticDir
-      ? Layer.effectDiscard(
-          ServerActivation.forkParked(
-            Effect.gen(function* () {
-              if (!ManagedLimits.allowsRemoteClients(yield* ManagedPolicy.ManagedPolicy)) {
-                return;
-              }
-              yield* IndependentGuestIngress.supervise(
-                config.stateDir,
-                config.port,
-                guestStaticDir,
-                guestOrigins,
-              );
-            }).pipe(
-              Effect.scoped,
-              Effect.catchCause((cause) =>
-                Effect.gen(function* () {
-                  yield* SubscriptionRef.set(guestOrigins, []);
-                  if (!Cause.hasInterrupts(cause))
-                    yield* Effect.logWarning("Guest-only listener unavailable", {
-                      errors: Cause.prettyErrors(cause).map((error) => error.message),
-                    });
-                }),
-              ),
-            ),
-          ),
-        )
-      : Layer.empty;
 
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
@@ -1499,7 +1462,6 @@ const layerMakeServer = Layer.unwrap(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
       layerRoutes,
-      layerGuestIngress,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
@@ -1536,7 +1498,6 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
-      Layer.provide(Layer.succeed(IndependentGuestOrigins, SubscriptionRef.changes(guestOrigins))),
     );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));

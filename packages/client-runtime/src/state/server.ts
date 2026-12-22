@@ -274,22 +274,22 @@ export type ServerUpdateStage = "downloading" | "installing" | "resuming";
 export type ServerUpdateState =
   | { readonly status: "idle" }
   | {
-    readonly status: "running";
-    readonly stage: ServerUpdateStage;
-    readonly fromVersion: string;
-    readonly targetVersion: string;
-    /** The service launcher's id for an accepted update, used to find its outcome later. */
-    readonly updateId?: string;
-  }
+      readonly status: "running";
+      readonly stage: ServerUpdateStage;
+      readonly fromVersion: string;
+      readonly targetVersion: string;
+      /** The service launcher's id for an accepted update, used to find its outcome later. */
+      readonly updateId?: string;
+    }
   | {
-    readonly status: "failed";
-    readonly stage: ServerUpdateStage;
-    readonly fromVersion: string;
-    readonly targetVersion: string;
-    readonly message: string;
-    /** `message` as marked text, so it follows the UI language; absent for plain error text. */
-    readonly i18nMessage?: MarkedText;
-  };
+      readonly status: "failed";
+      readonly stage: ServerUpdateStage;
+      readonly fromVersion: string;
+      readonly targetVersion: string;
+      readonly message: string;
+      /** `message` as marked text, so it follows the UI language; absent for plain error text. */
+      readonly i18nMessage?: MarkedText;
+    };
 
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
@@ -682,7 +682,7 @@ export interface ServerUpdateRunOptions {
  * reconnect, and validates the resumed process. apps/web wraps it in an atom command; clients
  * without atoms call it directly.
  */
-const runServerUpdate = Effect.fn("ServerUpdate.run")(function(options: ServerUpdateRunOptions) {
+const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerUpdateRunOptions) {
   const { target, setState } = options;
   const serializeAccept = options.serializeAccept ?? identityAccept;
   let targetVersion = target.input.targetVersion;
@@ -690,7 +690,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function(options: ServerUp
   let currentStage: ServerUpdateStage = "downloading";
   let desktopCommitLostTransport = false;
 
-  return Effect.gen(function*() {
+  return Effect.gen(function* () {
     yield* setState({
       status: "running",
       stage: currentStage,
@@ -725,7 +725,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function(options: ServerUp
       Effect.forkChild,
     );
     const result = yield* serializeAccept(
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const currentConfig = options.currentConfig();
         fromVersion = currentConfig?.environment.serverVersion ?? targetVersion;
         yield* setState({
@@ -803,7 +803,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function(options: ServerUp
           // Desktop preparation needs its terminal commit token.
           const accepted =
             receivedProgress &&
-              (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
+            (selfUpdateMethod === "boot-service" || selfUpdateMethod === "respawn")
               ? { targetVersion, method: selfUpdateMethod }
               : undefined;
           updateResult = yield* resolveServerUpdateProgressResult(
@@ -920,20 +920,20 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function(options: ServerUp
     const resumed =
       result.method === "desktop-app" && desktopUpdateToken !== undefined
         ? yield* waitForDesktopUpdateTarget(
-          result.targetVersion,
-          nextReady,
-          runDesktopCommitWithReconnectObserver(
-            environmentRegistry.stateChanges(target.environmentId),
-            environmentRegistry
-              .run(
-                target.environmentId,
-                request(WS_METHODS.serverCommitDesktopUpdate, {
-                  requestId: desktopUpdateToken,
-                }),
-              )
-              .pipe(Effect.asVoid),
-          ),
-        )
+            result.targetVersion,
+            nextReady,
+            runDesktopCommitWithReconnectObserver(
+              environmentRegistry.stateChanges(target.environmentId),
+              environmentRegistry
+                .run(
+                  target.environmentId,
+                  request(WS_METHODS.serverCommitDesktopUpdate, {
+                    requestId: desktopUpdateToken,
+                  }),
+                )
+                .pipe(Effect.asVoid),
+            ),
+          )
         : yield* nextReady;
     yield* validateServerUpdateReadyEvent(result, resumed);
 
@@ -971,20 +971,20 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
     isHourlyUsagePersistenceKey(key)
       ? Effect.succeedNone
       : baseUsageSummaryPersistence
-        .load(environmentId, key)
-        .pipe(
-          Effect.map(
-            Option.filter(
-              (summary) =>
-                summary.contractVersion === USAGE_CONTRACT_VERSION &&
-                summary.notModified !== true,
+          .load(environmentId, key)
+          .pipe(
+            Effect.map(
+              Option.filter(
+                (summary) =>
+                  summary.contractVersion === USAGE_CONTRACT_VERSION &&
+                  summary.notModified !== true,
+              ),
             ),
           ),
-        ),
   save: (environmentId, key, value) =>
     isHourlyUsagePersistenceKey(key) ||
-      value.notModified === true ||
-      value.sources.some((source) => source.refreshing === true)
+    value.notModified === true ||
+    value.sources.some((source) => source.refreshing === true)
       ? Effect.void
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
@@ -1064,7 +1064,7 @@ export function createServerEnvironmentAtoms<R, E>(
   const handledUsageRevocationSeqByKey = new Map<string, number>();
 
   const evictPersistedUsageSummaries = Effect.fn("serverEnvironment.evictPersistedUsageSummaries")(
-    function*(environmentId: EnvironmentId) {
+    function* (environmentId: EnvironmentId) {
       const store = yield* EnvironmentQueryStore;
       const keys = seenUsagePersistenceKeysByEnv.get(environmentId);
       if (store === null || keys === undefined || keys.size === 0) return;
@@ -1120,7 +1120,7 @@ export function createServerEnvironmentAtoms<R, E>(
   };
 
   const scopedUsageSummaryPersistence: QueryPersistence<UsageSummary> = {
-    load: Effect.fn("scopedUsageSummaryPersistence.load")(function*(environmentId, key) {
+    load: Effect.fn("scopedUsageSummaryPersistence.load")(function* (environmentId, key) {
       let keys = seenUsagePersistenceKeysByEnv.get(environmentId);
       if (keys === undefined) {
         keys = new Set();
@@ -1147,7 +1147,7 @@ export function createServerEnvironmentAtoms<R, E>(
       }
       return loaded;
     }),
-    save: Effect.fn("scopedUsageSummaryPersistence.save")(function*(environmentId, key, value) {
+    save: Effect.fn("scopedUsageSummaryPersistence.save")(function* (environmentId, key, value) {
       let keys = seenUsagePersistenceKeysByEnv.get(environmentId);
       if (keys === undefined) {
         keys = new Set();
@@ -1272,7 +1272,7 @@ export function createServerEnvironmentAtoms<R, E>(
     label: "environment-data:server:update-server",
     scheduler: updateScheduler,
     concurrency: configConcurrency,
-    execute: Effect.fn("ServerUpdate.updateServer")(function(target, atomRegistry) {
+    execute: Effect.fn("ServerUpdate.updateServer")(function (target, atomRegistry) {
       const stateAtom = serverUpdateStateAtom(target.environmentId);
       return runServerUpdate({
         target,
@@ -1384,7 +1384,10 @@ export function createServerEnvironmentAtoms<R, E>(
             environmentId,
             (revokedUsageSeqByEnv.get(environmentId) ?? 0) + 1,
           );
-          revokedUsageReadAtMsByEnv.set(environmentId, DateTime.toEpochMillis(DateTime.nowUnsafe()));
+          revokedUsageReadAtMsByEnv.set(
+            environmentId,
+            DateTime.toEpochMillis(DateTime.nowUnsafe()),
+          );
           forcedFreshUsageEnvironments.add(environmentId);
         }
       }
@@ -1458,20 +1461,20 @@ export function createServerEnvironmentAtoms<R, E>(
           settings === null
             ? null
             : Object.fromEntries(
-              Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, override]) =>
-                override.mcpServers === undefined && override.disabledSkills === undefined
-                  ? []
-                  : [
-                    [
-                      projectId,
-                      {
-                        mcpServers: override.mcpServers,
-                        disabledSkills: override.disabledSkills,
-                      },
-                    ],
-                  ],
+                Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, override]) =>
+                  override.mcpServers === undefined && override.disabledSkills === undefined
+                    ? []
+                    : [
+                        [
+                          projectId,
+                          {
+                            mcpServers: override.mcpServers,
+                            disabledSkills: override.disabledSkills,
+                          },
+                        ],
+                      ],
+                ),
               ),
-            ),
         providers:
           providers?.map((provider) => ({
             instanceId: provider.instanceId,
@@ -1646,18 +1649,18 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
-    execute: Effect.fnUntraced(function*(input) {
+    execute: Effect.fnUntraced(function* (input) {
       const { sparseSettings } = yield* configSubscription;
       const requestSparse = input.sparseResult ?? (sparseSettings === true ? true : undefined);
       return yield* requestGuarded(
         WS_METHODS.serverUpdateSettings,
         requestSparse === true
           ? {
-            ...input,
-            sparseResult: true,
-            settingsDefaultsDigest:
-              input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
-          }
+              ...input,
+              sparseResult: true,
+              settingsDefaultsDigest:
+                input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
+            }
           : input,
       );
     }),
@@ -1671,7 +1674,7 @@ export function createServerEnvironmentAtoms<R, E>(
       ) {
         return Effect.void;
       }
-      return Effect.gen(function*() {
+      return Effect.gen(function* () {
         revokedUsageReadAtMsByEnv.set(environmentId, yield* Clock.currentTimeMillis);
         revokedUsageSeqByEnv.set(environmentId, (revokedUsageSeqByEnv.get(environmentId) ?? 0) + 1);
         forcedFreshUsageEnvironments.add(environmentId);
@@ -1960,7 +1963,7 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: USAGE_IDLE_TTL_MS,
       refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
         usageScanSettingsAtom(environmentId),
-      execute: Effect.fn("serverEnvironment.usageSummary")(function*(
+      execute: Effect.fn("serverEnvironment.usageSummary")(function* (
         input: UsageSummaryInput,
         emit: (value: UsageSummary) => Effect.Effect<void>,
         previous: Option.Option<UsageSummary>,
@@ -1989,10 +1992,10 @@ export function createServerEnvironmentAtoms<R, E>(
         const followUpBaseInput: UsageSummaryInput = forced
           ? { ...baseInput, awaitRefresh: true }
           : {
-            ...baseInput,
-            awaitRefresh: true,
-            maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS,
-          };
+              ...baseInput,
+              awaitRefresh: true,
+              maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS,
+            };
         const settled = (summary: UsageSummary) =>
           !summary.sources.some((source) => source.refreshing === true);
         let base: UsageSummary | null = hasPendingRevocation ? null : Option.getOrNull(previous);
@@ -2047,12 +2050,6 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) =>
         Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
     }),
-    soulEras: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:soul-eras",
-      tag: WS_METHODS.serverGetSoulEras,
-      staleTimeMs: 60_000,
-      idleTtlMs: USAGE_IDLE_TTL_MS,
-    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,
@@ -2106,7 +2103,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,
       // Untraced: the RPC command wrapper and `EnvironmentServers.recordProviderRefresh` own the spans.
-      execute: Effect.fnUntraced(function*(input, registry, environmentId) {
+      execute: Effect.fnUntraced(function* (input, registry, environmentId) {
         const { instanceId, cwd } = input;
         const currentConfig: ServerConfig | null = registry.get(configValueAtom(environmentId));
         const provider =
@@ -2135,7 +2132,7 @@ export function createServerEnvironmentAtoms<R, E>(
           ...(options.omitRefreshedProviders === true ? { omitProviders: true } : {}),
           // The held lists are stale or missing, so the cwd snapshot brings the current ones.
           ...(provider?.catalogDigest !== undefined &&
-            provider.loadedCatalogDigest !== provider.catalogDigest
+          provider.loadedCatalogDigest !== provider.catalogDigest
             ? { machineCatalog: true }
             : {}),
         });
@@ -2179,26 +2176,26 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpsertKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
-      execute: Effect.fnUntraced(function*(input) {
+      execute: Effect.fnUntraced(function* (input) {
         const requestOverridesOnly =
           input.overridesOnly ?? ((yield* requestsKeybindingsOverridesOnly) ? true : undefined);
         return yield* requestGuarded(
           WS_METHODS.serverUpsertKeybinding,
           requestOverridesOnly === true
             ? {
-              ...input,
-              overridesOnly: true,
-              keybindingsDefaultsDigest:
-                input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
-            }
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
             : input,
         ).pipe(
           Effect.map((result) =>
             result.overridesOnly === true
               ? {
-                keybindings: mergeWithDefaultKeybindings(result.keybindings),
-                issues: result.issues,
-              }
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
               : result,
           ),
         );
@@ -2209,26 +2206,26 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRemoveKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
-      execute: Effect.fnUntraced(function*(input) {
+      execute: Effect.fnUntraced(function* (input) {
         const requestOverridesOnly =
           input.overridesOnly ?? ((yield* requestsKeybindingsOverridesOnly) ? true : undefined);
         return yield* requestGuarded(
           WS_METHODS.serverRemoveKeybinding,
           requestOverridesOnly === true
             ? {
-              ...input,
-              overridesOnly: true,
-              keybindingsDefaultsDigest:
-                input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
-            }
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
             : input,
         ).pipe(
           Effect.map((result) =>
             result.overridesOnly === true
               ? {
-                keybindings: mergeWithDefaultKeybindings(result.keybindings),
-                issues: result.issues,
-              }
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
               : result,
           ),
         );
@@ -2448,7 +2445,7 @@ export function createServerEnvironmentAtoms<R, E>(
       const existing = holds.get(key);
       if (existing !== undefined) return existing.done;
       const ready = Deferred.makeUnsafe<boolean>();
-      let resolveDone = () => { };
+      let resolveDone = () => {};
       const done = new Promise<void>((resolve) => {
         resolveDone = resolve;
       });

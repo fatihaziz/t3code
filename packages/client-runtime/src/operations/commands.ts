@@ -30,11 +30,9 @@ import {
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
-  type ThreadWorkflowAssistantMode,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
-  type GuestShareId,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -615,28 +613,13 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
   });
 });
 
-export interface CloseGuestShareInput extends ThreadCommandInput {
-  readonly expectedShareId?: GuestShareId;
-}
 export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
-  input: CloseGuestShareInput,
+  input: ThreadCommandInput,
 ) {
   return yield* dispatch({
     type: "thread.guest-share.close",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
-    ...(input.expectedShareId === undefined ? {} : { expectedShareId: input.expectedShareId }),
-  });
-});
-
-export const approveGuestShare = Effect.fn("EnvironmentCommands.approveGuestShare")(function* (
-  input: ThreadCommandInput & { readonly shareId: GuestShareId },
-) {
-  return yield* dispatch({
-    type: "thread.guest-share.approve",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    shareId: input.shareId,
   });
 });
 
@@ -850,18 +833,6 @@ export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRunt
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       runtimeMode: input.runtimeMode,
-    });
-  },
-);
-
-export const setThreadAssistantMode = Effect.fn("EnvironmentCommands.setThreadAssistantMode")(
-  function* (input: ThreadCommandInput & { readonly assistantMode: ThreadWorkflowAssistantMode }) {
-    return yield* dispatch({
-      type: "thread.workflow-phase",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      actorRole: "user",
-      operation: { action: "set_assistant_mode", assistantMode: input.assistantMode },
     });
   },
 );

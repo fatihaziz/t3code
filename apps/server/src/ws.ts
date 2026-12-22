@@ -2,7 +2,6 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
-  unavailableTokenSaverAccounting,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -237,7 +236,6 @@ import {
   readThreadSpend,
   readUsageQuotaHistoryWithEfficiency,
 } from "./usage/quotaEfficiencyAttribution.ts";
-import { readSoulEras } from "./usage/soulEras.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -317,7 +315,6 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
-import * as TokenSaverService from "./tokenSaver/TokenSaverService.ts";
 import * as UsageQuotaHistoryService from "./usage/UsageQuotaHistoryService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -419,7 +416,6 @@ const withLateConfigDiscovery = <E, R>(
   scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: {
     readonly discoveryDeltas?: boolean;
-    readonly guestOrigins?: Stream.Stream<ReadonlyArray<string>>;
   },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -475,10 +471,6 @@ const withLateConfigDiscovery = <E, R>(
     Stream.catchCause(() => Stream.empty),
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
-  const guestOrigins = (options?.guestOrigins ?? Stream.empty).pipe(
-    Stream.map((origins) => ({ type: "guestOriginsChanged" as const, origins })),
-  );
-
   // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
   const lateScratchRoot =
     config.scratchWorkspaceRoot === undefined
@@ -490,7 +482,7 @@ const withLateConfigDiscovery = <E, R>(
       : Stream.empty;
 
   return Stream.merge(
-    Stream.merge(labelledUpdates, guestOrigins),
+    labelledUpdates,
     Stream.merge(
       lateEditorConfig,
       Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
@@ -500,17 +492,6 @@ const withLateConfigDiscovery = <E, R>(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
-          case "guestOriginsChanged": {
-            if (sameJsonValue(current.independentGuestOrigins ?? [], event.origins))
-              return [current, []];
-            const { independentGuestOrigin: _previous, ...rest } = current;
-            const next = {
-              ...rest,
-              independentGuestOrigins: event.origins,
-              ...(event.origins[0] ? { independentGuestOrigin: event.origins[0] } : {}),
-            };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
-          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -2264,7 +2245,6 @@ export const runGitStackedActionStream = (
 export const layerServerConfigWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly settingsClient: ServerSettings.SettingsClient;
-  readonly guestOrigins: Stream.Stream<ReadonlyArray<string>>;
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
 }) =>
@@ -2362,10 +2342,6 @@ export const layerServerConfigWsRpc = (options: {
           currentSettings,
           settingsClient,
         );
-        const independentGuestOrigins = Option.getOrElse(
-          yield* Stream.runHead(options.guestOrigins),
-          () => [] as ReadonlyArray<string>,
-        );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2439,10 +2415,6 @@ export const layerServerConfigWsRpc = (options: {
             ),
           },
           settings,
-          independentGuestOrigins,
-          ...(independentGuestOrigins[0] === undefined
-            ? {}
-            : { independentGuestOrigin: independentGuestOrigins[0] }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
@@ -2830,7 +2802,6 @@ export const layerServerConfigWsRpc = (options: {
                 managedFolders.settledScratchRoot,
                 {
                   discoveryDeltas: input.discoveryDeltas === true,
-                  guestOrigins: options.guestOrigins,
                 },
               );
               const events = Stream.concat(
@@ -3363,14 +3334,12 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  guestOrigins: Stream.Stream<ReadonlyArray<string>>,
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
-      guestOrigins,
       settingsClient,
       directFileAttachments,
     }),
@@ -3448,7 +3417,6 @@ const layerWsRpc = (
                 Effect.orElseSucceed(() => null),
               );
         const usage = yield* UsageService.UsageService;
-        const tokenSaverOption = yield* Effect.serviceOption(TokenSaverService.TokenSaverService);
         const usageQuotaHistory = yield* UsageQuotaHistoryService.UsageQuotaHistoryService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -4427,18 +4395,6 @@ const layerWsRpc = (
               usageLimitSources,
               serverSettings,
             }),
-          [WS_METHODS.serverGetSoulEras]: (input) => readSoulEras(input),
-          [WS_METHODS.tokenSaverGetThreadStats]: (input) =>
-            Option.isSome(tokenSaverOption)
-              ? tokenSaverOption.value
-                  .getThreadStats(input.threadId)
-                  .pipe(Effect.map((accounting) => ({ threadId: input.threadId, accounting })))
-              : Effect.succeed({
-                  threadId: input.threadId,
-                  accounting: unavailableTokenSaverAccounting(
-                    "TokenSaver service is not configured in this environment.",
-                  ),
-                }),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -5261,8 +5217,6 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
-    const tokenSaverOption = yield* Effect.serviceOption(TokenSaverService.TokenSaverService);
-    const guestShares = yield* GuestShareService.GuestShareService;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5277,7 +5231,6 @@ export const layer = Layer.unwrap(
                   serverBrowser,
                   reportProfiles,
                   connection.settingsClient,
-                  guestShares.independentOrigins,
                   connection.directFileAttachments,
                 ),
               ),
@@ -5314,11 +5267,6 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(
-                Option.isSome(tokenSaverOption)
-                  ? Layer.succeed(TokenSaverService.TokenSaverService, tokenSaverOption.value)
-                  : Layer.empty,
-              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

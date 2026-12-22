@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { AuthAccessWriteScope, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -18,7 +18,6 @@ const state = vi.hoisted(() => ({
   sound: vi.fn(),
   unlock: vi.fn(),
   badge: vi.fn(),
-  canGrantAccess: true,
   settingsListeners: new Set<() => void>(),
 }));
 vi.mock(import("./ui/toast"), async (original) => {
@@ -98,10 +97,6 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
-}));
-vi.mock(import("../state/session"), async (original) => ({
-  ...(await original()),
-  readEnvironmentScope: (_id, scope) => scope !== AuthAccessWriteScope || state.canGrantAccess,
 }));
 
 import { useUiStateStore } from "../uiStateStore";
@@ -232,7 +227,6 @@ function setup() {
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
-  state.canGrantAccess = true;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
@@ -277,46 +271,20 @@ function setup() {
   };
 }
 
-it("uses the granted desktop notification for a background guest and leaves the foreground decision to the admission toast", async () => {
+it("notifies for a request added while a cursor-only snapshot keeps the thread list", async () => {
   await using app = setup();
-  state.inApp = true;
+  const initial = shell();
+  app.setEnvironmentIds(["one"]);
+  state.shells.set("one", initial);
   app.start();
-  const waiting = (shareId: string) => ({
-    status: "live",
-    snapshot: Option.some({
-      threads: [
-        {
-          ...toV2ThreadShell(thread),
-          pendingGuestMessageCount: 1,
-          pendingGuestConnection: {
-            shareId,
-            guestName: "Sam",
-            expiresAt: "2099-12-02T00:00:00.000Z",
-          },
-        },
-      ],
-    }),
+
+  state.shells.set("one", {
+    ...initial,
+    snapshot: Option.map(initial.snapshot, (value) => ({ ...value, snapshotSequence: 1 })),
   });
-  state.shells.set("one", waiting("first"));
-  state.shells.set("one", waiting("first"));
-  expect(TestNotification.sent.map((n) => n.options.body)).toEqual([
-    "Sam wants to join Test thread",
-  ]);
-  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
-  expect(state.navigate).toHaveBeenCalledWith({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: "one", threadId: "thread" },
-  });
-  focused = true;
-  state.shells.set("one", waiting("second"));
-  expect(state.toast).not.toHaveBeenCalled();
-  focused = false;
-  TestNotification.permission = "default";
-  state.shells.set("one", waiting("third"));
-  TestNotification.permission = "granted";
-  state.canGrantAccess = false;
-  state.shells.set("one", waiting("fourth"));
-  expect(TestNotification.sent).toHaveLength(1);
+  registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Approval needed");
 });
 
 it.each(["hasPendingApprovals"] as const)(

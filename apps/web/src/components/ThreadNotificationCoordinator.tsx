@@ -8,11 +8,7 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -28,7 +24,6 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
-import { canManageGuestShare } from "./chat/guestShareAvailability";
 import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
@@ -186,15 +181,8 @@ export function startThreadNotifications(
     state: NotificationState,
     kind: ThreadNotificationKind,
     m: MessageResolver,
-    guest?: NonNullable<OrchestrationV2ThreadShell["pendingGuestConnection"]>,
   ) => {
     const { thread, status } = state;
-    // The admission toast supplies both decisions in the foreground. A legacy proposal can
-    // also produce a generic request transition for this same share.
-    if (!guest && kind === "input" && status === "request" && state.raw.pendingGuestConnection)
-      return;
-    if (guest && (!canManageGuestShare(environmentId) || Date.parse(guest.expiresAt) <= Date.now()))
-      return;
     if (
       !inProjectScope(environmentId, thread) ||
       registry
@@ -204,9 +192,8 @@ export function startThreadNotifications(
       return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
-    const title = guest
-      ? m(msg("Guest request"))
-      : kind === "completion"
+    const title =
+      kind === "completion"
         ? m(msg("Thread completed"))
         : status === "approval"
           ? m(msg("Approval needed"))
@@ -226,7 +213,6 @@ export function startThreadNotifications(
     // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
     if (
-      !guest &&
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
@@ -282,9 +268,7 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
-        body: guest
-          ? m(msg`${{ guestName: guest.guestName }} wants to join ${{ threadTitle: thread.title }}`)
-          : thread.title,
+        body: thread.title,
         // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
         // trackNotification closes the thread's previous one instead.
         tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
@@ -383,23 +367,6 @@ export function startThreadNotifications(
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
-      const guest = state.raw.pendingGuestConnection;
-      if (
-        guest &&
-        state.thread.archivedAt === null &&
-        prior?.raw.pendingGuestConnection?.shareId !== guest.shareId
-      ) {
-        void getMessages().then((m) => {
-          if (watched.get(environmentId) !== entry) return;
-          const current = entry.previous.get(state.thread.id);
-          if (
-            current?.raw.pendingGuestConnection?.shareId === guest.shareId &&
-            current.thread.archivedAt === null
-          ) {
-            present(environmentId, current, "input", m, guest);
-          }
-        });
-      }
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet:
