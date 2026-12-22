@@ -16,7 +16,10 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  rootContinuationRun,
+  unsentContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -7381,16 +7384,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
             const run = runs.find((source) => source.id === runId);
-            const unsentSource = unsentManualContinuationSource(run, {
+            const unsentSource = unsentContinuationSource(run, {
               runs,
               attempts,
               providerTurns,
             });
-            const messageIds = [run, unsentSource].flatMap((source) =>
-              source === undefined ? [] : [source.userMessageId],
-            );
+            const rootSource = run === undefined ? undefined : rootContinuationRun(run, runs);
+            const messageIds = [
+              ...new Set(
+                [run, unsentSource, rootSource].flatMap((source) =>
+                  source === undefined ? [] : [source.userMessageId],
+                ),
+              ),
+            ];
             // Earlier slash command turns defer context too; isSlashCommandMessage narrows the match.
-            const messages = yield* sql<PayloadRow>`
+            let messages = yield* sql<PayloadRow>`
               SELECT payload_json FROM (
                 SELECT payload_json, created_at, message_id FROM orchestration_v2_projection_messages
                 WHERE thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
@@ -7399,6 +7407,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId} AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
               ) ORDER BY created_at ASC, message_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
+            // If a continuation retries a delegated-completion wake-up, also load the originating
+            // Lead message so ProviderTurnStartService preserves team directives across handoffs.
+            if (run !== undefined && rootSource !== undefined && rootSource.id !== run.id) {
+              const rootMsg = messages.find((m) => m.id === rootSource.userMessageId);
+              const delegatedParentRunId = rootMsg?.delegatedCompletion?.parentRunId;
+              const delegatedParentRun =
+                delegatedParentRunId === undefined
+                  ? undefined
+                  : runs.find((candidate) => candidate.id === delegatedParentRunId);
+              const originRun =
+                delegatedParentRun === undefined
+                  ? undefined
+                  : rootContinuationRun(delegatedParentRun, runs);
+              if (
+                originRun !== undefined &&
+                !messages.some((m) => m.id === originRun.userMessageId)
+              ) {
+                const extra = yield* sql<PayloadRow>`
+                  SELECT payload_json FROM orchestration_v2_projection_messages
+                  WHERE thread_id = ${threadId} AND message_id = ${originRun.userMessageId}
+                  LIMIT 1
+                `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
+                if (extra.length > 0) {
+                  messages = [...extra, ...messages];
+                }
+              }
+            }
             const conversation = yield* sql<{ present: number }>`
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages

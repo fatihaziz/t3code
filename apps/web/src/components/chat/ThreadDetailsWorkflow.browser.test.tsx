@@ -149,6 +149,12 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
       expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
+      expect(bar.querySelector("[data-workflow-auto-badge]")).toBeNull();
+      const assistantSwitch = page.getByRole("switch", { name: "Assistant mode" });
+      await expect.element(assistantSwitch).toBeVisible();
+      await expect.element(assistantSwitch).toHaveAttribute("aria-checked", "true");
+      await userEvent.click(assistantSwitch);
+      expect(changes).toEqual([{ enabled: false, workerModel: "preferred" }]);
       await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
       const chip = bar.querySelector("[data-workflow-worker-chip]")!;
       expect(chip.textContent).toContain("Aster · reported-model");
@@ -168,8 +174,6 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       expect(row.textContent).toContain("Running");
       expect(row.textContent).toContain("OMP · ranked → recommended@medium");
       expect(row.textContent).not.toContain("JEV");
-      await userEvent.click(page.getByRole("switch", { name: "Assistant mode" }));
-      expect(changes).toEqual([{ enabled: false, workerModel: "preferred" }]);
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
     },
   );
@@ -442,7 +446,11 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
     expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
     expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
     await expect.element(page.getByText("BUILD")).toBeVisible();
-    await expect.element(page.getByText("Auto on")).toBeVisible();
+    await expect.element(page.getByRole("switch", { name: "Assistant mode" })).toBeVisible();
+    await expect
+      .element(page.getByRole("switch", { name: "Assistant mode" }))
+      .toHaveAttribute("aria-checked", "false");
+    await expect.element(page.getByText("Auto on")).not.toBeInTheDocument();
     await expect.element(page.getByText("Round 2")).toBeVisible();
     await expect.element(page.getByText("12k saved")).toBeVisible();
 
@@ -589,7 +597,13 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
       expect(
         document.querySelector(`[data-testid="${id}"] [data-workflow-stage="BUILD"]`),
       ).not.toBeNull();
-      await expect.element(container.getByText("Auto on")).toBeVisible();
+      if (id === "summary-details") {
+        await expect.element(container.getByText("Auto on")).toBeVisible();
+      } else {
+        await expect
+          .element(container.getByRole("switch", { name: "Assistant mode" }))
+          .toBeVisible();
+      }
       await expect.element(container.getByText("Round 2")).toBeVisible();
       await expect
         .element(
@@ -614,6 +628,69 @@ describe("ThreadDetailsWorkflow browser rendering", () => {
         .toBeVisible();
     }
 
+    await screen.unmount();
+  });
+
+  it("renders enabled Assistant mode toggle in ThreadWorkflowStatusBar before workflow starts", async () => {
+    using _style = mountStylesheet();
+    document.documentElement.classList.add("dark");
+    await page.viewport(920, 640);
+    const changes: unknown[] = [];
+
+    const screen = await render(
+      <StrictMode>
+        <TooltipProvider>
+          <div className="flex flex-col gap-3 bg-background p-4 text-foreground">
+            <div
+              data-testid="uninitialized-enabled"
+              className="overflow-hidden rounded-xl border border-border/70"
+            >
+              <ThreadWorkflowStatusBar
+                workflowState={null}
+                workflowSummary={null}
+                tokenSaver={zeroTokenSaverAccounting()}
+                onAssistantModeChange={(mode) => changes.push(mode)}
+              />
+            </div>
+            <div
+              data-testid="uninitialized-disabled"
+              className="overflow-hidden rounded-xl border border-border/70"
+            >
+              <ThreadWorkflowStatusBar
+                workflowState={null}
+                workflowSummary={null}
+                tokenSaver={zeroTokenSaverAccounting()}
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    const enabledBar = document.querySelector<HTMLElement>(
+      '[data-testid="uninitialized-enabled"] [data-thread-workflow-status-bar]',
+    )!;
+    expect(enabledBar.dataset.workflowState).toBe("uninitialized");
+    expect(enabledBar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
+    expect(enabledBar.scrollWidth).toBeLessThanOrEqual(enabledBar.clientWidth);
+
+    const enabledSwitch = document.querySelector<HTMLButtonElement>(
+      '[data-testid="uninitialized-enabled"] [role="switch"][aria-label="Assistant mode"]',
+    )!;
+    const disabledSwitch = document.querySelector<HTMLButtonElement>(
+      '[data-testid="uninitialized-disabled"] [role="switch"][aria-label="Assistant mode"]',
+    )!;
+    expect(enabledSwitch).not.toBeNull();
+    expect(enabledSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(enabledSwitch.disabled).toBe(false);
+    expect(disabledSwitch).not.toBeNull();
+    expect(disabledSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(disabledSwitch.disabled).toBe(true);
+
+    await userEvent.click(enabledSwitch);
+    expect(changes).toEqual([{ enabled: true }]);
+
+    document.documentElement.classList.remove("dark");
     await screen.unmount();
   });
 });

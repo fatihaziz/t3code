@@ -1286,4 +1286,43 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         yield* outbox.succeed({ effectId: reclaimed.id, workerId: "recovery-worker" });
       }),
   );
+
+  it.effect(
+    "preserves a later backoff availableAt when a pending provider-runtime.continue collides",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("thread:outbox-continue-backoff");
+        const sourceRunId = RunId.make("run:outbox-continue-backoff");
+        const effectId = `effect:restart-continuation:${sourceRunId}`;
+        const early = DateTime.makeUnsafe("2026-12-22T12:00:00.000Z");
+        const later = DateTime.makeUnsafe("2026-12-22T12:00:15.000Z");
+
+        yield* outbox.enqueue([
+          {
+            id: effectId,
+            commandId: CommandId.make("command:provider-exit"),
+            threadId,
+            request: { type: "provider-runtime.continue", sourceRunId, cause: "provider_exit" },
+            availableAt: early,
+          },
+        ]);
+        yield* outbox.enqueue([
+          {
+            id: effectId,
+            commandId: CommandId.make("command:retry-backoff"),
+            threadId,
+            request: { type: "provider-runtime.continue", sourceRunId, cause: "lead_retry" },
+            availableAt: later,
+          },
+        ]);
+
+        const stored = Option.getOrThrow(yield* outbox.get(effectId));
+        assert.equal(stored.availableAt, DateTime.formatIso(later));
+        assert.equal(stored.request.type, "provider-runtime.continue");
+        if (stored.request.type === "provider-runtime.continue") {
+          assert.equal(stored.request.cause, "lead_retry");
+        }
+      }),
+  );
 });

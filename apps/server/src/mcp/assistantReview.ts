@@ -37,7 +37,7 @@ export function assistantRoute(input: {
     input.target !== undefined ||
     !input.workflow ||
     input.workflow.stage === "DONE" ||
-    mode?.enabled === false
+    mode?.enabled !== true
   )
     return input.target;
   return mode?.workerModel ? { model: mode.workerModel } : "review";

@@ -190,6 +190,7 @@ describe("ThreadWorkflowStatusBar compact single-row invariants (INV-WF1, INV-WF
                 <ThreadWorkflowStatusBar
                   workflowState={makeWorstCaseWorkflow()}
                   tokenSaver={SAVED_ACCOUNTING}
+                  onAssistantModeChange={() => {}}
                   trailingDock={<KyotoRainRadioMiniPlayer httpBaseUrl="http://127.0.0.1:1" />}
                   action={
                     <Button variant="ghost-muted" size="micro">
@@ -209,12 +210,19 @@ describe("ThreadWorkflowStatusBar compact single-row invariants (INV-WF1, INV-WF
       expect(bar.getBoundingClientRect().height).toBeLessThanOrEqual(36);
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
       expect(bar.querySelector("[data-workflow-stage-badge]")?.textContent).toContain("BUILD");
+      expect(bar.querySelector("[data-workflow-auto-badge]")).toBeNull();
+      const assistantToggle = bar.querySelector<HTMLButtonElement>(
+        '[data-workflow-assistant-mode="off"]',
+      );
+      expect(assistantToggle).not.toBeNull();
+      expect(assistantToggle?.getAttribute("aria-checked")).toBe("false");
+      expect(assistantToggle?.getAttribute("aria-label")).toBe("Assistant mode");
       expect(bar.querySelector("[data-workflow-display-round]")?.textContent).toContain("Round 4");
       expect(bar.querySelector("[data-token-saver-state]")?.textContent).toContain("TokenSaver");
       expect(bar.querySelector("[data-workflow-worker-chip]")).toBeNull();
 
       await page.screenshot({
-        path: `D:/__CODING/open-source/forks/t3code/tmp/workflow-bar-collapsed-${width}-${theme}.png`,
+        path: `D:/__CODING/open-source/forks/t3code/tmp/workflow-bar-assistant-off-${width}-${theme}.png`,
       });
 
       await userEvent.click(page.getByRole("button", { name: "Expand workflow details" }));
@@ -226,6 +234,7 @@ describe("ThreadWorkflowStatusBar compact single-row invariants (INV-WF1, INV-WF
       expect(details.querySelector("[data-workflow-token-split]")).not.toBeNull();
       expect(details.querySelector("[data-delegation-estimate]")).not.toBeNull();
       expect(details.querySelector("[data-workflow-worker-row]")).not.toBeNull();
+      expect(bar.querySelectorAll('[role="switch"][aria-label="Assistant mode"]')).toHaveLength(1);
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
 
       if (theme === "dark") {
@@ -252,5 +261,121 @@ describe("ThreadWorkflowStatusBar compact single-row invariants (INV-WF1, INV-WF
     const buildStep = document.querySelector('[data-workflow-step="BUILD"]');
     expect(buildStep?.getAttribute("data-workflow-step-visual")).toBe("skipped");
     await screen.unmount();
+  });
+
+  it("renders all Assistant mode toggle states (off, on, pending, disabled) in dark and light themes", async () => {
+    using _style = mountStylesheet();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(TEST_CATALOG));
+    await page.viewport(920, 640);
+    const changes: unknown[] = [];
+
+    for (const theme of ["dark", "light"] as const) {
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      await using screen = await render(
+        <StrictMode>
+          <TooltipProvider>
+            <div className="flex flex-col gap-3 bg-background p-3 text-foreground">
+              <div
+                data-testid="state-off"
+                className="overflow-hidden rounded-xl border border-border/70"
+              >
+                <ThreadWorkflowStatusBar
+                  workflowState={makeWorstCaseWorkflow({ stage: "DONE", repairRound: 0 })}
+                  tokenSaver={zeroTokenSaverAccounting()}
+                  onAssistantModeChange={(mode) => changes.push(mode)}
+                  trailingDock={<KyotoRainRadioMiniPlayer httpBaseUrl="http://127.0.0.1:1" />}
+                  action={
+                    <Button variant="ghost-muted" size="micro">
+                      Hive 4/4
+                    </Button>
+                  }
+                />
+              </div>
+              <div
+                data-testid="state-on"
+                className="overflow-hidden rounded-xl border border-border/70"
+              >
+                <ThreadWorkflowStatusBar
+                  workflowState={makeWorstCaseWorkflow({
+                    stage: "DONE",
+                    repairRound: 0,
+                    assistantMode: { enabled: true, workerModel: "preferred" },
+                  })}
+                  tokenSaver={SAVED_ACCOUNTING}
+                  onAssistantModeChange={(mode) => changes.push(mode)}
+                  trailingDock={<KyotoRainRadioMiniPlayer httpBaseUrl="http://127.0.0.1:1" />}
+                  action={
+                    <Button variant="ghost-muted" size="micro">
+                      Hive 4/4
+                    </Button>
+                  }
+                />
+              </div>
+              <div
+                data-testid="state-pending"
+                className="overflow-hidden rounded-xl border border-border/70"
+              >
+                <ThreadWorkflowStatusBar
+                  workflowState={makeWorstCaseWorkflow({
+                    stage: "BUILD",
+                    assistantMode: { enabled: true },
+                  })}
+                  tokenSaver={zeroTokenSaverAccounting()}
+                  onAssistantModeChange={(mode) => changes.push(mode)}
+                  assistantModePending
+                />
+              </div>
+              <div
+                data-testid="state-disabled"
+                className="overflow-hidden rounded-xl border border-border/70"
+              >
+                <ThreadWorkflowStatusBar
+                  workflowState={makeWorstCaseWorkflow({ stage: "FRAME", repairRound: 0 })}
+                  tokenSaver={zeroTokenSaverAccounting()}
+                />
+              </div>
+            </div>
+          </TooltipProvider>
+        </StrictMode>,
+      );
+
+      await expect
+        .poll(() => document.querySelector('[data-testid="state-off"] [data-kyoto-radio-pill]'))
+        .not.toBeNull();
+
+      const offBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="state-off"] [role="switch"]',
+      )!;
+      const onBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="state-on"] [role="switch"]',
+      )!;
+      const pendingBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="state-pending"] [role="switch"]',
+      )!;
+      const disabledBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="state-disabled"] [role="switch"]',
+      )!;
+
+      expect(offBtn.getAttribute("aria-checked")).toBe("false");
+      expect(offBtn.disabled).toBe(false);
+      expect(onBtn.getAttribute("aria-checked")).toBe("true");
+      expect(onBtn.disabled).toBe(false);
+      expect(pendingBtn.getAttribute("aria-busy")).toBe("true");
+      expect(pendingBtn.disabled).toBe(true);
+      expect(disabledBtn.getAttribute("aria-checked")).toBe("false");
+      expect(disabledBtn.disabled).toBe(true);
+
+      await page.screenshot({
+        path: `D:/__CODING/open-source/forks/t3code/tmp/workflow-bar-states-${theme}.png`,
+      });
+
+      if (theme === "dark") {
+        await userEvent.click(offBtn);
+        await userEvent.click(onBtn);
+        expect(changes).toEqual([{ enabled: true }, { enabled: false, workerModel: "preferred" }]);
+      }
+
+      await screen.unmount();
+    }
   });
 });

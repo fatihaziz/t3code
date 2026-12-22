@@ -35,6 +35,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -129,12 +130,16 @@ describe("OrchestratorMcpService assistant review", () => {
 
   it("reviews only fresh, unpinned main workflow delegates", () => {
     const request = {
-      workflow: { stage: "BUILD" },
+      workflow: {
+        stage: "BUILD",
+        assistantMode: { enabled: true },
+      },
       main: true,
       replay: false,
       target: undefined,
     } as const;
     assert.equal(assistantRoute(request), "review");
+    assert.isUndefined(assistantRoute({ ...request, workflow: { stage: "BUILD" } }));
     assert.isUndefined(assistantRoute({ ...request, main: false }));
     assert.isUndefined(assistantRoute({ ...request, replay: true }));
     const target = { options: [{ id: "effort", value: "high" }] };
@@ -4371,6 +4376,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { ...inherited, options: override },
           },
           {
+            name: "compare after delivered Lead failure auto-retry",
+            autoRetriedAfterDelivery: true,
+            team: assignment({ ...inherited, options: override }, "compare"),
+            expected: { ...inherited, options: override },
+          },
+          {
             name: "swarm cross-provider",
             team: assignment({ instanceId: peerId, model: "peer-second" }, "swarm"),
             expected: { instanceId: peerId, model: "peer-second" },
@@ -4669,6 +4680,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     ...real,
                     hasReceipt: () => Effect.succeed("retry" in testCase),
                     getMessagesById: (_, ids) => {
+                      if ("autoRetriedAfterDelivery" in testCase) {
+                        const resumeMessageId = MessageId.make("resume");
+                        assert.deepEqual(ids, [resumeMessageId, parentMessageId]);
+                        return parentMessages("team" in testCase ? testCase.team : undefined).pipe(
+                          Effect.map((base) => {
+                            const next = new Map<MessageId, OrchestrationV2ConversationMessage>(
+                              base,
+                            );
+                            const orig = base.get(parentMessageId)!;
+                            const { context: _context, ...withoutContext } = orig;
+                            next.set(resumeMessageId, {
+                              ...withoutContext,
+                              id: resumeMessageId,
+                              text: "Retry the interrupted task.",
+                            });
+                            return next;
+                          }),
+                        );
+                      }
                       assert.deepEqual(ids, [parentMessageId]);
                       return parentMessages("team" in testCase ? testCase.team : undefined);
                     },
@@ -4680,13 +4710,54 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                         commands.length > 0 ? [task] : [],
                         "parent" in testCase ? testCase.parent : inherited,
                       );
-                      if (!("resumed" in testCase)) return Effect.succeed(parent);
+                      if (!("resumed" in testCase) && !("autoRetriedAfterDelivery" in testCase))
+                        return Effect.succeed(parent);
                       const active = parent.runs[0]!;
                       const original = {
                         ...active,
                         id: RunId.make("original"),
                         status: "failed" as const,
                       };
+                      if ("autoRetriedAfterDelivery" in testCase) {
+                        const deliveredAttempt = {
+                          id: RunAttemptId.make("attempt-original"),
+                          runId: original.id,
+                          attemptOrdinal: 1,
+                          rootNodeId: original.rootNodeId!,
+                          providerInstanceId: original.providerInstanceId,
+                          providerThreadId: original.providerThreadId!,
+                          providerTurnId: ProviderTurnId.make("turn-original"),
+                          reason: "initial" as const,
+                          status: "failed" as const,
+                          startedAt: original.requestedAt,
+                          completedAt: original.requestedAt,
+                        };
+                        const deliveredTurn = {
+                          id: ProviderTurnId.make("turn-original"),
+                          providerThreadId: original.providerThreadId!,
+                          nodeId: original.rootNodeId!,
+                          runAttemptId: deliveredAttempt.id,
+                          nativeTurnRef: null,
+                          ordinal: 1,
+                          status: "failed" as const,
+                          startedAt: original.requestedAt,
+                          completedAt: original.requestedAt,
+                        };
+                        return Effect.succeed({
+                          ...parent,
+                          attempts: [deliveredAttempt],
+                          providerTurns: [deliveredTurn],
+                          runs: [
+                            original,
+                            {
+                              ...active,
+                              ordinal: 2,
+                              userMessageId: MessageId.make("resume"),
+                              restartContinuationOfRunId: original.id,
+                            },
+                          ],
+                        });
+                      }
                       return Effect.succeed({
                         ...parent,
                         attempts: [],

@@ -1,6 +1,8 @@
 {
   "000365af57580164": "이해하기 어려움",
   "00059e31915373d2": [["_gt_1"], " KB SOUL"],
+  "93de86de1b4a1852": "Timing by SOUL revision group",
+  "335815f339ffd8d4": "Correction flags are estimates from the next message. Confidence refers to era grouping, not completion.",
   "000846f1079f38a2": "기본값",
   "000b0df227182d39": "다른 주소…",
   "000eb0d8ff801e9b": "컨텍스트",
@@ -104,7 +106,6 @@
   "00db4a9a7aee6adb": "대상 경로를 선택하고 Enter를 눌러 복제하세요.",
   "00e01016036ec853": "이 단계의 메모",
   "00ead26b6ddcf38c": "이 스레드에서 충돌 해결",
-  "00eb787b9281beff": "SOUL.md Era Blame",
   "00f3d1a9386325ff": "이 OpenDocument 파일에는 읽을 수 있는 콘텐츠가 없습니다.",
   "00fa39796ba143d1": "실행 중",
   "00fd39155f15d018": "이 환경의 서버는 아직 정리를 지원하지 않습니다. 정리를 사용하려면 서버를 업데이트하세요.",
@@ -194,6 +195,8 @@
   "01b253117b8dcb05": ["읽기 ", ["bytes"]],
   "01b498bc46bc79d1": [["name"], " 미리 보기"],
   "01bb4eccc3dc49f0": "Max effort",
+  "4bb198f9828f514b": "Median turn duration by SOUL.md era and effort",
+  "2f98f652ce1342be": "Minutes per matched turn. Task mix and difficulty can vary between eras.",
   "01c39250fb1cebcd": "뷰포트 회전",
   "01c4c228140e4c4d": [["name"], " 이동"],
   "01c6bbc1f4d6794d": [
@@ -640,7 +643,6 @@
   "07376fb60aafbb40": ["거부됨 · ", ["path"]],
   "0739a81c1e02a6b3": "로그인했습니다.",
   "073ad21690501dcf": "스냅샷을 사용하려면 데스크톱 앱을 업데이트하세요.",
-  "0744d979c5ea06a4": "Controlled for reasoning_effort so effort=max runs do not distort SOUL.md blame.",
   "074b2e6983bd5858": "풀 리퀘스트 URL을 붙여 넣거나 123 / #123을 입력하세요.",
   "074d225fd9ccdd66": "애플리케이션의 현재 버전입니다.",
   "074ed33cf9045725": "Android 기기",
@@ -2531,6 +2533,7 @@
   "1cc3606699b32265": "환경 요청 인증 증명을 만들 수 없습니다.",
   "1ccb63be368ad475": ["이제 ", ["environment"], "에 연결하는 다른 방법이 생겼습니다."],
   "1ccd2b6285a40bc2": ["(n=", ["_gt_1"], ", ", ["_gt_2"], " tools, ", ["_gt_3"], "% >15m)"],
+  "ef0ce2139c85dfa1": "Median turn duration by SOUL.md era and reasoning effort",
   "1cd07ed99a80c170": "커밋 및 풀 리퀘스트 작성",
   "1cd9f4b9279781b9": "MCP URL을 클립보드에 복사하지 못했습니다.",
   "1ce32298d5826604": "계획 재검토",
@@ -2889,6 +2892,7 @@
   "21755d6e9eaa5f1c": "음성 입력 시작",
   "217b8df0fc8e3f8c": "MCP URL을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "2184ca1f87ab8c6f": "Try switching the model filter to All models or expanding the time window.",
+  "acd897278f4f6220": "Timed turns",
   "2188eee8f81b0f51": "서브에이전트 열기",
   "2188f8c4a49df39f": "풀 리퀘스트 PR 안내 검토 가이드 기본 설정 취향 프롬프트 사용자 지정",
   "2189dabefce2613a": "음성 받아쓰기에 실패했습니다. 설정 → 음성에서 대상을 확인하세요.",
@@ -3370,6 +3374,28 @@
   "26fbf055c91139cc": "삭제되지 않았습니다. 서버에서 변경된 것은 없습니다.",
   "26fefa51882ff187": "임시 저장함이 가득 찼습니다",
   "27058f07fb4b5813": [["_gt_1"], " (", ["_gt_2"], "KB +overlay)"],
+  "d8b664bd2228cc56": "Request outcomes",
+  "3228b5f3686c159e": ["Restart continuations: ", ["_gt_1"]],
+  "230c0db8a9083b13": "T3 request history unavailable.",
+  "a8b99bdb4334ef10": "No human requests match these filters.",
+  "c371d3d7f5e5a61f": "T3 request outcomes",
+  "1474231048fd9360": "T3 requests",
+  "0cbc5e6e10555c6d": "Met",
+  "44b5bc8346ac77da": "Missed",
+  "8893e2dd544faa52": "Abandoned",
+  "42210a1178f7fcc0": "Corrections",
+  "2486efc2caf6f00b": "Repeats",
+  "48dc9cfd939f5748": "No restart",
+  "950f0bfa2dcfe8ec": "Restarted",
+  "5f0d5191513f9897": "Only evidence-reviewed requests have a verdict. Unknown includes unreviewed work. Corrections and repeats are estimated message counts. Stopped runs may still have delivered.",
+  "27afa353567e0bbf": [
+    "Separate timing sample: ",
+    ["_gt_1"],
+    " matched Codex turns, ",
+    ["_gt_2"],
+    " without a matching SOUL revision."
+  ],
+  "9b387c664971254b": "SOUL.md eras",
   "2705d52ee06ccf36": [
     "그곳에 설치되어 있지 않아 ",
     ["repository"],
@@ -4079,7 +4105,6 @@
       }
     ]
   ],
-  "2efda899ca706b53": ["Era ", ["_gt_1"], " Tail Stalls (>15m)"],
   "2eff0cc7af7b3bef": "도우미 수",
   "2f0365a92862cf13": "도구",
   "2f0c483a5aea8b35": "아트워크",
@@ -4227,6 +4252,7 @@
   "305dbd9eab931373": "헤더 삭제",
   "3061e50bc3dcb4ed": "이 작업은 삭제되었거나 다른 프로젝트에 속해 있습니다. 프로젝트 필터를 확인하세요.",
   "3063dcbcaac2ce0d": "Could not analyze SOUL.md eras",
+  "6990f7b5f7f5106c": "No matching timed turns in this window",
   "306462f7543ee037": "입력창: 보내고 새 스레드 시작",
   "3067f0998a85baff": [["login"], "의 프로필 열기"],
   "306998211e8d0b54": "계측된 애플리케이션 I/O",
@@ -5631,7 +5657,6 @@
   "3e471b43f85cfdd0": "웹에서 chatgpt.com/plugins를 연 다음 +와 Add custom MCP server를 선택하세요.",
   "3e49cb6102c735e1": "에이전트의 기기 제어 허용",
   "3e4b562f883d33b8": "다른 클라이언트 1개 취소함",
-  "3e4f789e6b3e5d1b": "Need >=3 tasks in an era",
   "3e597ec938e7551b": "나:",
   "3e5dfaef8d5cc08a": "이 프로젝트에서 재정의됨",
   "3e68dc9ebf575f54": "풀 리퀘스트",
@@ -7981,6 +8006,7 @@
     ". 설정 진행 상황을 표시합니다."
   ],
   "57400e65885df450": "자동 꺼짐",
+  "b8d3eceac2377c06": "Round",
   "574584b1cd0a6a88": "로컬 변경 사항이 있는 워크트리 유지",
   "574819fc38a37ad1": "제공자 스킬 실행",
   "57496b93966ad0f7": "이 스레드는 응답을 기다리고 있습니다. 다시 알림을 설정하기 전에 대기 중인 요청에 응답하세요.",
@@ -9138,6 +9164,8 @@
   ],
   "655aa807b4328a51": "아직 기록된 수용 검사가 없습니다.",
   "655c3d6f7196fc74": [["_gt_1"], " · exact SOUL match"],
+  "9c72ed05a0a8ae22": ["Shortest median · Era ", ["_gt_1"], " · ", ["_gt_2"]],
+  "9a832c3b8d5241ce": "Shortest median",
   "655e5ff47f47156c": [["resetsAt"], " 초기화"],
   "6567cec7258fcbc9": "공유 백그라운드 정책",
   "6568a6668e0f3f9d": "WSL을 사용할 수 없어 대신 Windows가 실행 중입니다. 이 환경설정을 지우려면 WSL을 끄세요.",
@@ -9640,7 +9668,6 @@
       }
     ]
   ],
-  "6a14a38acbdd23bc": ["Peak Era (Era ", ["_gt_1"], " · ", ["_gt_2"], ")"],
   "6a19ec67db3fa549": "일요일",
   "6a1b4100eb1d93cb": "Atlassian 계정이 접근할 수 있는 모든 저장소에 접근합니다.",
   "6a1d62b29c4562f0": "Labs 기능은 안정적이지 않습니다",
@@ -10462,7 +10489,6 @@
     " 열기"
   ],
   "72b0c7e586a1c485": "누르는 동안 녹음",
-  "72b4e0dcb665ec04": "Verdict",
   "72bf1ab52466d9a7": "기기 오류 닫기",
   "72c2bd3bc227aba3": "보통",
   "72c4913365ddfd69": "ACP 작업에 실패했습니다.",
@@ -10484,6 +10510,7 @@
   "72dba8a6224b38cf": "실행 실패",
   "72dea87608e4858d": [["version"], "(으)로 업데이트"],
   "72e966799009968c": ">15m",
+  "74846f6e06361673": "Flagged",
   "72ed38b42795f9db": ["터널 ", ["limit"], "개 중 ", ["used"], "개 사용 중"],
   "72f8e14b1246d224": "이 응답에 답장",
   "72ff7998c0bc5796": "파일 체크아웃 중",
@@ -13118,7 +13145,6 @@
   "8eacea665a81477b": "설정 안 됨",
   "8eacf69a511fca58": "커밋 및 풀 리퀘스트 작성 기본값으로 재설정",
   "8eadb8b01f860f30": "T3 Code의 해당 사용량은 ChatGPT 요금제를 사용합니다. 공유 사용량과 크레딧 설정은 ChatGPT에서 관리하세요.",
-  "8eadde6c882587ac": "User Corr",
   "8eb455d90018a03f": "첫 단계에서 시작됩니다",
   "8eb707d9834e4ba3": [["url"], "에서 접근 가능"],
   "8eb77e1d870796b9": "라임색",
@@ -13360,6 +13386,9 @@
     " 권한을 부여하세요."
   ],
   "915c92ecde05b381": "대기 중",
+  "fd3e931bb0e9f364": "Collapse All Hands",
+  "b3bece88bc892cb0": "Expand All Hands",
+  "b37622cc82e7e330": [["used"], "/", ["limit"]],
   "9166fb07e13f1ba7": "돌아왔을 때",
   "916cac37cfe13e64": "이 작업은 되돌릴 수 없습니다.",
   "916d94493a523a44": "대기열 메시지 편집 취소",
@@ -13816,7 +13845,6 @@
   "97040363f1f62ee7": "세부 정보 표시",
   "97041f24cb34b781": "초기화 크레딧을 사용할 수 없습니다.",
   "9707bea3eb79cb1a": "다른 컴퓨터로 가는 암호화되지 않은 HTTP이므로 T3 Code가 로그인 정보를 보내지 않습니다.",
-  "971420c9a3058dfe": "No matching SOUL.md tasks found in this window",
   "97159b8f9c3349a4": "사용량 할당량 속도 제한 초기화 복구 계속",
   "971ac9e4c3a1fbad": "T3 Code에서 관리합니다.",
   "971b21465081ce11": "준비되면 전송",
@@ -15028,7 +15056,6 @@
       }
     ]
   ],
-  "47d1f18febba7379": "Open All Hands",
   "a424fe10a4cfed9d": [
     ["host"],
     "의 T3 Code가 이 기기의 로그인을 수락하지 않았습니다. 다시 시도하거나 T3 Connect에서 로그아웃한 후 다시 로그인하세요."
@@ -15439,7 +15466,6 @@
   "a844a27ea5562bea": "병합하면 첫 전송부터 시작된 기간이 끝날 때 최신 페이로드로 한 번 실행합니다. 키가 비어 있으면 정상적으로 실행됩니다.",
   "a84968b2e0b44ae9": "강조",
   "a8522353343a1b62": "연결된 환경 삭제",
-  "a85679844ad2ac22": "Median task duration by SOUL.md era and reasoning effort",
   "a85d67300d52c648": "이 머신만 연결할 수 있습니다. 원격 페어링을 하려면 루프백이 아닌 호스트로 다시 시작하세요.",
   "a85e5014889a9732": "넓게 전체 너비 열 레이아웃 메시지 입력창 모니터",
   "a86874fadf5bd02d": [["environment"], "의 구성을 기다리는 중입니다."],
@@ -16128,6 +16154,31 @@
   "af62f47adc48f93d": "공개",
   "af663e8520bb5888": "백그라운드 활동",
   "af6bc7ae73374c91": "작업 기록 불러오는 중",
+  "cd554f561fe73137": "Failed",
+  "0530802fc240787c": "Stopped",
+  "4cc668df891b3570": "In progress",
+  "49ae595568fb41b7": "Completed",
+  "4b10cc6976f8dedc": "Prompt",
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " retry"],
+        "other": [["count"], " retries"]
+      }
+    ]
+  ],
+  "d1a3ef3fda62000b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " follow-up"],
+        "other": ["+", ["count"], " follow-ups"]
+      }
+    ]
+  ],
   "af6e26f55b8534f4": [["host"], "에서 T3 Code가 실행 중인지 확인하세요."],
   "af78759c2937cec5": "이 스레드에는 아직 서브에이전트가 없습니다.",
   "af7899e312a4e8a6": "댓글 추가…",
@@ -16714,7 +16765,6 @@
   "b52370a0dcac31a2": "패널 애니메이션 미리 보기 다시 재생",
   "b526890a6850ee95": "마이크 새로 고침",
   "b52d5696e3dd83ca": "직접 입력",
-  "b53397a8c7539d51": "Median Task Duration (minutes) by SOUL.md Era & Reasoning Effort",
   "b534d4cd528ede39": "모델 기본 설정과 사용자 지정 모델은 선택한 환경에 저장되며 연결된 기기 간에 공유됩니다.",
   "b536c4170fcefd03": "Kyoto Rain Radio",
   "b539d307638ab1f2": "효율 컨텍스트 한도 설정",
@@ -18859,6 +18909,11 @@
   "cdac45c7efe1cfcc": "없음",
   "cdaf8495788f5c45": "Git 작업 진행 중입니다.",
   "cdb2348f69bc119f": [["_gt_1"], "s med · ", ["_gt_2"], "% corr (n=", ["_gt_3"], ")"],
+  "88c225d63d08bc15": "Requires three timed turns",
+  "d522df6e568c371d": ["Longest median · Era ", ["_gt_1"], " · ", ["_gt_2"]],
+  "c19e7b6426d1f6ac": "Longest median",
+  "2b1c3038dcb8dc49": ["Era ", ["_gt_1"], " turns over 15m"],
+  "09154cac6d33c489": "Latest turns over 15m",
   "cdb305d7c5065a39": "스레드",
   "cdb30c93e57d9abc": "이 메시지를 준비하는 동안 초안이 변경되었습니다. 검토한 후 다시 저장하세요.",
   "cdba0f49a3696806": "새 세션 시작. 이전 메시지는 계속 표시됨",
@@ -19456,7 +19511,6 @@
   "d35e3d78db4d3e28": "고급(환경 하나)",
   "d35fe55664fb3c2c": "모델 ID",
   "d36051f565e7adbe": "모델을 다운로드할 수 없습니다. 환경의 연결 상태와 디스크 공간을 확인하세요.",
-  "d36539c80bd9544b": "Grouped by actual loaded SOUL.md content in each Codex session and classified automatically by era boundaries.",
   "d368f8bcfca38fdd": "사용자 지정 커밋 및 풀 리퀘스트 지침",
   "d3712f31ab236465": "이 파일을 사용할 수 없습니다.",
   "d37284be709c98cf": "업데이트를 설치할 수 없습니다",
@@ -19696,7 +19750,6 @@
   "d5f227e47758c149": "에이전트에게 T3 하위 에이전트 조율 요청",
   "d5f8adfb2413e4cc": [["label"], ": ", ["remaining"], "% 남음, 기간 ", ["timeLeft"], "% 남음"],
   "d5fd2016193915a0": [["label"], "(로컬)"],
-  "d5feb382146c3d7b": "Worst Era",
   "d5fee41d56b41893": "파일 발췌",
   "d614e1263207ab30": [
     [
@@ -19867,7 +19920,6 @@
   "d724ac4919368a30": "업데이트 배경",
   "d727d9bff27ebe3d": "T3 Code 다시 시작",
   "d72c13c30407b66f": "관리형 터널",
-  "d7303f07d3336e1b": "Latest Tail Stalls (>15m)",
   "d732f806391636c1": "가져오기",
   "d73be50d0ec65421": "페어링 코드를 복사할 수 없습니다",
   "d7417ba9f3a49bf5": "그곳의 공유 및 액세스 또는 t3 pair에서",
@@ -20466,6 +20518,7 @@
   "de1ce76602af2a2d": "다른 계정",
   "de2248fe4369cff5": "기간 길이가 달라 전체 합계 증감률 대신 일평균 변화를 표시합니다.",
   "de3548bed761d666": "Conf",
+  "3aaadfc893b03bfe": "Timing note",
   "de362c885cc0eb94": "스레드에서 발견 사항 수정",
   "de36e8073b449873": "취소",
   "de3f2fa2c1500ee8": [
@@ -22082,7 +22135,6 @@
   ],
   "efe0ddbb5f1a3c1c": "쿠키를 찾을 수 없음",
   "efe351f7ec99eea8": "이 응답을 읽을 수 없습니다.",
-  "efe3c80cf7494891": "Tasks Analyzed",
   "efe494823426a7f9": "다시 로그인",
   "efe7838e919d703a": "참여를 허용하면 게스트는 명령 출력과 에이전트의 추론을 포함한 스레드를 읽고 에이전트에게 직접 메시지를 보낼 수 있습니다.",
   "efea9381e4240de0": [["name"], " 아래로 이동"],
@@ -22398,7 +22450,6 @@
   "f3941fb9826ff5bc": "상태 및 메시지",
   "f398801cdffd7c63": "내가 승인함",
   "f39eb68f8fe1edc6": "이 단축키를 확인할 수 없습니다.",
-  "f3a05e2629791cdc": "SOUL.md Blame Breakdown",
   "f3a2a928169c154f": "변경 사항",
   "f3a5f4bcd1a42c23": "테마를 추가했지만 선택할 수 없습니다. 다시 시도하세요.",
   "f3ab6e5bf749dd05": "목표가 토큰 예산에 도달함",
@@ -22995,7 +23046,6 @@
   ],
   "fa70d2a49fb3a393": "해결",
   "fa7305d81d40046f": "새로 고침",
-  "fa73237f16b52bac": "Peak Era",
   "fa7abddc6635a0c7": "미리 보기",
   "fa7d4ad3c25e571f": "스레드 세부 정보 카드에 표시할 항목을 선택하세요. 카드에서 마우스 오른쪽 버튼을 클릭하면 이 목록이 열리고, 항목을 드래그해 옮길 수 있습니다.",
   "fa7de5b27d4622aa": "새 탭에서 열기",
@@ -23125,7 +23175,6 @@
   "fbeef3b406bf39c9": "미디어를 사용할 수 없음",
   "fbf55f7b88a7ed01": "수식 렌더링 기본값으로 재설정",
   "fbf7274fe7a1fbfe": "T3 Code가 새 배포판에서 WSL 백엔드를 다시 시작합니다. 현재 배포판에서 실행 중인 세션은 중단됩니다.",
-  "fbfb2b1af2cd2b8f": ["Worst Era (Era ", ["_gt_1"], " · ", ["_gt_2"], ")"],
   "fc03a0237e29235f": "이 환경과 페어링",
   "fc03ea4f0b8998b7": "/side와 같음",
   "fc05a3512bf05489": "확인 중…",
@@ -23201,6 +23250,13 @@
   "fcb59aa57586e96b": "스택 리베이스",
   "fcb5f3c4d4753326": "이 연결에서는 명령을 승인할 수 없습니다. 터미널을 사용할 수 있는 클라이언트를 사용하세요.",
   "fcbca8397c224c3f": "워크플로 진행률",
+  "b3e720e390720b41": "Assistant mode: Updating…",
+  "b25db503c732be15": "Assistant mode: On (read-only)",
+  "81a78a261212a216": "Assistant mode: Off (read-only)",
+  "605a298d9775ebcd": ["Assistant mode: On (", ["model"], "). Click to disable."],
+  "d8dee2e6c4cb89e0": "Assistant mode: On. Delegates substantive checks to Assistant.",
+  "63d6873a86c5cfe7": ["Assistant mode: Off (", ["model"], "). Click to enable."],
+  "3ccb5d8c6374c4d5": "Assistant mode: Off. Works directly unless delegation is requested.",
   "fcc3128b08de70fe": "프로젝트 선택",
   "fcc675dbe55a5611": "작성자",
   "fccf8a01b9edab46": "기본값이 서로 다릅니다. 노력 수준을 편집하려면 환경을 하나 선택하거나 공통 모델을 선택하세요.",

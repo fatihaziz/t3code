@@ -94,6 +94,11 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { isHostPath } from "@t3tools/shared/path";
+import {
+  applyTaskAccordion,
+  type TaskAccordionRun,
+  type TaskHeaderRow,
+} from "./timelineTaskAccordion";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -596,6 +601,7 @@ function timelineEntryHistoryOrdinal(entry: TimelineEntry | undefined): number |
 }
 
 type MessagesTimelineRowContent =
+  | TaskHeaderRow
   | {
       kind: "worktree-setup";
       id: string;
@@ -1965,6 +1971,10 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    runs?: ReadonlyArray<TaskAccordionRun> | undefined;
+    taskFoldOverrides?: ReadonlyMap<string, boolean> | undefined;
+    forcedExpandedTaskIds?: ReadonlySet<string> | undefined;
+    taskAccordionEnabled?: boolean | undefined;
   },
   resolve: MessageResolver = mSource,
 ): MessagesTimelineRow[] {
@@ -2942,7 +2952,7 @@ export function deriveMessagesTimelineRows(
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
-  return result.map((row, index) => {
+  const mappedRows = result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
@@ -2954,6 +2964,17 @@ export function deriveMessagesTimelineRows(
       groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
+  });
+  if (input.taskAccordionEnabled === false) return mappedRows;
+  return applyTaskAccordion({
+    rows: mappedRows,
+    runs: input.runs,
+    latestRun: input.latestRun,
+    runningRunId: input.runningRunId,
+    isWorking: input.isWorking,
+    pendingApprovalRequestIds: input.pendingApprovalRequestIds,
+    taskFoldOverrides: input.taskFoldOverrides,
+    forcedExpandedTaskIds: input.forcedExpandedTaskIds,
   });
 }
 
@@ -3094,6 +3115,9 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
+    runs: previousRuns,
+    taskFoldOverrides: previousTaskFoldOverrides,
+    forcedExpandedTaskIds: previousForcedExpandedTaskIds,
     ...previousContext
   } = previous.input;
   const {
@@ -3105,6 +3129,9 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
+    runs,
+    taskFoldOverrides,
+    forcedExpandedTaskIds,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
@@ -3117,6 +3144,9 @@ function replaceStreamingMessageRows(
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
     !shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) ||
     !shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) ||
+    !shallow(previousRuns, runs) ||
+    !shallow(previousTaskFoldOverrides, taskFoldOverrides) ||
+    !shallow(previousForcedExpandedTaskIds, forcedExpandedTaskIds) ||
     !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
   ) {
     return null;
@@ -3295,6 +3325,21 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   if (a.kind !== b.kind || a.id !== b.id || a.continuesWorkLog !== b.continuesWorkLog) return false;
 
   switch (a.kind) {
+    case "task-header": {
+      const bt = b as typeof a;
+      return (
+        a.taskId === bt.taskId &&
+        a.createdAt === bt.createdAt &&
+        a.status === bt.status &&
+        a.expanded === bt.expanded &&
+        a.promptText === bt.promptText &&
+        a.promptPreview === bt.promptPreview &&
+        a.assistantPreview === bt.assistantPreview &&
+        a.retryCount === bt.retryCount &&
+        a.steerCount === bt.steerCount &&
+        a.historyEndOrdinal === bt.historyEndOrdinal
+      );
+    }
     case "working":
       return (
         a.createdAt === (b as typeof a).createdAt &&
@@ -3476,6 +3521,7 @@ export function sameRowsInput(
     const next = right[key];
     if (Object.is(previous, next)) continue;
     if (previous instanceof Set && next instanceof Set && shallow(previous, next)) continue;
+    if (previous instanceof Map && next instanceof Map && shallow(previous, next)) continue;
     return false;
   }
   return Object.keys(left).length === Object.keys(right).length;

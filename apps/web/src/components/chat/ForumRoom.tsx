@@ -13,6 +13,7 @@ import {
   ArrowLeftIcon,
   ArrowLeftRightIcon,
   ArrowRightIcon,
+  ChevronDownIcon,
   CompassIcon,
   CornerUpLeftIcon,
   GavelIcon,
@@ -39,7 +40,17 @@ export interface ForumRoomProps {
   readonly canOperate: boolean;
   readonly onPost: (text: string, replyTo?: number) => Promise<void>;
   readonly onStop: () => Promise<void>;
-  readonly onParent: (id: ThreadId) => void;
+  readonly onParent?: ((id: ThreadId) => void) | undefined;
+  readonly embedded?: boolean | undefined;
+}
+
+export interface InlineAllHandsPanelProps {
+  readonly messages: readonly OrchestrationV2ConversationMessage[];
+  readonly providers: readonly ProviderInstanceEntry[];
+  readonly canOperate: boolean;
+  readonly defaultExpanded?: boolean | undefined;
+  readonly onPost: (text: string, replyTo?: number) => Promise<void>;
+  readonly onStop: () => Promise<void>;
 }
 
 type ForumMessage = OrchestrationV2ConversationMessage & {
@@ -483,117 +494,157 @@ export function ForumRoom(props: ForumRoomProps) {
     setPending(false);
   }
 
+  const showHeader = !props.embedded || Boolean(roster) || (props.canOperate && !closed);
+
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label={gt`All Hands discussion`}>
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-xs">
-        <span className="flex items-center gap-2 font-medium" role="status">
-          <span
-            className={cn(
-              "size-2 rounded-full",
-              closed ? "bg-muted-foreground" : last === "failure" ? "bg-warning" : "bg-success",
+    <section
+      className={cn("flex min-h-0 flex-col", props.embedded ? "w-full" : "flex-1")}
+      aria-label={gt`All Hands discussion`}
+    >
+      {showHeader ? (
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-xs">
+          {!props.embedded ? (
+            <>
+              <span className="flex items-center gap-2 font-medium" role="status">
+                <span
+                  className={cn(
+                    "size-2 rounded-full",
+                    closed
+                      ? "bg-muted-foreground"
+                      : last === "failure"
+                        ? "bg-warning"
+                        : "bg-success",
+                  )}
+                />
+                {status}
+              </span>
+              {limit !== undefined && (
+                <span className="tabular-nums text-muted-foreground">{gt`${{ used }} / ${{ limit }} posts`}</span>
+              )}
+            </>
+          ) : null}
+          <div className="ml-auto flex items-center gap-1">
+            {roster && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={teamOpen}
+                onClick={() => setTeamOpen(!teamOpen)}
+              >
+                <UsersIcon />
+                <T>Team</T>
+              </Button>
             )}
-          />
-          {status}
-        </span>
-        {limit !== undefined && (
-          <span className="tabular-nums text-muted-foreground">{gt`${{ used }} / ${{ limit }} posts`}</span>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          {roster && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={teamOpen}
-              onClick={() => setTeamOpen(!teamOpen)}
-            >
-              <UsersIcon />
-              <T>Team</T>
-            </Button>
-          )}
-          {first && (
-            <Button size="sm" variant="ghost" onClick={() => props.onParent(first.forum.author)}>
-              <ArrowLeftIcon />
-              <T>Parent task</T>
-            </Button>
-          )}
-          {props.canOperate && !closed && (
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => void send(true)}>
-              <SquareIcon />
-              <T>Stop</T>
-            </Button>
-          )}
-        </div>
-      </header>
+            {first && props.onParent && !props.embedded && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => props.onParent?.(first.forum.author)}
+              >
+                <ArrowLeftIcon />
+                <T>Parent task</T>
+              </Button>
+            )}
+            {props.canOperate && !closed && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() => void send(true)}
+              >
+                <SquareIcon />
+                <T>Stop</T>
+              </Button>
+            )}
+          </div>
+        </header>
+      ) : null}
       {teamOpen && roster && <TeamDetailsDrawer roster={roster} entriesById={entriesById} />}
       <div
-        className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4"
+        className={cn(
+          "min-h-0 overflow-y-auto scrollbar-gutter-both px-4",
+          props.embedded ? "max-h-80" : "flex-1",
+        )}
         role="log"
         aria-live="polite"
       >
-        <div className="mx-auto w-full max-w-3xl py-4">
-          {roster && <ContextHandoffSeparator roster={roster} entriesById={entriesById} />}
-          {messages.map(({ id: messageId, forum, text, createdAt }) => {
-            const final = forum.kind === "verdict";
-            const iso = DateTime.formatIso(createdAt);
-            const split = text.startsWith("#" + forum.sequence + " · ") ? text.indexOf("\n\n") : -1;
-            const label =
-              forum.kind === "open"
-                ? gt`Task`
-                : forum.kind === "failure"
-                  ? gt`Needs attention`
-                  : split === -1
-                    ? ""
-                    : text.slice(0, split);
-            return (
-              <article
-                id={id + forum.sequence}
-                key={messageId}
-                tabIndex={-1}
-                className={cn(
-                  "mb-2 rounded-xl px-3 py-3 text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  forum.kind === "open" && "bg-muted/50",
-                  forum.kind === "failure" && "bg-warning-surface",
-                  final && "border border-success/40 bg-card",
-                )}
-              >
-                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {final && <GavelIcon className="size-4 text-success" />}
-                  <strong className="min-w-0 font-medium wrap-anywhere text-foreground">
-                    {label}
-                  </strong>
-                  <time dateTime={iso}>{formatShortTimestamp(iso, timestampFormat)}</time>
-                  {forum.replyTo !== undefined && !final && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => document.getElementById(id + forum.replyTo)?.focus()}
-                    >
-                      <CornerUpLeftIcon />
-                      {gt`Go to #${{ sequence: forum.replyTo }}`}
-                    </Button>
+        {messages.length === 0 ? (
+          props.embedded ? (
+            <p
+              data-slot="forum-loading-state"
+              className="mx-auto w-full max-w-3xl py-2.5 text-xs text-muted-foreground"
+            >
+              {gt`Loading discussion…`}
+            </p>
+          ) : null
+        ) : (
+          <div className="mx-auto w-full max-w-3xl py-4">
+            {roster && <ContextHandoffSeparator roster={roster} entriesById={entriesById} />}
+            {messages.map(({ id: messageId, forum, text, createdAt }) => {
+              const final = forum.kind === "verdict";
+              const iso = DateTime.formatIso(createdAt);
+              const split = text.startsWith("#" + forum.sequence + " · ")
+                ? text.indexOf("\n\n")
+                : -1;
+              const label =
+                forum.kind === "open"
+                  ? gt`Task`
+                  : forum.kind === "failure"
+                    ? gt`Needs attention`
+                    : split === -1
+                      ? ""
+                      : text.slice(0, split);
+              return (
+                <article
+                  id={id + forum.sequence}
+                  key={messageId}
+                  tabIndex={-1}
+                  className={cn(
+                    "mb-2 rounded-xl px-3 py-3 text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    forum.kind === "open" && "bg-muted/50",
+                    forum.kind === "failure" && "bg-warning-surface",
+                    final && "border border-success/40 bg-card",
                   )}
-                  {canPost && isReplyableForumKind(forum.kind) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={gt`Reply to message #${{ sequence: forum.sequence }}`}
-                      onClick={() => {
-                        setReplyTo(forum.sequence);
-                        composer.current?.focus();
-                      }}
-                    >
-                      <CornerUpLeftIcon />
-                      <T>Reply</T>
-                    </Button>
-                  )}
-                </div>
-                <div className="whitespace-pre-wrap wrap-anywhere leading-relaxed">
-                  {split === -1 ? text : text.slice(split + 2)}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                >
+                  <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    {final && <GavelIcon className="size-4 text-success" />}
+                    <strong className="min-w-0 font-medium wrap-anywhere text-foreground">
+                      {label}
+                    </strong>
+                    <time dateTime={iso}>{formatShortTimestamp(iso, timestampFormat)}</time>
+                    {forum.replyTo !== undefined && !final && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => document.getElementById(id + forum.replyTo)?.focus()}
+                      >
+                        <CornerUpLeftIcon />
+                        {gt`Go to #${{ sequence: forum.replyTo }}`}
+                      </Button>
+                    )}
+                    {canPost && isReplyableForumKind(forum.kind) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={gt`Reply to message #${{ sequence: forum.sequence }}`}
+                        onClick={() => {
+                          setReplyTo(forum.sequence);
+                          composer.current?.focus();
+                        }}
+                      >
+                        <CornerUpLeftIcon />
+                        <T>Reply</T>
+                      </Button>
+                    )}
+                  </div>
+                  <div className="whitespace-pre-wrap wrap-anywhere leading-relaxed">
+                    {split === -1 ? text : text.slice(split + 2)}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </div>
       <footer className="border-t px-4 py-3 text-xs text-muted-foreground">
         <div className="mx-auto max-w-3xl">
@@ -651,5 +702,126 @@ export function ForumRoom(props: ForumRoomProps) {
         </div>
       </footer>
     </section>
+  );
+}
+
+/**
+ * Keeps an All Hands discussion inside its originating thread with an inline
+ * context-handoff header row matching cross-provider handoffs.
+ */
+export function InlineAllHandsPanel(props: InlineAllHandsPanelProps) {
+  const gt = useGT();
+  const messages = props.messages
+    .filter(isForumMessage)
+    .sort((a, b) => a.forum.sequence - b.forum.sequence);
+  const first = messages.find((m) => m.forum.kind === "open");
+  const roster = first?.forum.roster;
+  const forumConfig = roster?.forum;
+  const last = messages.at(-1)?.forum.kind;
+  const closed = last === "verdict" || last === "stop";
+  const [userExpanded, setUserExpanded] = useState<boolean | undefined>(undefined);
+  const expanded = userExpanded ?? props.defaultExpanded ?? !closed;
+  const entriesById = new Map(props.providers.map((entry) => [entry.instanceId, entry]));
+  const members =
+    roster?.helpers.flatMap((helper) =>
+      helper.target
+        ? [
+            {
+              key: helper.id,
+              role: helper.role,
+              presentation: resolveModelPresentation(helper.target, entriesById),
+            },
+          ]
+        : [],
+    ) ?? [];
+  const chair = forumConfig ? resolveModelPresentation(forumConfig.chair, entriesById) : null;
+  const used = messages.filter(
+    (m) => isReplyableForumKind(m.forum.kind) || m.forum.kind === "verdict",
+  ).length;
+  const limit = forumConfig?.maxPosts;
+  const handoffLabel = !first ? gt`Context handoff pending` : gt`All Hands`;
+  const statusLabel =
+    last === "verdict"
+      ? gt`Decided`
+      : last === "stop"
+        ? gt`Stopped`
+        : last === "failure"
+          ? gt`Needs attention`
+          : !first
+            ? gt`Pending`
+            : gt`Discussing`;
+
+  return (
+    <div
+      data-slot="inline-all-hands"
+      className="chat-content-lane mx-auto w-full max-w-3xl px-3 pb-2"
+    >
+      <div className="overflow-hidden rounded-xl border border-border/70 bg-card/85">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={expanded ? gt`Collapse All Hands` : gt`Expand All Hands`}
+          onClick={() => setUserExpanded(!expanded)}
+          className="flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-left text-xs outline-none hover:bg-muted/35 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <ArrowLeftRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="shrink-0 font-medium text-foreground/90">{handoffLabel}</span>
+            {members.length > 0 && chair ? (
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-muted-foreground">
+                <ParticipantProviderIcon presentation={members[0]!.presentation} />
+                <span className="max-w-32 truncate">{members[0]!.presentation.label}</span>
+                {members.length > 1 ? (
+                  <span className="tabular-nums text-2xs">+{members.length - 1}</span>
+                ) : null}
+                <ArrowRightIcon aria-hidden className="size-3 shrink-0" />
+                <ParticipantProviderIcon presentation={chair} />
+                <span className="max-w-32 truncate font-medium text-foreground">{chair.label}</span>
+              </span>
+            ) : null}
+          </span>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                closed
+                  ? "bg-muted-foreground"
+                  : last === "failure"
+                    ? "bg-warning"
+                    : !first
+                      ? "bg-primary"
+                      : "bg-success",
+              )}
+            />
+            <span>{statusLabel}</span>
+            {limit !== undefined ? (
+              <span className="tabular-nums">{gt`${{ used }}/${{ limit }}`}</span>
+            ) : null}
+          </span>
+
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              !expanded && "-rotate-90",
+            )}
+          />
+        </button>
+
+        {expanded ? (
+          <div className="border-t border-border/60 bg-background/60">
+            <ForumRoom
+              embedded
+              messages={props.messages}
+              providers={props.providers}
+              canOperate={props.canOperate}
+              onPost={props.onPost}
+              onStop={props.onStop}
+            />
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }

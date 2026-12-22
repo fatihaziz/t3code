@@ -1266,7 +1266,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const threads = useQuietThreadShells(isSearchingThreads).filter(
-    (thread) => !thread.id.startsWith("forum:peer:"),
+    (thread) => !thread.id.startsWith("forum:peer:") && !thread.id.startsWith("forum:room:"),
   );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =

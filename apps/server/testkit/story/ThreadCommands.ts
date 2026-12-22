@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   type MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
@@ -103,6 +104,7 @@ const delegatedTask = (
 
 interface SendOptions {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
@@ -131,6 +133,7 @@ const dispatchMessage = (
   threadId,
   messageId: ctx.nextMessageId(prefix),
   text,
+  ...(options.context === undefined ? {} : { context: options.context }),
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),

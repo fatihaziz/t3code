@@ -1,4 +1,11 @@
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  AUTOMATIC_RETRY_LOOP_WINDOW_MS,
+  continuationSourceRunId,
+  isSwarmLeadMessage,
+  MANUAL_RETRY_PROMPT,
+  rootContinuationRun,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -27,7 +34,9 @@ import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
+  delegatedCompletionOriginRun,
   isAwaitedWork,
+  isAutomaticFailureRetrySource,
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
@@ -40,7 +49,6 @@ const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 
 const MAX_CONTINUATION_CHAIN = 3;
-const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
 
 function restartContinuationBlockReason(
   projection: Pick<
@@ -50,6 +58,7 @@ function restartContinuationBlockReason(
   source: OrchestrationV2Run,
   now: DateTime.Utc,
   settled: boolean,
+  allowFailedTurn = false,
 ) {
   const { thread } = projection;
   if (thread.archivedAt !== null) return "archived";
@@ -61,7 +70,9 @@ function restartContinuationBlockReason(
   if (
     !settled &&
     turn !== undefined &&
-    (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
+    (turn.status === "completed" ||
+      (turn.status === "failed" && !allowFailedTurn) ||
+      turn.status === "interrupted")
   )
     return "provider-turn-ended";
   const waitingRequest = projection.runtimeRequests.some(
@@ -263,18 +274,45 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      { messageIds: [messageId], turnItemTypes: ["secret_request", "error"] },
     );
-    if (
-      !resolveProjectSettings(enabled, projection.thread.projectId).settings
-        .continueThreadsAfterServerUpdate
-    )
-      return yield* skip("disabled");
     if (projection.messages.some((message) => message.id === messageId))
       return yield* skip("already-dispatched");
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return yield* skip("source-not-found");
+    const rootRun = rootContinuationRun(source, projection.runs);
+    const lookupMessageIds =
+      rootRun.userMessageId === source.userMessageId
+        ? [source.userMessageId]
+        : [source.userMessageId, rootRun.userMessageId];
+    const loadedMessages = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
+      messageIds: lookupMessageIds,
+    })).messages;
+    const sourceMessage = loadedMessages.find((message) => message.id === source.userMessageId);
+    const rootMessage = loadedMessages.find((message) => message.id === rootRun.userMessageId);
+    const delegatedOriginRun = delegatedCompletionOriginRun(rootMessage, projection.runs);
+    const delegatedOriginMessage =
+      delegatedOriginRun === undefined
+        ? undefined
+        : (yield* threads.getThreadRecords(input.threadId, ["messages"], {
+            messageIds: [delegatedOriginRun.userMessageId],
+          })).messages.find((message) => message.id === delegatedOriginRun.userMessageId);
+    const autoFailureRetry = isAutomaticFailureRetrySource(
+      source,
+      projection,
+      rootMessage,
+      delegatedOriginMessage,
+    );
+    const isSwarmLead =
+      isSwarmLeadMessage(rootMessage) || isSwarmLeadMessage(delegatedOriginMessage);
     if (
+      !autoFailureRetry &&
+      !resolveProjectSettings(enabled, projection.thread.projectId).settings
+        .continueThreadsAfterServerUpdate
+    )
+      return yield* skip("disabled");
+    if (
+      !autoFailureRetry &&
       !isRestartContinuationSource(source, projection.providerTurns) &&
       !continuationFailedBeforePrompt(source, projection.providerTurns)
     )
@@ -284,6 +322,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       source,
       yield* DateTime.now,
       isRestartNoteSource(source, projection.providerTurns),
+      autoFailureRetry,
     );
     if (reason) return yield* skip(reason);
     if (
@@ -298,18 +337,22 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       return yield* skip("newer-run");
     if (projection.thread.providerInstanceId !== source.providerInstanceId)
       return yield* skip("provider-changed");
-    // A turn that keeps crashing the server would otherwise restart it forever.
+    // A turn that keeps crashing or failing must not retry forever, even across mixed manual/usage hops.
     let chainLength = 0;
     const loopWindowStart =
       DateTime.toEpochMillis(source.completedAt ?? source.requestedAt) -
-      CONTINUATION_LOOP_WINDOW_MS;
+      AUTOMATIC_RETRY_LOOP_WINDOW_MS;
+    const visited = new Set<RunId>([source.id]);
     for (
       let run: OrchestrationV2Run | undefined = source;
-      run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
-      run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
+      run !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
     ) {
       if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
-      chainLength += 1;
+      if (run.restartContinuationOfRunId !== undefined) chainLength += 1;
+      const prevId = continuationSourceRunId(run);
+      if (prevId === undefined || visited.has(prevId)) break;
+      visited.add(prevId);
+      run = projection.runs.find((candidate) => candidate.id === prevId);
     }
     if (
       input.processLossCount === undefined
@@ -323,9 +366,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     }
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source))
       return yield* skip("stop-requested");
-    const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
-      messageIds: [source.userMessageId],
-    })).messages.find((message) => message.id === source.userMessageId);
     if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
       return yield* skip("maintenance-command");
     const note = restartContinuationNote(
@@ -338,12 +378,13 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
+    const promptText = autoFailureRetry ? MANUAL_RETRY_PROMPT : CONTINUE_PROMPT;
     const text =
       noteText === undefined
-        ? CONTINUE_PROMPT
-        : note.settled
+        ? promptText
+        : note.settled && !autoFailureRetry
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${promptText}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -355,11 +396,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           source: { kind: "system" },
           outcome: "updated",
           summary:
-            input.cause === "provider_exit"
-              ? "The agent runtime exited and stopped background work"
-              : note.settled
-                ? "T3 Code restarted and stopped background work"
-                : "T3 Code restarted and resumed this turn",
+            input.cause === "lead_retry" || (autoFailureRetry && input.cause !== "provider_exit")
+              ? isSwarmLead
+                ? "Retrying swarm lead after a retryable error"
+                : "Retrying after a retryable error"
+              : input.cause === "provider_exit"
+                ? "The agent runtime exited and stopped background work"
+                : note.settled
+                  ? "T3 Code restarted and stopped background work"
+                  : "T3 Code restarted and resumed this turn",
           detail: text,
         },
         attachments: [],

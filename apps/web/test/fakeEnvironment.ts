@@ -254,6 +254,7 @@ export interface FakeThread {
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly providerSessions?: OrchestrationV2ThreadProjection["providerSessions"];
   readonly issues?: OrchestrationV2ThreadShell["issues"];
   readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
@@ -392,7 +393,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     attempts: thread.attempts ?? [],
     nodes: thread.nodes ?? [],
     subagents: [],
-    providerSessions: [],
+    providerSessions: [...(thread.providerSessions ?? [])],
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],

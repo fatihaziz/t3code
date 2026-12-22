@@ -17,6 +17,9 @@ import * as VcsProcess from "./VcsProcess.ts";
 const DETECTION_CACHE_CAPACITY = 2_048;
 // Cached hits still stat disk, so the TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
+// Negative lookups also stat ancestor `.git` entries on every hit; short TTL bounds env redirects.
+const NEGATIVE_DETECTION_CACHE_TTL = Duration.seconds(30);
+const MAX_ANCESTOR_STAT_DEPTH = 64;
 
 export interface VcsDriverResolveInput {
   readonly cwd: string;
@@ -118,6 +121,18 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const foldersToRoot = (cwd: string): ReadonlyArray<string> => {
+    const folders: string[] = [];
+    let current = path.resolve(cwd);
+    for (let depth = 0; depth < MAX_ANCESTOR_STAT_DEPTH; depth++) {
+      folders.push(current);
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+    return folders;
+  };
+
   const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
     Effect.all({
       gitEntries: Effect.forEach(foldersBelowRoot(cwd, repository.rootPath), (folder) =>
@@ -131,24 +146,33 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
-  const detectionCache = yield* Cache.makeWith<
-    string,
-    { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> } | null,
-    VcsError
-  >(
+  const anyGitEntryExists = (folders: ReadonlyArray<string>) =>
+    Effect.forEach(folders, (folder) => fileSystem.exists(path.join(folder, ".git"))).pipe(
+      Effect.map((results) => results.some(Boolean)),
+      Effect.orElseSucceed(() => true),
+    );
+
+  type CachedDetection =
+    | { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> }
+    | { readonly handle: null; readonly ancestorDirs: ReadonlyArray<string> };
+
+  const detectionCache = yield* Cache.makeWith<string, CachedDetection, VcsError>(
     (key) =>
       Effect.gen(function* () {
         const { cwd, kind } = parseDetectionCacheKey(key);
         const driver = yield* get(kind);
         const handle = yield* detectWithDriver(kind, driver, cwd);
-        if (handle === null) return null;
+        if (handle === null) {
+          return { handle: null, ancestorDirs: foldersToRoot(cwd) } satisfies CachedDetection;
+        }
         const disk = yield* readDiskState(cwd, handle.repository);
-        return { handle, gitEntries: disk?.gitEntries ?? [] };
+        return { handle, gitEntries: disk?.gitEntries ?? [] } satisfies CachedDetection;
       }),
     {
       capacity: DETECTION_CACHE_CAPACITY,
       timeToLive: Exit.match({
-        onSuccess: (detected) => (detected === null ? Duration.zero : DETECTION_CACHE_TTL),
+        onSuccess: (detected) =>
+          detected.handle === null ? NEGATIVE_DETECTION_CACHE_TTL : DETECTION_CACHE_TTL,
         onFailure: () => Duration.zero,
       }),
     },
@@ -165,7 +189,13 @@ const make = Effect.gen(function* () {
       // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
       const key = detectionCacheKey(input.cwd, kind);
       const cached = yield* Cache.get(detectionCache, key);
-      if (cached === null) return null;
+      if (cached.handle === null) {
+        if (!(yield* anyGitEntryExists(cached.ancestorDirs))) {
+          return null;
+        }
+        yield* Cache.invalidate(detectionCache, key);
+        return (yield* Cache.get(detectionCache, key)).handle;
+      }
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
       if (
         disk?.repositoryOnDisk &&
@@ -175,7 +205,7 @@ const make = Effect.gen(function* () {
         return cached.handle;
       }
       yield* Cache.invalidate(detectionCache, key);
-      return (yield* Cache.get(detectionCache, key))?.handle ?? null;
+      return (yield* Cache.get(detectionCache, key)).handle;
     },
   );
 

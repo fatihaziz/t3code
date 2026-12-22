@@ -19,6 +19,13 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  AUTOMATIC_RETRY_LOOP_WINDOW_MS,
+  automaticFailureRetryDelayMsForCount,
+  continuationSourceRunId,
+  rootContinuationRun,
+  supportsAutomaticFailureRetry,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -143,8 +150,8 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
 
 const MAX_NOTE_ENTRIES = 10;
 
-/** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
-export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
+/** Why continuation recovery triggered: a T3 server restart, a provider process exit, or an automatic Swarm Lead retry. */
+export type BackgroundWorkLossCause = "server_restart" | "provider_exit" | "lead_retry";
 
 /** Bounds entries and labels to protect the context budget. */
 export function restartCancelledBackgroundWorkNote(
@@ -153,7 +160,7 @@ export function restartCancelledBackgroundWorkNote(
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+    `Note: ${cause === "provider_exit" || cause === "lead_retry" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
@@ -503,6 +510,104 @@ export function continuationFailedBeforePrompt(
 
 const CONTINUATION_START_RETRY_DELAYS_MS = [60_000, 180_000];
 
+/** Resolves the originating run for a delegated-completion wake-up, if any. */
+export function delegatedCompletionOriginRun(
+  rootMessage: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion"> | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2Run | undefined {
+  const parentRunId = rootMessage?.delegatedCompletion?.parentRunId;
+  if (parentRunId === undefined) return undefined;
+  const parentRun = runs.find((candidate) => candidate.id === parentRunId);
+  return parentRun === undefined ? undefined : rootContinuationRun(parentRun, runs);
+}
+
+/**
+ * Whether a failed run on any non-forum agent (solo, worker, Swarm/Compare Lead, or delivered
+ * wake-up) failed with a retryable error eligible for automatic continuation recovery.
+ */
+export function isAutomaticFailureRetrySource(
+  run: OrchestrationV2Run,
+  projection: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+    readonly providerTurns?: ReadonlyArray<
+      Pick<ProviderTurnState, "runAttemptId" | "promptDropped">
+    >;
+    readonly messages?: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "id" | "text" | "context" | "delegatedCompletion">
+    >;
+  },
+  rootMessage?: Pick<
+    OrchestrationV2ConversationMessage,
+    "text" | "context" | "delegatedCompletion"
+  >,
+  _delegatedOriginMessage?: Pick<OrchestrationV2ConversationMessage, "text" | "context">,
+): boolean {
+  if (run.status !== "failed") return false;
+  if (run.threadId?.startsWith("forum:")) return false;
+  if (!supportsAutomaticFailureRetry(latestRootProviderFailure(run, projection.turnItems)))
+    return false;
+  const message =
+    rootMessage ??
+    projection.messages?.find(
+      (candidate) => candidate.id === rootContinuationRun(run, projection.runs).userMessageId,
+    );
+  // Undelivered original delegated-completion wakes are already retried by delegatedDeliveryStartRetry;
+  // an automatic retry continuation of a delivered wake-up has no delegatedCompletion on its own message.
+  if (
+    message?.delegatedCompletion !== undefined &&
+    run.restartContinuationOfRunId === undefined &&
+    projection.providerTurns !== undefined &&
+    delegatedDeliveryFailedBeforePrompt(run, projection.providerTurns)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export const isLeadFailureRetrySource = isAutomaticFailureRetrySource;
+
+/** Backoff before automatically retrying any eligible failed run, or undefined when capped/ineligible. */
+export function automaticFailureRetryDelayMs(
+  run: OrchestrationV2Run,
+  projection: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+    readonly providerTurns?: ReadonlyArray<
+      Pick<ProviderTurnState, "runAttemptId" | "promptDropped">
+    >;
+    readonly messages?: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "id" | "text" | "context" | "delegatedCompletion">
+    >;
+  },
+  rootMessage?: Pick<
+    OrchestrationV2ConversationMessage,
+    "text" | "context" | "delegatedCompletion"
+  >,
+  delegatedOriginMessage?: Pick<OrchestrationV2ConversationMessage, "text" | "context">,
+): number | undefined {
+  if (!isAutomaticFailureRetrySource(run, projection, rootMessage, delegatedOriginMessage)) return;
+  const failure = latestRootProviderFailure(run, projection.turnItems);
+  const loopWindowStart =
+    DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) - AUTOMATIC_RETRY_LOOP_WINDOW_MS;
+  let retries = 0;
+  const visited = new Set<RunId>([run.id]);
+  for (let current: OrchestrationV2Run | undefined = run; current !== undefined;) {
+    if (DateTime.toEpochMillis(current.requestedAt) < loopWindowStart) break;
+    if (current.restartContinuationOfRunId !== undefined) {
+      retries += 1;
+      if (automaticFailureRetryDelayMsForCount(failure, retries) === undefined) return;
+    }
+    const prevId = continuationSourceRunId(current);
+    if (prevId === undefined || visited.has(prevId)) break;
+    visited.add(prevId);
+    current = projection.runs.find((candidate) => candidate.id === prevId);
+  }
+  return automaticFailureRetryDelayMsForCount(failure, retries);
+}
+
+export const leadFailureRetryDelayMs = automaticFailureRetryDelayMs;
+
 /** Backoff before restarting a continuation that failed to start, or undefined to let it fail. */
 export function continuationStartRetryDelayMs(
   run: OrchestrationV2Run,
@@ -515,14 +620,9 @@ export function continuationStartRetryDelayMs(
   },
 ): number | undefined {
   if (!continuationFailedBeforePrompt(run, projection.providerTurns)) return;
-  // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
-  if (
-    failureClass === "usage_limit" ||
-    failureClass === "permission_error" ||
-    failureClass === "validation_error"
-  )
-    return;
+  // Permanent, auth, validation, usage-limit, and explicit non-retryable errors fail identically.
+  const failure = latestRootProviderFailure(run, projection.turnItems);
+  if (failure !== null && !supportsAutomaticFailureRetry(failure)) return;
   let failedStarts = 0;
   for (
     let current: OrchestrationV2Run | undefined = run;
@@ -577,13 +677,9 @@ export function delegatedDeliveryStartRetry(
   },
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
-  // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
-  if (
-    failureClass === "usage_limit" ||
-    failureClass === "permission_error" ||
-    failureClass === "validation_error"
-  ) {
+  // Permanent, auth, validation, usage-limit, and explicit non-retryable errors fail identically.
+  const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
+  if (failure !== null && !supportsAutomaticFailureRetry(failure)) {
     return;
   }
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();

@@ -1,6 +1,8 @@
 {
   "000365af57580164": "Unverständlich",
   "00059e31915373d2": [["_gt_1"], " KB SOUL"],
+  "93de86de1b4a1852": "Timing by SOUL revision group",
+  "335815f339ffd8d4": "Correction flags are estimates from the next message. Confidence refers to era grouping, not completion.",
   "000846f1079f38a2": "Standard",
   "000b0df227182d39": "Andere Adresse…",
   "000eb0d8ff801e9b": "Kontext",
@@ -106,7 +108,6 @@
   "00db4a9a7aee6adb": "Wähle einen Zielpfad und drücke Enter zum Klonen.",
   "00e01016036ec853": "Notizen zu diesem Halt",
   "00ead26b6ddcf38c": "Die Konflikte in diesem Thread auflösen",
-  "00eb787b9281beff": "SOUL.md Era Blame",
   "00f3d1a9386325ff": "Diese OpenDocument-Datei hat keinen lesbaren Inhalt.",
   "00fa39796ba143d1": "Läuft",
   "00fd39155f15d018": "Der Server dieser Umgebung unterstützt das Erledigen noch nicht. Aktualisiere den Server, um „Erledigen“ zu nutzen.",
@@ -198,6 +199,8 @@
   "01b253117b8dcb05": ["Gelesen ", ["bytes"]],
   "01b498bc46bc79d1": ["Vorschau von ", ["name"]],
   "01bb4eccc3dc49f0": "Max effort",
+  "4bb198f9828f514b": "Median turn duration by SOUL.md era and effort",
+  "2f98f652ce1342be": "Minutes per matched turn. Task mix and difficulty can vary between eras.",
   "01c39250fb1cebcd": "Viewport drehen",
   "01c4c228140e4c4d": [["name"], " verschieben"],
   "01c6bbc1f4d6794d": [
@@ -654,7 +657,6 @@
   "07376fb60aafbb40": ["Abgelehnt · ", ["path"]],
   "0739a81c1e02a6b3": "Angemeldet.",
   "073ad21690501dcf": "Aktualisiere die Desktop-App, um Snapshots zu nutzen.",
-  "0744d979c5ea06a4": "Controlled for reasoning_effort so effort=max runs do not distort SOUL.md blame.",
   "074b2e6983bd5858": "Füge eine Pull-Request-URL ein oder gib 123 / #123 ein.",
   "074d225fd9ccdd66": "Aktuelle Version der Anwendung.",
   "074ed33cf9045725": "Android-Geräte",
@@ -2610,6 +2612,7 @@
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
   "1ccb63be368ad475": [["environment"], " hat jetzt eine weitere Verbindungsmöglichkeit."],
   "1ccd2b6285a40bc2": ["(n=", ["_gt_1"], ", ", ["_gt_2"], " tools, ", ["_gt_3"], "% >15m)"],
+  "ef0ce2139c85dfa1": "Median turn duration by SOUL.md era and reasoning effort",
   "1cd07ed99a80c170": "Commit- und Pull-Request-Texte",
   "1cd9f4b9279781b9": "Die MCP-URL konnte nicht in die Zwischenablage kopiert werden.",
   "1ce32298d5826604": "Plan überdenken",
@@ -2978,6 +2981,7 @@
   "21755d6e9eaa5f1c": "Spracheingabe starten",
   "217b8df0fc8e3f8c": "Die Zwischenablage-API ist beim Kopieren der MCP-URL nicht verfügbar.",
   "2184ca1f87ab8c6f": "Try switching the model filter to All models or expanding the time window.",
+  "acd897278f4f6220": "Timed turns",
   "2188eee8f81b0f51": "Subagent öffnen",
   "2188f8c4a49df39f": "pull request pr geführtes review leitfaden vorlieben geschmack prompt eigener",
   "2189dabefce2613a": "Sprachtranskription fehlgeschlagen. Prüfe das Ziel unter Einstellungen → Spracheingabe.",
@@ -3497,6 +3501,28 @@
   "26fbf055c91139cc": "Nicht gelöscht. Auf dem Server hat sich nichts geändert.",
   "26fefa51882ff187": "Ablage ist voll",
   "27058f07fb4b5813": [["_gt_1"], " (", ["_gt_2"], "KB +overlay)"],
+  "d8b664bd2228cc56": "Request outcomes",
+  "3228b5f3686c159e": ["Restart continuations: ", ["_gt_1"]],
+  "230c0db8a9083b13": "T3 request history unavailable.",
+  "a8b99bdb4334ef10": "No human requests match these filters.",
+  "c371d3d7f5e5a61f": "T3 request outcomes",
+  "1474231048fd9360": "T3 requests",
+  "0cbc5e6e10555c6d": "Met",
+  "44b5bc8346ac77da": "Missed",
+  "8893e2dd544faa52": "Abandoned",
+  "42210a1178f7fcc0": "Corrections",
+  "2486efc2caf6f00b": "Repeats",
+  "48dc9cfd939f5748": "No restart",
+  "950f0bfa2dcfe8ec": "Restarted",
+  "5f0d5191513f9897": "Only evidence-reviewed requests have a verdict. Unknown includes unreviewed work. Corrections and repeats are estimated message counts. Stopped runs may still have delivered.",
+  "27afa353567e0bbf": [
+    "Separate timing sample: ",
+    ["_gt_1"],
+    " matched Codex turns, ",
+    ["_gt_2"],
+    " without a matching SOUL revision."
+  ],
+  "9b387c664971254b": "SOUL.md eras",
   "2705d52ee06ccf36": [
     "Dort ist es nicht installiert, daher verwenden GitHub-Anfragen für ",
     ["repository"],
@@ -4214,7 +4240,6 @@
       }
     ]
   ],
-  "2efda899ca706b53": ["Era ", ["_gt_1"], " Tail Stalls (>15m)"],
   "2eff0cc7af7b3bef": "Anzahl der Helfer",
   "2f0365a92862cf13": "Tool",
   "2f0c483a5aea8b35": "Artwork",
@@ -4369,6 +4394,7 @@
   "305dbd9eab931373": "Header entfernen",
   "3061e50bc3dcb4ed": "Diese Aufgabe wurde gelöscht oder gehört zu einem anderen Projekt. Prüfe deinen Projektfilter.",
   "3063dcbcaac2ce0d": "Could not analyze SOUL.md eras",
+  "6990f7b5f7f5106c": "No matching timed turns in this window",
   "306462f7543ee037": "Eingabefeld: Senden und neuen Thread starten",
   "3067f0998a85baff": ["Profil von ", ["login"], " öffnen"],
   "306998211e8d0b54": "Instrumentierte Anwendungs-I/O",
@@ -5883,7 +5909,6 @@
   "3e471b43f85cfdd0": "Öffne chatgpt.com/plugins im Web, dann + und „Add custom MCP server“.",
   "3e49cb6102c735e1": "Agenten die Steuerung von Geräten erlauben",
   "3e4b562f883d33b8": "1 anderer Client widerrufen",
-  "3e4f789e6b3e5d1b": "Need >=3 tasks in an era",
   "3e597ec938e7551b": "Du:",
   "3e5dfaef8d5cc08a": "Für dieses Projekt überschrieben",
   "3e68dc9ebf575f54": "Pull Requests",
@@ -8379,6 +8404,7 @@
     ". Fortschritt anzeigen."
   ],
   "57400e65885df450": "Auto aus",
+  "b8d3eceac2377c06": "Round",
   "574584b1cd0a6a88": "Worktrees mit lokalen Änderungen behalten",
   "574819fc38a37ad1": "Anbieter-Skill ausführen",
   "57496b93966ad0f7": "Dieser Thread wartet auf dich. Beantworte die ausstehende Anfrage, bevor du ihn zurückstellst.",
@@ -9604,6 +9630,8 @@
   ],
   "655aa807b4328a51": "Noch keine Abnahmeprüfungen erfasst.",
   "655c3d6f7196fc74": [["_gt_1"], " · exact SOUL match"],
+  "9c72ed05a0a8ae22": ["Shortest median · Era ", ["_gt_1"], " · ", ["_gt_2"]],
+  "9a832c3b8d5241ce": "Shortest median",
   "655e5ff47f47156c": ["Zurückgesetzt ", ["resetsAt"]],
   "6567cec7258fcbc9": "Gemeinsame Hintergrundrichtlinie",
   "6568a6668e0f3f9d": "WSL ist nicht verfügbar, daher läuft stattdessen Windows. Deaktiviere WSL, um diese Einstellung zu löschen.",
@@ -10126,7 +10154,6 @@
       }
     ]
   ],
-  "6a14a38acbdd23bc": ["Peak Era (Era ", ["_gt_1"], " · ", ["_gt_2"], ")"],
   "6a19ec67db3fa549": "Sonntag",
   "6a1b4100eb1d93cb": "Erreicht jedes Repository, auf das dein Atlassian-Konto zugreifen kann.",
   "6a1d62b29c4562f0": "Labs-Funktionen sind nicht stabil",
@@ -11035,7 +11062,6 @@
     " öffnen"
   ],
   "72b0c7e586a1c485": "Aufnehmen, solange gedrückt",
-  "72b4e0dcb665ec04": "Verdict",
   "72bf1ab52466d9a7": "Gerätefehler schließen",
   "72c2bd3bc227aba3": "Normal",
   "72c4913365ddfd69": "Der ACP-Vorgang ist fehlgeschlagen.",
@@ -11058,6 +11084,7 @@
   "72dba8a6224b38cf": "Ausführung fehlgeschlagen",
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
   "72e966799009968c": ">15m",
+  "74846f6e06361673": "Flagged",
   "72ed38b42795f9db": [["used"], " von ", ["limit"], " Tunneln in Gebrauch"],
   "72f8e14b1246d224": "Auf diese Antwort antworten",
   "72ff7998c0bc5796": "Dateien werden ausgecheckt",
@@ -13775,7 +13802,6 @@
   "8eacea665a81477b": "Nicht eingerichtet",
   "8eacf69a511fca58": "Schreiben von Commits und Pull Requests auf Standard zurücksetzen",
   "8eadb8b01f860f30": "Berechtigte Nutzung in T3 Code läuft über dein ChatGPT-Abo. Verwalte deine geteilte Nutzung und Guthabeneinstellungen in ChatGPT.",
-  "8eadde6c882587ac": "User Corr",
   "8eb455d90018a03f": "Startet mit der ersten Phase",
   "8eb707d9834e4ba3": ["Erreichbar unter ", ["url"]],
   "8eb77e1d870796b9": "Limette",
@@ -14041,6 +14067,9 @@
     "."
   ],
   "915c92ecde05b381": "Ausstehend",
+  "fd3e931bb0e9f364": "Collapse All Hands",
+  "b3bece88bc892cb0": "Expand All Hands",
+  "b37622cc82e7e330": [["used"], "/", ["limit"]],
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "916cac37cfe13e64": "Das kann nicht rückgängig gemacht werden.",
   "916d94493a523a44": "Bearbeiten der eingereihten Nachricht abbrechen",
@@ -14524,7 +14553,6 @@
   "97040363f1f62ee7": "Details anzeigen",
   "97041f24cb34b781": "Das Reset-Guthaben konnte nicht verwendet werden.",
   "9707bea3eb79cb1a": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
-  "971420c9a3058dfe": "No matching SOUL.md tasks found in this window",
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "971ac9e4c3a1fbad": "Verwaltet von T3 Code.",
   "971b21465081ce11": "Wird gesendet, sobald bereit",
@@ -15777,7 +15805,6 @@
       }
     ]
   ],
-  "47d1f18febba7379": "Open All Hands",
   "a424fe10a4cfed9d": [
     "T3 Code auf ",
     ["host"],
@@ -16212,7 +16239,6 @@
   "a844a27ea5562bea": "Beim Zusammenfassen wird die neueste Payload einmal ausgeführt, wenn das Zeitfenster ab der ersten Zustellung endet. Leere Schlüssel werden normal ausgeführt.",
   "a84968b2e0b44ae9": "Akzent",
   "a8522353343a1b62": "Verknüpfte Umgebung entfernen",
-  "a85679844ad2ac22": "Median task duration by SOUL.md era and reasoning effort",
   "a85d67300d52c648": "Nur dieser Rechner kann sich verbinden. Starte mit einem Nicht-Loopback-Host neu, um Remote-Kopplung zu ermöglichen.",
   "a85e5014889a9732": "breit volle breite spalte layout nachrichten eingabefeld monitor",
   "a86874fadf5bd02d": ["Warte auf die Konfiguration von ", ["environment"], "."],
@@ -16970,6 +16996,31 @@
   "af62f47adc48f93d": "Öffentlich",
   "af663e8520bb5888": "Hintergrundaktivität",
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
+  "cd554f561fe73137": "Failed",
+  "0530802fc240787c": "Stopped",
+  "4cc668df891b3570": "In progress",
+  "49ae595568fb41b7": "Completed",
+  "4b10cc6976f8dedc": "Prompt",
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " retry"],
+        "other": [["count"], " retries"]
+      }
+    ]
+  ],
+  "d1a3ef3fda62000b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " follow-up"],
+        "other": ["+", ["count"], " follow-ups"]
+      }
+    ]
+  ],
   "af6e26f55b8534f4": ["Stelle sicher, dass T3 Code auf ", ["host"], " läuft."],
   "af78759c2937cec5": "In diesem Thread gibt es noch keine Subagenten.",
   "af7899e312a4e8a6": "Kommentar hinzufügen…",
@@ -17637,7 +17688,6 @@
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
   "b526890a6850ee95": "Mikrofone aktualisieren",
   "b52d5696e3dd83ca": "Manuell eingeben",
-  "b53397a8c7539d51": "Median Task Duration (minutes) by SOUL.md Era & Reasoning Effort",
   "b534d4cd528ede39": "Modelleinstellungen und benutzerdefinierte Modelle werden in der ausgewählten Umgebung gespeichert und mit verbundenen Geräten geteilt.",
   "b536c4170fcefd03": "Kyoto Rain Radio",
   "b539d307638ab1f2": "Effizientes Kontextlimit festlegen",
@@ -19920,6 +19970,11 @@
   "cdac45c7efe1cfcc": "keine",
   "cdaf8495788f5c45": "Git-Aktion läuft.",
   "cdb2348f69bc119f": [["_gt_1"], "s med · ", ["_gt_2"], "% corr (n=", ["_gt_3"], ")"],
+  "88c225d63d08bc15": "Requires three timed turns",
+  "d522df6e568c371d": ["Longest median · Era ", ["_gt_1"], " · ", ["_gt_2"]],
+  "c19e7b6426d1f6ac": "Longest median",
+  "2b1c3038dcb8dc49": ["Era ", ["_gt_1"], " turns over 15m"],
+  "09154cac6d33c489": "Latest turns over 15m",
   "cdb305d7c5065a39": "Thread",
   "cdb30c93e57d9abc": "Der Entwurf hat sich während der Vorbereitung dieser Nachricht geändert. Prüfe ihn und speichere erneut.",
   "cdba0f49a3696806": "Eine neue Sitzung starten; frühere Nachrichten bleiben sichtbar",
@@ -20564,7 +20619,6 @@
   "d35e3d78db4d3e28": "Erweitert (eine Umgebung)",
   "d35fe55664fb3c2c": "Modell-ID",
   "d36051f565e7adbe": "Das Modell konnte nicht heruntergeladen werden. Prüfen Sie die Verbindung und den Speicherplatz der Umgebung.",
-  "d36539c80bd9544b": "Grouped by actual loaded SOUL.md content in each Codex session and classified automatically by era boundaries.",
   "d368f8bcfca38fdd": "Eigene Anweisungen für Commits und Pull Requests",
   "d3712f31ab236465": "Diese Datei ist nicht verfügbar.",
   "d37284be709c98cf": "Update konnte nicht installiert werden",
@@ -20826,7 +20880,6 @@
     " % des Zeitfensters übrig"
   ],
   "d5fd2016193915a0": [["label"], " (lokal)"],
-  "d5feb382146c3d7b": "Worst Era",
   "d5fee41d56b41893": "Dateiauszug",
   "d614e1263207ab30": [
     [
@@ -21000,7 +21053,6 @@
   "d724ac4919368a30": "Update-Hintergrund",
   "d727d9bff27ebe3d": "T3 Code neu starten",
   "d72c13c30407b66f": "Verwalteter Tunnel",
-  "d7303f07d3336e1b": "Latest Tail Stalls (>15m)",
   "d732f806391636c1": "Importieren",
   "d73be50d0ec65421": "Kopplungscode konnte nicht kopiert werden",
   "d7417ba9f3a49bf5": "Unter „Freigabe & Zugriff“ dort oder mit t3 pair",
@@ -21642,6 +21694,7 @@
   "de1ce76602af2a2d": "Weiteres Konto",
   "de2248fe4369cff5": "Die Zeitraum-Summen umfassen unterschiedlich viele Tage; die prozentuale Gesamtänderung wird zugunsten der Tagesdurchschnitte ausgeblendet.",
   "de3548bed761d666": "Conf",
+  "3aaadfc893b03bfe": "Timing note",
   "de362c885cc0eb94": "Befunde in einem Thread beheben",
   "de36e8073b449873": "abbrechen",
   "de3f2fa2c1500ee8": [
@@ -23321,7 +23374,6 @@
   ],
   "efe0ddbb5f1a3c1c": "Keine Cookies gefunden",
   "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
-  "efe3c80cf7494891": "Tasks Analyzed",
   "efe494823426a7f9": "Erneut anmelden",
   "efe7838e919d703a": "Sobald du den Gast zulässt, kann er den Thread einschließlich Befehlsausgabe und Überlegungen des Agenten lesen und Nachrichten direkt an den Agenten senden.",
   "efea9381e4240de0": [["name"], " nach unten verschieben"],
@@ -23653,7 +23705,6 @@
   "f3941fb9826ff5bc": "Status und Nachrichten",
   "f398801cdffd7c63": "Von dir genehmigt",
   "f39eb68f8fe1edc6": "Dieses Tastenkürzel konnte nicht geprüft werden.",
-  "f3a05e2629791cdc": "SOUL.md Blame Breakdown",
   "f3a2a928169c154f": "Diffs",
   "f3a5f4bcd1a42c23": "Design hinzugefügt, konnte aber nicht ausgewählt werden. Versuch es erneut.",
   "f3ab6e5bf749dd05": "Ziel hat sein Token-Budget erreicht",
@@ -24268,7 +24319,6 @@
   ],
   "fa70d2a49fb3a393": "Auflösen",
   "fa7305d81d40046f": "Aktualisieren",
-  "fa73237f16b52bac": "Peak Era",
   "fa7abddc6635a0c7": "Vorschau",
   "fa7d4ad3c25e571f": "Wähle, was die Thread-Details-Karte zeigt. Auf der Karte öffnet ein Rechtsklick diese Liste, und du kannst ein Element ziehen, um es zu verschieben.",
   "fa7de5b27d4622aa": "In neuem Tab öffnen",
@@ -24402,7 +24452,6 @@
   "fbeef3b406bf39c9": "Medien nicht verfügbar",
   "fbf55f7b88a7ed01": "Mathe-Darstellung auf Standard zurücksetzen",
   "fbf7274fe7a1fbfe": "T3 Code startet das WSL-Backend mit der neuen Distribution neu. Sitzungen, die noch in der aktuellen Distribution laufen, werden unterbrochen.",
-  "fbfb2b1af2cd2b8f": ["Worst Era (Era ", ["_gt_1"], " · ", ["_gt_2"], ")"],
   "fc03a0237e29235f": "Mit dieser Umgebung koppeln",
   "fc03ea4f0b8998b7": "Wie /side",
   "fc05a3512bf05489": "Wird geprüft…",
@@ -24480,6 +24529,13 @@
   "fcb59aa57586e96b": "Stack rebasen",
   "fcb5f3c4d4753326": "Über diese Verbindung lassen sich keine Befehle genehmigen. Verwende einen Client, der das Terminal verwenden darf.",
   "fcbca8397c224c3f": "Workflow-Fortschritt",
+  "b3e720e390720b41": "Assistant mode: Updating…",
+  "b25db503c732be15": "Assistant mode: On (read-only)",
+  "81a78a261212a216": "Assistant mode: Off (read-only)",
+  "605a298d9775ebcd": ["Assistant mode: On (", ["model"], "). Click to disable."],
+  "d8dee2e6c4cb89e0": "Assistant mode: On. Delegates substantive checks to Assistant.",
+  "63d6873a86c5cfe7": ["Assistant mode: Off (", ["model"], "). Click to enable."],
+  "3ccb5d8c6374c4d5": "Assistant mode: Off. Works directly unless delegation is requested.",
   "fcc3128b08de70fe": "Projekt auswählen",
   "fcc675dbe55a5611": "Autor",
   "fccf8a01b9edab46": "Die Standards unterscheiden sich. Wähle eine Umgebung oder ein gemeinsames Modell, um den Aufwand zu bearbeiten.",

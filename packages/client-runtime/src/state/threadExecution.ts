@@ -473,9 +473,10 @@ export function deriveResumableRunId(
       runtime?.lastErrorClass === failure?.class &&
       supportsManualFailureRetry(failure));
   if (!resumable) return null;
-  // Provider errors can continue through a fresh history handoff even after delivery.
+  // After delivery, only interrupted runs need native resume. Failed manual retries can
+  // continue through a fresh history handoff or retry prompt on any provider.
   if (
-    failure?.class !== "provider_error" &&
+    run?.status === "interrupted" &&
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
     unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
   ) {

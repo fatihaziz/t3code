@@ -101,8 +101,10 @@ import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
+  continuationSourceRunId,
   MANUAL_RETRY_PROMPT,
-  unsentManualContinuationSource,
+  rootContinuationRun,
+  unsentContinuationSource,
 } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -1164,8 +1166,10 @@ export const layer: Layer.Layer<
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
+      const isContinuationAttempt =
+        continuationSourceRunId(run) !== undefined && attempt.reason !== "steering_restart";
+      const resumeSource = isContinuationAttempt
+        ? unsentContinuationSource(run, projection)
         : undefined;
       const unsentResumeMessage =
         resumeSource !== undefined
@@ -1180,11 +1184,39 @@ export const layer: Layer.Layer<
           (source) => source.id === run.manualContinuationOfRunId && source.status === "failed",
         );
       const nativeResume = manualResume && unsentResumeMessage === undefined && !retryFailure;
+      const continuationRoot = isContinuationAttempt
+        ? rootContinuationRun(run, projection.runs)
+        : undefined;
+      const continuationRootMessage =
+        continuationRoot !== undefined && continuationRoot.id !== run.id
+          ? projection.messages.find((source) => source.id === continuationRoot.userMessageId)
+          : undefined;
+      const delegatedParentRun =
+        continuationRootMessage?.delegatedCompletion?.parentRunId !== undefined
+          ? projection.runs.find(
+              (candidate) =>
+                candidate.id === continuationRootMessage.delegatedCompletion?.parentRunId,
+            )
+          : undefined;
+      const delegatedOriginMessage =
+        delegatedParentRun !== undefined
+          ? projection.messages.find(
+              (source) =>
+                source.id ===
+                rootContinuationRun(delegatedParentRun, projection.runs).userMessageId,
+            )
+          : undefined;
       const sourceMessage = retryFailure
         ? { ...message, text: MANUAL_RETRY_PROMPT }
         : (unsentResumeMessage ?? message);
-      const providerMessage = sourceMessage.context?.team
-        ? { ...sourceMessage, text: teamPrompt(sourceMessage.text, sourceMessage.context.team) }
+      // Preserve Swarm/Compare team directives across automatic and manual retries/handoffs.
+      const effectiveTeam = nativeResume
+        ? undefined
+        : (sourceMessage.context?.team ??
+          continuationRootMessage?.context?.team ??
+          delegatedOriginMessage?.context?.team);
+      const providerMessage = effectiveTeam
+        ? { ...sourceMessage, text: teamPrompt(sourceMessage.text, effectiveTeam) }
         : sourceMessage;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
@@ -1193,6 +1225,8 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
+          readonly class?: "provider_error" | "permission_error" | "validation_error";
+          readonly retryable?: boolean | null;
         }) {
           yield* writeBeforeStart({
             run,
@@ -1210,8 +1244,9 @@ export const layer: Layer.Layer<
               failure: makeProviderFailure({
                 cause: failed.error,
                 message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
+                class: failed.class ?? "provider_error",
                 code: failed.code,
+                ...(failed.retryable === undefined ? {} : { retryable: failed.retryable }),
               }),
             },
           });
@@ -1398,6 +1433,7 @@ export const layer: Layer.Layer<
           signal: "worktree-recreate-failure",
           title: "Couldn't recreate thread workspace",
           error: recreateResult.failure,
+          retryable: false,
           ...(stillMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: missingWorkspaceMessage(worktreePath) }
             : { message: recreateResult.failure.message }),
@@ -1451,6 +1487,7 @@ export const layer: Layer.Layer<
                 title: "Couldn't set up restored workspace",
                 error: setupResult.failure,
                 message: setupResult.failure.message,
+                retryable: false,
               });
               return false;
             }
@@ -1501,6 +1538,8 @@ export const layer: Layer.Layer<
           title: "Thread mode is above the policy limit",
           error,
           message: error.message,
+          class: "permission_error",
+          retryable: false,
         });
         return;
       }
@@ -1626,8 +1665,13 @@ export const layer: Layer.Layer<
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: failure,
+          ...(requiresSignIn ? { class: "permission_error" as const, retryable: false } : {}),
           ...(workspaceMissing
-            ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
+            ? {
+                code: WORKSPACE_MISSING_ERROR_CODE,
+                message: failure.message,
+                retryable: false,
+              }
             : {}),
         });
         return;
@@ -3003,6 +3047,7 @@ export const layer: Layer.Layer<
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
+          retryable: false,
           error: new ProviderAdapter.ProviderResumeUnsupportedError({
             driver: session.driver,
             providerThreadId: providerThread.id,

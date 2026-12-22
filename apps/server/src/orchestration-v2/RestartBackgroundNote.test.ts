@@ -6,6 +6,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -16,10 +17,15 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  automaticFailureRetryDelayMs,
   cancelledTurnItemWork,
+  continuationStartRetryDelayMs,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
+  isAutomaticFailureRetrySource,
+  isLeadFailureRetrySource,
   isRestartNoteContinuation,
+  leadFailureRetryDelayMs,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
@@ -503,5 +509,235 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
       turnItems: [errorItem(mixedAttempt2.id, "provider_error")],
     }),
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
+  );
+});
+
+it("auto-retries delivered Swarm Lead wake-ups on retryable failures without colliding with undelivered wakes", () => {
+  const rootNodeId = NodeId.make("node:root");
+  const now = DateTime.makeUnsafe("2026-12-21T12:00:00.000Z");
+  const leadRoot = run(1, claudeThread, {
+    rootNodeId,
+    status: "completed",
+    requestedAt: now,
+    completedAt: now,
+  });
+  const wakeupFailed = run(2, claudeThread, {
+    rootNodeId,
+    status: "failed",
+    requestedAt: now,
+    completedAt: now,
+  });
+  const swarmMessage = {
+    id: leadRoot.userMessageId,
+    text: "Coordinate the release",
+    context: {
+      version: 1 as const,
+      records: [],
+      team: {
+        mode: "swarm" as const,
+        kind: "code" as const,
+        autoSize: true,
+        pool: [],
+        skills: [],
+        sources: [],
+        evaluation: "lead" as const,
+        synthesis: true,
+        helpers: [],
+      },
+    },
+  };
+  const wakeupMessage = {
+    id: wakeupFailed.userMessageId,
+    text: "Helper finished",
+    delegatedCompletion: {
+      parentRunId: leadRoot.id,
+      generation: 1,
+      taskIds: [NodeId.make("task:a")],
+    },
+  };
+  const retryableError: Extract<OrchestrationV2TurnItem, { readonly type: "error" }> = {
+    id: TurnItemId.make("item:error:wakeup"),
+    threadId: "thread:1" as never,
+    runId: wakeupFailed.id,
+    nodeId: rootNodeId,
+    providerThreadId: claudeThread,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "failed",
+    title: "Provider error",
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "error",
+    failure: {
+      class: "provider_error",
+      message: "The provider process exited with code 1073807364.",
+      code: null,
+      retryable: null,
+    },
+  };
+
+  // Undelivered wake-up stays owned by delegatedDeliveryStartRetry, not lead_retry.
+  assert.isFalse(
+    isLeadFailureRetrySource(
+      wakeupFailed,
+      {
+        runs: [leadRoot, wakeupFailed],
+        providerTurns: [],
+        turnItems: [retryableError],
+        messages: [swarmMessage, wakeupMessage],
+      },
+      wakeupMessage,
+      swarmMessage,
+    ),
+  );
+
+  // Delivered wake-up that crashed mid-turn auto-retries immediately (0ms).
+  assert.equal(
+    leadFailureRetryDelayMs(
+      wakeupFailed,
+      {
+        runs: [leadRoot, wakeupFailed],
+        providerTurns: [{ runAttemptId: wakeupFailed.activeAttemptId }],
+        turnItems: [retryableError],
+        messages: [swarmMessage, wakeupMessage],
+      },
+      wakeupMessage,
+      swarmMessage,
+    ),
+    0,
+  );
+});
+
+it("auto-retries regular non-swarm runs, excludes forum threads, and enforces outage backoff and mixed-link caps", () => {
+  const now = DateTime.makeUnsafe("2026-12-22T12:00:00.000Z");
+  const plainMessage = {
+    id: MessageId.make("msg-plain"),
+    text: "Fix the failing parser test",
+  };
+  const plainRun: OrchestrationV2Run = {
+    ...run(1, claudeThread, {
+      rootNodeId: NodeId.make("node:plain"),
+      status: "failed",
+      requestedAt: now,
+      completedAt: now,
+    }),
+    id: RunId.make("run-plain"),
+    threadId: ThreadId.make("thread-plain"),
+    userMessageId: plainMessage.id,
+  };
+  const forumRun = {
+    ...plainRun,
+    id: RunId.make("run-forum"),
+    threadId: ThreadId.make("forum:abc"),
+  };
+  const outageError: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("err-outage"),
+    threadId: plainRun.threadId,
+    runId: plainRun.id,
+    nodeId: plainRun.rootNodeId,
+    providerThreadId: claudeThread,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "failed",
+    title: "Provider error",
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "error",
+    failure: {
+      class: "transport_error",
+      message: "getaddrinfo ENOTFOUND api.example.test",
+      code: "ENOTFOUND",
+      retryable: true,
+    },
+  };
+  const permanentError: OrchestrationV2TurnItem = {
+    ...outageError,
+    id: TurnItemId.make("err-perm"),
+    failure: {
+      class: "provider_error",
+      message: "HTTP 413 Payload Too Large",
+      code: "413",
+      retryable: false,
+    },
+  };
+
+  assert.isTrue(
+    isAutomaticFailureRetrySource(
+      plainRun,
+      { runs: [plainRun], turnItems: [outageError], messages: [plainMessage] },
+      plainMessage,
+    ),
+  );
+  assert.equal(
+    automaticFailureRetryDelayMs(
+      plainRun,
+      { runs: [plainRun], turnItems: [outageError], messages: [plainMessage] },
+      plainMessage,
+    ),
+    3_000,
+  );
+  assert.isFalse(
+    isAutomaticFailureRetrySource(
+      forumRun,
+      {
+        runs: [forumRun],
+        turnItems: [{ ...outageError, runId: forumRun.id, threadId: forumRun.threadId }],
+        messages: [plainMessage],
+      },
+      plainMessage,
+    ),
+  );
+
+  // Mixed restart/manual hops still hit the 3-retry cap in the 5-minute window.
+  const r1 = { ...plainRun, id: RunId.make("r1"), requestedAt: now, completedAt: now };
+  const r2 = {
+    ...r1,
+    id: RunId.make("r2"),
+    ordinal: 2,
+    restartContinuationOfRunId: r1.id,
+  };
+  const r3 = {
+    ...r1,
+    id: RunId.make("r3"),
+    ordinal: 3,
+    manualContinuationOfRunId: r2.id,
+  };
+  const r4 = {
+    ...r1,
+    id: RunId.make("r4"),
+    ordinal: 4,
+    restartContinuationOfRunId: r3.id,
+  };
+  const r5 = {
+    ...r1,
+    id: RunId.make("r5"),
+    ordinal: 5,
+    restartContinuationOfRunId: r4.id,
+  };
+  assert.isUndefined(
+    automaticFailureRetryDelayMs(
+      r5,
+      {
+        runs: [r1, r2, r3, r4, r5],
+        turnItems: [{ ...outageError, runId: r5.id }],
+        messages: [plainMessage],
+      },
+      plainMessage,
+    ),
+  );
+
+  // continuationStartRetryDelayMs also excludes explicit retryable: false errors.
+  assert.isUndefined(
+    continuationStartRetryDelayMs(r2, {
+      runs: [r1, r2],
+      providerTurns: [],
+      turnItems: [{ ...permanentError, runId: r2.id }],
+    }),
   );
 });

@@ -13,7 +13,7 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
@@ -37,6 +37,8 @@ type RecoveryProps = {
   resetPassed?: boolean;
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  onRetry?: (() => void) | undefined;
+  retryDisabled?: boolean | undefined;
 };
 
 function parseEpochMs(isoDate: string | null): number | null {
@@ -100,6 +102,19 @@ function usageLimitRecoveryBannerItem(
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
+  const retryAction = props.onRetry ? (
+    <Button size="xs" variant="outline" disabled={props.retryDisabled} onClick={props.onRetry}>
+      <RotateCcwIcon aria-hidden="true" />
+      <T>Retry</T>
+    </Button>
+  ) : null;
+  const actionItems =
+    retryAction === null && recoveryActions === null ? null : (
+      <>
+        {retryAction}
+        {recoveryActions}
+      </>
+    );
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt
@@ -121,7 +136,7 @@ function usageLimitRecoveryBannerItem(
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
       description: resetDescription,
-      actions: recoveryActions,
+      actions: actionItems,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -138,7 +153,7 @@ function usageLimitRecoveryBannerItem(
       : resetDescription,
     actions: (
       <>
-        {recoveryActions}
+        {actionItems}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
             <T>Copy request for admin</T>

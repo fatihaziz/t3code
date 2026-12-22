@@ -22,14 +22,29 @@ export interface TimelineMinimapItem {
   readonly rowIndex: number;
   readonly userText: string | null;
   readonly assistantText: string | null;
+  readonly collapsedTaskId?: string | undefined;
 }
 
 export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): TimelineMinimapItem[] {
+  const hasTaskHeaders = rows.some((row) => row.kind === "task-header");
   const items: TimelineMinimapItem[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
+    if (hasTaskHeaders) {
+      if (row?.kind !== "task-header") continue;
+      items.push({
+        id: row.id,
+        rowIndex: index,
+        userText: row.promptText,
+        assistantText: row.expanded
+          ? resolveFinalAssistantTextForTurn(rows, index, true)
+          : row.assistantPreview,
+        ...(row.expanded ? {} : { collapsedTaskId: row.taskId }),
+      });
+      continue;
+    }
     if (row?.kind !== "message" || row.message.role !== "user") {
       continue;
     }
@@ -46,15 +61,19 @@ export function deriveTimelineMinimapItems(
 
 function resolveFinalAssistantTextForTurn(
   rows: ReadonlyArray<MessagesTimelineRow>,
-  userRowIndex: number,
+  startIndex: number,
+  stopAtTaskHeader = false,
 ) {
   let finalAssistantText: string | null = null;
-  for (let index = userRowIndex + 1; index < rows.length; index += 1) {
+  for (let index = startIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
+    if (stopAtTaskHeader && row?.kind === "task-header") {
+      break;
+    }
     if (row?.kind !== "message") {
       continue;
     }
-    if (row.message.role === "user") {
+    if (!stopAtTaskHeader && row.message.role === "user") {
       break;
     }
     if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
@@ -203,7 +222,7 @@ function markdownMinimapPreview(
 }
 
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
-function userMessagePreview(text: string) {
+export function userMessagePreview(text: string) {
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {

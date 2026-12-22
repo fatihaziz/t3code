@@ -1,5 +1,7 @@
 # T3 Code
 
+> **Fork override:** Load `skill://t3-patching` and `D:/__CODING/personal/__my-vault/.fatih-agentic/t3code/T3-MODS.md` before modifying, testing, or releasing this fork. Skip `apps/mobile`, `apps/mobile-nitro`, and mobile/narrow web views (keep `packages/contracts` and `packages/shared` backward-compatible). English only: never hand-translate or run `gt translate` for non-English locales.
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.

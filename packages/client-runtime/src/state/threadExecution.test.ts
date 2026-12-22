@@ -266,6 +266,23 @@ describe("thread execution presentation", () => {
       lastErrorClass: "usage_limit",
     });
     expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    // A provider without native resume can still retry a delivered failure through a fresh handoff.
+    const withoutNativeResume = {
+      ...projection,
+      providerSessions: [
+        {
+          id: ProviderSessionId.make("limited-acp-session"),
+          providerInstanceId: failed.providerInstanceId,
+          capabilities: {
+            turns: { supportsNativeResume: false },
+            sessions: { supportsProviderSwitchingViaHandoff: true },
+          },
+        },
+      ],
+    } as unknown as typeof v2Projection;
+    expect(
+      deriveResumableRunId(withoutNativeResume, deriveThreadRuntime(withoutNativeResume)),
+    ).toBe(failed.id);
     const cancelledQueued = {
       ...run("cancelled-queued", 3, "cancelled"),
       startedAt: null,

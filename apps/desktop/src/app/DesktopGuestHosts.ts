@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The connector's Node stdin handle is the lifetime lease shared with the Rust child.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type * as NodeStream from "node:stream";
 import * as NodeUtil from "node:util";
@@ -107,6 +108,9 @@ export const layer = Layer.effect(
     const supported = environment.isPackaged && environment.platform === "win32";
     let backend: Backend | undefined;
     let saved = empty;
+    let cachedExecutable: Option.Option<string> = Option.none();
+    let retryDelayMs = 15_000;
+    const MAX_RETRY_DELAY_MS = 120_000;
     type Lease = {
       child: NodeChildProcess.ChildProcessByStdio<NodeStream.Writable, NodeStream.Readable, null>;
       ready: boolean;
@@ -171,6 +175,7 @@ export const layer = Layer.effect(
           child.on("error", () => undefined);
           void closed.then(() => {
             if (leases.get(host.hostname) === lease) leases.delete(host.hostname);
+            if (!lease.ready) cachedExecutable = Option.none();
             if (backend === target) failed.add(host.hostname);
           });
           return;
@@ -206,15 +211,26 @@ export const layer = Layer.effect(
           // Provision only after the relay client is usable. Both its version and release checksum are verified by the installer.
           const limits = (yield* policy.read.pipe(Effect.orElseSucceed(() => undefined)))?.document
             .limits;
-          const requireClient =
-            limits?.connect === false
+          const resolveClient = Effect.fnUntraced(function* (forceVerify: boolean) {
+            if (!forceVerify && Option.isSome(cachedExecutable)) {
+              if (NodeFS.existsSync(cachedExecutable.value)) {
+                return Option.some({ executablePath: cachedExecutable.value });
+              }
+              cachedExecutable = Option.none();
+            }
+            const resolved = yield* limits?.connect === false
               ? relay.resolve.pipe(
                   Effect.map((client) =>
                     client.status === "available" ? Option.some(client) : Option.none(),
                   ),
                 )
               : relay.install.pipe(Effect.option);
-          const client = input ? yield* requireClient : Option.none();
+            if (Option.isSome(resolved)) {
+              cachedExecutable = Option.some(resolved.value.executablePath);
+            }
+            return resolved;
+          });
+          const client = input ? yield* resolveClient(true) : Option.none();
           if (input && Option.isNone(client))
             return unavailable("Could not install the Cloudflare tunnel client.");
           if (backend !== target) return unavailable("The local Windows backend changed.");
@@ -222,10 +238,14 @@ export const layer = Layer.effect(
           if (result.errorCode) return withState(result);
           saved = result;
           const pending = result.hosts.filter((host) => !leases.has(host.hostname));
-          if (!pending.length || backend !== target) return withState(result);
-          const executable = Option.isSome(client) ? client : yield* requireClient;
+          if (!pending.length || backend !== target) {
+            retryDelayMs = 15_000;
+            return withState(result);
+          }
+          const executable = Option.isSome(client) ? client : yield* resolveClient(false);
           if (Option.isNone(executable))
             return unavailable("Could not install the Cloudflare tunnel client.");
+          if (input) retryDelayMs = 15_000;
           yield* Effect.forEach(
             pending,
             (host) => {
@@ -246,9 +266,14 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             yield* refresh();
             for (;;) {
-              yield* Effect.sleep("15 seconds");
+              yield* Effect.sleep(`${retryDelayMs} millis`);
               if (backend !== target) return;
-              if (saved.hosts.some((host) => !leases.has(host.hostname))) yield* refresh();
+              if (saved.hosts.some((host) => !leases.has(host.hostname))) {
+                yield* refresh();
+                retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS);
+              } else {
+                retryDelayMs = 15_000;
+              }
             }
           }),
           scope,

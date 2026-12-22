@@ -53,7 +53,8 @@ import {
 } from "./ThreadDetailsWorkflow.logic";
 
 export interface ThreadWorkflowStatusBarProps {
-  readonly onAssistantModeChange?: (mode: ThreadWorkflowAssistantMode) => void;
+  readonly onAssistantModeChange?: ((mode: ThreadWorkflowAssistantMode) => void) | undefined;
+  readonly assistantModePending?: boolean | undefined;
   readonly action?: ReactNode;
   readonly trailingDock?: ReactNode;
   readonly workflowState?: ThreadWorkflowState | null;
@@ -355,14 +356,107 @@ function WorkflowProgressRail({
   );
 }
 
+function AssistantModeToggleButton({
+  assistantMode,
+  onChange,
+  pending = false,
+  tooltipSide,
+  compact = false,
+}: {
+  readonly assistantMode: ThreadWorkflowSummary["assistantMode"];
+  readonly onChange?: ((mode: ThreadWorkflowAssistantMode) => void) | undefined;
+  readonly pending?: boolean | undefined;
+  readonly tooltipSide: "left" | "top";
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const enabled = assistantMode?.enabled === true;
+  const disabled = !onChange || pending;
+  const workerModel = assistantMode?.workerModel?.trim() || null;
+  const tooltip = pending
+    ? gt`Assistant mode: Updating…`
+    : !onChange
+      ? enabled
+        ? gt`Assistant mode: On (read-only)`
+        : gt`Assistant mode: Off (read-only)`
+      : enabled
+        ? workerModel
+          ? gt`Assistant mode: On (${{ model: workerModel }}). Click to disable.`
+          : gt`Assistant mode: On. Delegates substantive checks to Assistant.`
+        : workerModel
+          ? gt`Assistant mode: Off (${{ model: workerModel }}). Click to enable.`
+          : gt`Assistant mode: Off. Works directly unless delegation is requested.`;
+
+  return (
+    <SharedTooltipTrigger
+      label={tooltip}
+      side={tooltipSide}
+      render={
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={gt`Assistant mode`}
+          aria-busy={pending || undefined}
+          disabled={disabled}
+          data-workflow-assistant-mode={enabled ? "on" : "off"}
+          data-workflow-assistant-mode-pending={pending ? "true" : undefined}
+          onClick={() => {
+            if (!onChange || pending) return;
+            onChange({ ...assistantMode, enabled: !enabled });
+          }}
+          className={cn(
+            "inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-sm border px-1 text-xs font-medium leading-none whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 sm:h-4.5 sm:px-1.5 sm:text-3xs",
+            enabled
+              ? "border-primary/30 bg-secondary text-foreground hover:bg-secondary/85"
+              : "border-border/70 bg-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+          )}
+        />
+      }
+    >
+      {pending ? (
+        <Loader2Icon aria-hidden className="size-3 shrink-0 animate-spin text-muted-foreground" />
+      ) : (
+        <UsersIcon
+          aria-hidden
+          className={cn("size-3 shrink-0", enabled ? "text-primary" : "text-muted-foreground")}
+        />
+      )}
+      <span className={compact ? "hidden sm:inline" : undefined}>{gt`Assistant`}</span>
+      <span
+        aria-hidden
+        className={cn(
+          "inline-flex h-3 w-5 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150",
+          enabled
+            ? "border-primary/40 bg-primary"
+            : "border-border/80 bg-muted-foreground/25 dark:bg-muted-foreground/30",
+        )}
+      >
+        <span
+          className={cn(
+            "size-2 rounded-full shadow-xs transition-transform duration-150",
+            enabled
+              ? "translate-x-2 bg-primary-foreground"
+              : "translate-x-0 bg-background dark:bg-foreground/85",
+          )}
+        />
+      </span>
+    </SharedTooltipTrigger>
+  );
+}
+
 function WorkflowStatusBadges({
   workflow,
   tooltipSide,
   inlineRail = false,
+  onAssistantModeChange,
+  assistantModePending = false,
 }: {
   readonly workflow: WorkflowDisplayState;
   readonly tooltipSide: "left" | "top";
   readonly inlineRail?: boolean;
+  readonly onAssistantModeChange?: ThreadWorkflowStatusBarProps["onAssistantModeChange"];
+  readonly assistantModePending?: boolean | undefined;
 }) {
   const gt = useGT();
   const { badgeVariant, Icon: StageIcon } = STAGE_META[workflow.stage];
@@ -380,19 +474,28 @@ function WorkflowStatusBadges({
 
       {inlineRail ? <WorkflowProgressRail steps={workflow.steps} inline /> : null}
 
-      <Badge
-        variant={workflow.auto ? "secondary" : "outline"}
-        size="sm"
-        data-workflow-auto-badge={workflow.auto ? "on" : "off"}
-        className={inlineRail ? "hidden shrink-0 sm:inline-flex" : undefined}
-      >
-        {workflow.auto ? (
-          <ZapIcon aria-hidden className="size-3 shrink-0 text-primary" />
-        ) : (
-          <PauseCircleIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        )}
-        <span>{workflow.auto ? gt`Auto on` : gt`Auto off`}</span>
-      </Badge>
+      {inlineRail ? (
+        <AssistantModeToggleButton
+          assistantMode={workflow.assistantMode}
+          onChange={onAssistantModeChange}
+          pending={assistantModePending}
+          tooltipSide={tooltipSide}
+          compact
+        />
+      ) : (
+        <Badge
+          variant={workflow.auto ? "secondary" : "outline"}
+          size="sm"
+          data-workflow-auto-badge={workflow.auto ? "on" : "off"}
+        >
+          {workflow.auto ? (
+            <ZapIcon aria-hidden className="size-3 shrink-0 text-primary" />
+          ) : (
+            <PauseCircleIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+          )}
+          <span>{workflow.auto ? gt`Auto on` : gt`Auto off`}</span>
+        </Badge>
+      )}
 
       <SharedTooltipTrigger
         render={<span tabIndex={0} className="inline-flex min-w-0 items-center" />}
@@ -406,7 +509,16 @@ function WorkflowStatusBadges({
           data-workflow-display-round={workflow.displayRound}
         >
           <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
-          <span className="tabular-nums">{gt`Round ${{ round: workflow.displayRound }}`}</span>
+          <span className="tabular-nums">
+            {inlineRail ? (
+              <>
+                <span className="sr-only sm:not-sr-only">{gt`Round`} </span>
+                {workflow.displayRound}
+              </>
+            ) : (
+              gt`Round ${{ round: workflow.displayRound }}`
+            )}
+          </span>
         </Badge>
       </SharedTooltipTrigger>
     </>
@@ -711,8 +823,12 @@ function WorkflowDetailsBody({
   savings,
   locale,
   onAssistantModeChange,
+  assistantModePending = false,
+  showAssistantModeToggle = true,
 }: {
   readonly onAssistantModeChange: ThreadWorkflowStatusBarProps["onAssistantModeChange"];
+  readonly assistantModePending?: boolean | undefined;
+  readonly showAssistantModeToggle?: boolean;
   readonly workflow: WorkflowDisplayState;
   readonly savings: TokenSaverDisplayState;
   readonly locale: string | undefined;
@@ -725,7 +841,7 @@ function WorkflowDetailsBody({
 
   return (
     <>
-      {onAssistantModeChange ? (
+      {showAssistantModeToggle && onAssistantModeChange ? (
         <label className="flex min-w-0 items-center gap-1.5 text-2xs">
           <UsersIcon aria-hidden className="size-3 shrink-0" />
           <span>{gt`Assistant mode`}</span>
@@ -735,7 +851,8 @@ function WorkflowDetailsBody({
           <Switch
             size="sm"
             aria-label={gt`Assistant mode`}
-            checked={workflow.assistantMode?.enabled ?? true}
+            disabled={assistantModePending}
+            checked={workflow.assistantMode?.enabled ?? false}
             onCheckedChange={(enabled) =>
               onAssistantModeChange({ ...workflow.assistantMode, enabled })
             }
@@ -876,6 +993,7 @@ export function ThreadDetailsWorkflow({ compact, ...baseProps }: ThreadDetailsWo
               savings={savings}
               locale={locale}
               onAssistantModeChange={baseProps.onAssistantModeChange}
+              assistantModePending={baseProps.assistantModePending}
             />
           </div>
         ) : null}
@@ -895,17 +1013,26 @@ export const ThreadWorkflowStatusBar = memo(function ThreadWorkflowStatusBar(
       <div
         data-thread-workflow-status-bar
         data-workflow-state="uninitialized"
-        className="pointer-events-auto flex h-7 min-h-7 w-full min-w-0 flex-nowrap items-center justify-between gap-1.5 border-t border-border/45 px-2.5 text-2xs text-muted-foreground"
+        className="pointer-events-auto flex h-7 min-h-7 w-full min-w-0 flex-nowrap items-center justify-between gap-1 border-t border-border/45 px-2 text-2xs text-muted-foreground sm:gap-1.5 sm:px-2.5"
       >
-        <span className="inline-flex min-w-0 items-center gap-1.5">
-          <CircleDashedIcon aria-hidden className="size-3 shrink-0 opacity-75" />
-          <span className="shrink-0 font-medium text-foreground/75">{gt`Workflow`}</span>
-          <span aria-hidden className="hidden sm:inline">
-            ·
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden sm:gap-1.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <CircleDashedIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+            <span className="shrink-0 font-medium text-foreground/75">{gt`Workflow`}</span>
+            <span aria-hidden className="hidden sm:inline">
+              ·
+            </span>
+            <span className="hidden truncate sm:inline">{gt`Starts on first phase`}</span>
           </span>
-          <span className="hidden truncate sm:inline">{gt`Starts on first phase`}</span>
-        </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+          <AssistantModeToggleButton
+            assistantMode={undefined}
+            onChange={props.onAssistantModeChange}
+            pending={props.assistantModePending}
+            tooltipSide="top"
+            compact
+          />
+        </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <TokenSaverPill display={savings} locale={locale} compactBar />
           {props.trailingDock}
           {props.action}
@@ -940,18 +1067,26 @@ export const ThreadWorkflowStatusBar = memo(function ThreadWorkflowStatusBar(
             savings={savings}
             locale={locale}
             onAssistantModeChange={props.onAssistantModeChange}
+            assistantModePending={props.assistantModePending}
+            showAssistantModeToggle={false}
           />
         </div>
       ) : null}
 
-      <div className="flex h-7 min-h-7 w-full min-w-0 flex-nowrap items-center justify-between gap-1.5 px-2.5 text-2xs">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <WorkflowStatusBadges workflow={workflow} tooltipSide="top" inlineRail />
+      <div className="flex h-7 min-h-7 w-full min-w-0 flex-nowrap items-center justify-between gap-1 px-2 text-2xs sm:gap-1.5 sm:px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden sm:gap-1.5">
+          <WorkflowStatusBadges
+            workflow={workflow}
+            tooltipSide="top"
+            inlineRail
+            onAssistantModeChange={props.onAssistantModeChange}
+            assistantModePending={props.assistantModePending}
+          />
           {workflow.currentTask ? <WorkflowCurrentTask task={workflow.currentTask} inline /> : null}
           <WorkflowWorkerCounts counts={workflow.workerCounts} inline />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <TokenSaverPill display={savings} locale={locale} compactBar />
           {props.trailingDock}
           {props.action}

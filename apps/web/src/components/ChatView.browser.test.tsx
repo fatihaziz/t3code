@@ -9,6 +9,7 @@ import {
   PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -1243,6 +1244,14 @@ it("shows only observed activity under its Swarm request and opens that run in H
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
+  // Expand the earlier completed task folded by the task accordion so both Swarm cards are visible.
+  await expect.element(page.getByText("No helper tasks recorded for this turn.")).toBeVisible();
+  const collapsedTaskToggle = document.querySelector<HTMLButtonElement>(
+    'button[data-task-accordion-id][aria-expanded="false"]',
+  );
+  if (collapsedTaskToggle) {
+    await page.elementLocator(collapsedTaskToggle).click();
+  }
   await expect.element(page.getByText("No helper tasks recorded for this turn.")).toHaveLength(2);
   const agent = {
     id: NodeId.make("observed-worker"),
@@ -1285,6 +1294,128 @@ it("shows only observed activity under its Swarm request and opens that run in H
   );
   await expect.element(page.getByText("1 Failed", { exact: true })).toBeVisible();
   expect(rows[1]!.scrollWidth).toBeLessThanOrEqual(rows[1]!.clientWidth);
+});
+
+it("recovers Swarm Lead status and tracks helpers spawned by a retried continuation run", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const thread = threadWithHistory("swarm-lead-recovery", 1);
+  const failedLead = { ...thread.runs[0]!, status: "failed" as const };
+  const retriedLead = {
+    ...thread.runs[0]!,
+    id: RunId.make("run-lead-retry"),
+    ordinal: failedLead.ordinal + 1,
+    status: "running" as const,
+    completedAt: null,
+    restartContinuationOfRunId: failedLead.id,
+  };
+  const team = {
+    mode: "swarm",
+    autoSize: true,
+    helpers: [],
+    kind: "code",
+    pool: [],
+    skills: [],
+    sources: [],
+    evaluation: "lead",
+    synthesis: true,
+  } as const;
+  using _environment = installFakeEnvironment(
+    [
+      {
+        ...thread,
+        runs: [failedLead],
+        items: thread.items.map((item) =>
+          item.type === "user_message"
+            ? { ...item, context: { version: 1 as const, records: [], team } }
+            : item,
+        ),
+      },
+    ],
+    { acceptCommands: true },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Lead: Failed")).toBeVisible();
+
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: retriedLead }));
+  await expect.element(page.getByText("Lead: Running")).toBeVisible();
+  await expect.element(page.getByText("Lead: Failed")).not.toBeInTheDocument();
+
+  const helperAgent = {
+    id: NodeId.make("retry-helper"),
+    threadId: thread.id,
+    runId: retriedLead.id,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned" as const,
+    createdBy: "agent" as const,
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: retriedLead.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make("retry-helper-thread"),
+    nativeTaskRef: null,
+    prompt: "",
+    title: "Verify migration",
+    model: null,
+    status: "running" as const,
+    result: null,
+    startedAt: retriedLead.requestedAt,
+    completedAt: null,
+    updatedAt: retriedLead.requestedAt,
+  };
+  await act(() => emitThreadEvent(thread.id, { type: "subagent.updated", payload: helperAgent }));
+  await expect.element(page.getByText("1 Running", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Verify migration", { exact: true })).toBeVisible();
+
+  // Rolled-back retry runs and their helpers must not leak into the Swarm card or Hive.
+  const rolledBackLead = {
+    ...retriedLead,
+    id: RunId.make("run-lead-rolled-back"),
+    ordinal: retriedLead.ordinal + 1,
+    status: "rolled_back" as const,
+    restartContinuationOfRunId: retriedLead.id,
+  };
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: rolledBackLead }));
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "subagent.updated",
+      payload: {
+        ...helperAgent,
+        id: NodeId.make("rolled-back-helper"),
+        runId: rolledBackLead.id,
+        childThreadId: ThreadId.make("rolled-back-helper-thread"),
+        title: "Stale rolled-back helper",
+      },
+    }),
+  );
+
+  // Completing the retried Lead transitions the card out of Running to Done and Hive shows its helper.
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...retriedLead, status: "completed", completedAt: retriedLead.requestedAt },
+    }),
+  );
+  await expect.element(page.getByText("Lead: Done")).toBeVisible();
+  await expect.element(page.getByText("1 Running", { exact: true })).toBeVisible();
+
+  const swarmCard = document.querySelector("[data-swarm-request]");
+  expect(swarmCard).not.toBeNull();
+  await page.elementLocator(swarmCard!).getByRole("button", { name: "Hive" }).click();
+  const hive = page.getByRole("dialog", { name: "Swarm" });
+  await expect.element(hive.getByText("Verify migration", { exact: true })).toBeVisible();
+  await expect.element(hive.getByText("Stale rolled-back helper")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
 });
 
 it("allows toggling Swarm Auto off and keeps it on across Enter when enabled", async () => {
@@ -1907,6 +2038,188 @@ async function switchComposerToAntigravity() {
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByText("Context handoff pending")).toBeVisible();
 }
+
+const USAGE_LIMIT_AT = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+const USAGE_LIMIT_RESET_AT = "2099-01-01T00:00:00.000Z";
+const ANTIGRAVITY_OPUS_MODEL = "claude-opus-4-6";
+const ANTIGRAVITY_OPUS_MODEL_NAME = "Claude Opus 4.6";
+const ANTIGRAVITY_FLASH_MODEL = "gemini-3-flash";
+const ANTIGRAVITY_FLASH_MODEL_NAME = "Gemini 3 Flash";
+
+function makeAntigravityModelsProvider() {
+  const base = makeAntigravityProvider();
+  const template = base.models[0]!;
+  return {
+    ...base,
+    models: [
+      { ...template, slug: ANTIGRAVITY_OPUS_MODEL, name: ANTIGRAVITY_OPUS_MODEL_NAME },
+      { ...template, slug: ANTIGRAVITY_FLASH_MODEL, name: ANTIGRAVITY_FLASH_MODEL_NAME },
+    ],
+  };
+}
+
+function failedUsageLimitThread(): { readonly thread: FakeThread; readonly runId: RunId } {
+  const history = threadWithHistory("usage-limit-retry", 1, {
+    instanceId: ANTIGRAVITY_INSTANCE_ID,
+    model: ANTIGRAVITY_OPUS_MODEL,
+  });
+  const rootNodeId = NodeId.make("usage-limit-root");
+  const failedRun = {
+    ...history.runs[0]!,
+    status: "failed" as const,
+    completedAt: USAGE_LIMIT_AT,
+    rootNodeId,
+  };
+  const errorItem = {
+    id: TurnItemId.make("usage-limit-error"),
+    threadId: history.id,
+    runId: failedRun.id,
+    nodeId: rootNodeId,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 2,
+    type: "error" as const,
+    status: "failed" as const,
+    title: "Usage limit reached",
+    startedAt: USAGE_LIMIT_AT,
+    completedAt: USAGE_LIMIT_AT,
+    updatedAt: USAGE_LIMIT_AT,
+    failure: {
+      class: "usage_limit" as const,
+      message:
+        "third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits.",
+      code: "usageLimitExceeded",
+      retryable: null,
+      resetAt: USAGE_LIMIT_RESET_AT,
+    },
+  };
+  const providerSession = {
+    id: ProviderSessionId.make("antigravity-session"),
+    driver: ProviderDriverKind.make("antigravity"),
+    providerInstanceId: ANTIGRAVITY_INSTANCE_ID,
+    status: "ready" as const,
+    cwd: "/workspace/render",
+    model: ANTIGRAVITY_OPUS_MODEL,
+    capabilities: {
+      sessions: {
+        supportsProviderSwitchingViaHandoff: true,
+        supportsModelSwitchInSession: true,
+      },
+      turns: { supportsNativeResume: false },
+    },
+    createdAt: USAGE_LIMIT_AT,
+    updatedAt: USAGE_LIMIT_AT,
+    lastError: null,
+  } as unknown as NonNullable<FakeThread["providerSessions"]>[number];
+  return {
+    runId: failedRun.id,
+    thread: {
+      ...history,
+      modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_OPUS_MODEL },
+      runs: [failedRun],
+      items: [...history.items, errorItem],
+      providerSessions: [providerSession],
+    },
+  };
+}
+
+it("retries a usage-limit failure with the currently selected same-provider model", async () => {
+  const { thread, runId } = failedUsageLimitThread();
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityModelsProvider()],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("Expected model picker");
+  await userEvent.click(picker);
+  await userEvent.type(page.getByPlaceholder("Search models..."), ANTIGRAVITY_FLASH_MODEL_NAME);
+  await page.getByRole("option", { name: ANTIGRAVITY_FLASH_MODEL_NAME, exact: false }).click();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "thread.model-selection.set",
+        threadId: thread.id,
+        modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_FLASH_MODEL },
+      }),
+    ),
+  );
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() =>
+    expect(sends()).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        manualContinuationOfRunId: runId,
+        modelSelection: { instanceId: ANTIGRAVITY_INSTANCE_ID, model: ANTIGRAVITY_FLASH_MODEL },
+        dispatchMode: { type: "start_immediately" },
+      }),
+    ]),
+  );
+});
+
+it("retries a usage-limit failure on a newly selected provider", async () => {
+  const { thread, runId } = failedUsageLimitThread();
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityModelsProvider()],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+
+  const picker = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!picker) throw new Error("Expected model picker");
+  await userEvent.click(picker);
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.5");
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() =>
+    expect(sends()).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        manualContinuationOfRunId: runId,
+        modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+        dispatchMode: { type: "start_immediately" },
+      }),
+    ]),
+  );
+});
 
 it.each([
   { action: "Accept" as const, formal: false },
@@ -3015,4 +3328,39 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+});
+
+it("enables the inline Assistant mode toggle on a server thread before workflow starts", async () => {
+  const thread = threadWithHistory("assistant-before-workflow", 0);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(920, 760);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const toggle = page.getByRole("switch", { name: "Assistant mode" });
+  await expect.element(toggle).toBeVisible();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(toggle).toBeEnabled();
+  await toggle.click();
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "thread.workflow-phase",
+        threadId: thread.id,
+        actorRole: "user",
+        operation: {
+          action: "set_assistant_mode",
+          assistantMode: { enabled: true },
+        },
+      }),
+    ),
+  );
 });

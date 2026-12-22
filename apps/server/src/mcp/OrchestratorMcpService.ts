@@ -81,7 +81,11 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { assistantRoute, reviewedTarget, runAssistantReview } from "./assistantReview.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  continuationSourceRunId,
+  rootContinuationRun,
+  unsentContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
@@ -3371,28 +3375,66 @@ const make = Effect.gen(function* () {
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
       }
-      // A manual resume may deliver the original, unsent message under a new run ID.
+      // A retry or continuation may run under a synthetic message without context.team; resolve
+      // both any unsent source message and the originating root run's message so Lead keeps its team.
       let messageId = parentRun.userMessageId;
-      if (parentRun.manualContinuationOfRunId !== undefined) {
+      let rootMessageId: MessageId | undefined;
+      let loadedRuns: ReadonlyArray<OrchestrationV2Run> | undefined;
+      if (continuationSourceRunId(parentRun) !== undefined) {
         const history = yield* loadThreadRecords(parent.thread.id, [
           "runs",
           "attempts",
           "providerTurns",
         ]);
+        loadedRuns = history.runs;
         const attempt = history.attempts.find(({ id }) => id === parentRun.activeAttemptId);
         if (attempt?.reason !== "steering_restart") {
-          messageId =
-            unsentManualContinuationSource(parentRun, history)?.userMessageId ?? messageId;
+          messageId = unsentContinuationSource(parentRun, history)?.userMessageId ?? messageId;
+        }
+        const rootRun = rootContinuationRun(parentRun, history.runs);
+        if (rootRun.userMessageId !== messageId) {
+          rootMessageId = rootRun.userMessageId;
         }
       }
+      const messageIds = rootMessageId === undefined ? [messageId] : [messageId, rootMessageId];
       const messages = yield* threadManagement
-        .getMessagesById(parent.thread.id, [messageId])
+        .getMessagesById(parent.thread.id, messageIds)
         .pipe(Effect.mapError(threadManagementFailure));
       const message = messages.get(messageId);
       if (message?.role !== "user") {
         return yield* failure("parent_not_active", "Cannot verify the active run's user message.");
       }
-      const team = message.context?.team;
+      const rootMessage = rootMessageId === undefined ? undefined : messages.get(rootMessageId);
+      let teamMessage = message.context?.team
+        ? message
+        : rootMessage?.context?.team
+          ? rootMessage
+          : message;
+      // Delegated-completion wake-ups (including multi-hop wake-ups and retries) keep their originating Lead team.
+      let delegatedCursor: typeof message | undefined = rootMessage ?? message;
+      const visitedOrigins = new Set<RunId>();
+      while (
+        !teamMessage.context?.team &&
+        delegatedCursor?.delegatedCompletion?.parentRunId !== undefined
+      ) {
+        loadedRuns ??= (yield* loadThreadRecords(parent.thread.id, ["runs"])).runs;
+        const delegatedParentRun = loadedRuns.find(
+          (candidate) => candidate.id === delegatedCursor?.delegatedCompletion?.parentRunId,
+        );
+        if (delegatedParentRun === undefined) break;
+        const originRun = rootContinuationRun(delegatedParentRun, loadedRuns);
+        if (visitedOrigins.has(originRun.id)) break;
+        visitedOrigins.add(originRun.id);
+        const originMessage = (yield* threadManagement
+          .getMessagesById(parent.thread.id, [originRun.userMessageId])
+          .pipe(Effect.mapError(threadManagementFailure))).get(originRun.userMessageId);
+        if (originMessage?.context?.team) {
+          teamMessage = originMessage;
+          break;
+        }
+        delegatedCursor = originMessage;
+      }
+      const team = teamMessage.context?.team;
       if (team?.mode === "forum" || parent.thread.id.startsWith("forum:")) {
         return yield* failure("invalid_request", "All Hands participants cannot delegate.");
       }
@@ -3670,17 +3712,17 @@ const make = Effect.gen(function* () {
                     team.skills.length ? `Requested skills: ${team.skills.join(", ")}` : "",
                     team.sources.length ? `Requested sources: ${team.sources.join(", ")}` : "",
                     helper?.instructions,
-                    message.text,
+                    teamMessage.text,
                   ]
                     .filter(Boolean)
                     .join("\n\n")
                     .trim()
                 : taskPrompt(input),
-              ...(compare && !message.context?.guest
+              ...(compare && !teamMessage.context?.guest
                 ? {
                     comparisonInput: {
-                      records: message.context?.records ?? [],
-                      attachments: message.attachments,
+                      records: teamMessage.context?.records ?? [],
+                      attachments: teamMessage.attachments,
                     },
                   }
                 : {}),

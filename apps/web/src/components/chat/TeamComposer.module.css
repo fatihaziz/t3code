@@ -37,8 +37,8 @@
   overflow: hidden;
   background:
     linear-gradient(135deg, var(--sheet), transparent 56%),
-    color-mix(in srgb, var(--popover) 91%, transparent);
-  backdrop-filter: blur(26px) saturate(1.25);
+    color-mix(in srgb, var(--popover) 96%, transparent);
+  backdrop-filter: var(--glass-backdrop-filter, blur(8px));
   box-shadow:
     inset 0 1px 0 #ffffff30,
     0 18px 64px #0003;

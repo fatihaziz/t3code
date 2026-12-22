@@ -5,7 +5,7 @@ import type { OrchestrationV2RunAttempt } from "@t3tools/contracts";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -82,12 +82,17 @@ import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
   BotIcon,
+  CheckCircle2Icon,
   CircleAlertIcon,
+  CircleDotIcon,
+  CircleStopIcon,
+  CornerDownRightIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
+  RotateCwIcon,
 } from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
@@ -128,6 +133,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import { findTaskIdForEntryId, type TaskAccordionRun } from "./timelineTaskAccordion";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -373,7 +379,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ProviderMentionSkill>;
-  runs: ReadonlyArray<HandoffTimelineRun>;
+  runs: ReadonlyArray<HandoffTimelineRun & Partial<TaskAccordionRun>>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
@@ -547,6 +553,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [expandedAttemptIds, setExpandedAttemptIds] = useState<ReadonlySet<RunAttemptId>>(
     () => listState.rememberedPosition?.disclosures?.attempts ?? new Set(),
   );
+  const [taskFoldOverrides, setTaskFoldOverrides] = useState<ReadonlyMap<string, boolean>>(
+    () => listState.rememberedPosition?.disclosures?.taskFolds ?? new Map(),
+  );
   // A list that opens on a thread with find open takes the opening step below,
   // so the restore runs and releases follow once for find.
   const [positionedThreadKey, setPositionedThreadKey] = useState<string | null>(() =>
@@ -565,6 +574,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
+  let paintedTaskFoldOverrides = taskFoldOverrides;
   const identityChanged = listState.identity !== listIdentityKey;
   const { rememberedPosition, workGroupViewState } = identityChanged
     ? timelineListStateFor(listIdentityKey)
@@ -585,9 +595,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     paintedExpandedRunIds = rememberedPosition?.disclosures?.runs ?? new Set();
     paintedExpandedWorkGroupIds = rememberedPosition?.disclosures?.workGroups ?? new Set();
     paintedExpandedAttemptIds = rememberedPosition?.disclosures?.attempts ?? new Set();
+    paintedTaskFoldOverrides = rememberedPosition?.disclosures?.taskFolds ?? new Map();
     setExpandedRunIds(paintedExpandedRunIds);
     setExpandedWorkGroupIds(paintedExpandedWorkGroupIds);
     setExpandedAttemptIds(paintedExpandedAttemptIds);
+    setTaskFoldOverrides(paintedTaskFoldOverrides);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
@@ -637,6 +649,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       } else {
         next.add(attemptId);
       }
+      return next;
+    });
+  };
+  const onToggleTaskFold = (taskId: string, currentlyExpanded: boolean) => {
+    preserveDisclosurePosition(`task-header:${taskId}`, true);
+    setTaskFoldOverrides((existing) => {
+      const next = new Map(existing);
+      next.set(taskId, !currentlyExpanded);
       return next;
     });
   };
@@ -783,6 +803,54 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? new Set(paintedExpandedAttemptIds).add(activeFindAttemptId)
       : paintedExpandedAttemptIds;
 
+  const activeFindTaskId =
+    findActive && activeFindMatch
+      ? findTaskIdForEntryId({
+          timelineEntries,
+          runs: runsProp,
+          entryId: activeFindMatch.entryId,
+        })
+      : null;
+  const citedTaskId = citedEntry
+    ? findTaskIdForEntryId({
+        timelineEntries,
+        runs: runsProp,
+        entryId: citedEntry.id,
+      })
+    : null;
+  const [expandedFindTaskId, setExpandedFindTaskId] = useState<string | null>(null);
+  if (expandedFindTaskId !== activeFindTaskId) {
+    setExpandedFindTaskId(activeFindTaskId);
+    if (activeFindTaskId !== null) {
+      setTaskFoldOverrides((previous) => {
+        if (previous.get(activeFindTaskId) === true) return previous;
+        const next = new Map(previous);
+        next.set(activeFindTaskId, true);
+        return next;
+      });
+    }
+  }
+  const rememberedTaskId =
+    rememberedPosition?.atEnd === false && rememberedPosition.rowId
+      ? rememberedPosition.rowId.startsWith("task-header:")
+        ? null
+        : findTaskIdForEntryId({
+            timelineEntries,
+            runs: runsProp,
+            entryId: rememberedPosition.rowId,
+          })
+      : null;
+  const forcedExpandedTaskIds = (() => {
+    if (activeFindTaskId === null && citedTaskId === null && rememberedTaskId === null) {
+      return undefined;
+    }
+    const set = new Set<string>();
+    if (activeFindTaskId !== null) set.add(activeFindTaskId);
+    if (citedTaskId !== null) set.add(citedTaskId);
+    if (rememberedTaskId !== null) set.add(rememberedTaskId);
+    return set;
+  })();
+
   const isVisiblePendingApproval = (approval: PendingApproval) =>
     !heldApprovalRequestIds?.has(approval.requestId);
   const pendingApprovalRequestIds = new Set(
@@ -808,6 +876,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
+    runs: runsProp,
+    taskFoldOverrides: paintedTaskFoldOverrides,
+    forcedExpandedTaskIds,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   // A long turn can page its user message out; that thread opens at the end like any other.
@@ -1179,6 +1250,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             runs: paintedExpandedRunIds,
             workGroups: paintedExpandedWorkGroupIds,
             attempts: paintedExpandedAttemptIds,
+            taskFolds: paintedTaskFoldOverrides,
             workGroupState: workGroupViewState,
           },
         };
@@ -1560,6 +1632,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onForkFromRun,
     onToggleTurnFold,
     onToggleAttemptFold,
+    onToggleTaskFold,
     onToggleWorkGroup,
     onToggleWorkEntry: (anchorKey) => preserveDisclosurePosition(anchorKey, true),
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
@@ -2006,6 +2079,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 stripMap={minimapStripMap}
                 onSelect={(item) => {
                   navigateTimeline();
+                  if (item.collapsedTaskId) {
+                    setTaskFoldOverrides((existing) => {
+                      if (existing.get(item.collapsedTaskId!) === true) return existing;
+                      const next = new Map(existing);
+                      next.set(item.collapsedTaskId!, true);
+                      return next;
+                    });
+                  }
                   void listRef.current?.scrollToIndex({
                     index: item.rowIndex,
                     animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -2188,24 +2269,28 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       className={cn(
         isWorkLogRow || isWorkLogEvent
           ? undefined
-          : row.kind === "turn-fold" || row.kind === "working"
-            ? "pb-1.5"
-            : row.kind === "message" && row.groupedWithNext
-              ? "pb-1"
-              : (row.kind === "message" &&
-                    row.message.role === "assistant" &&
-                    !row.showAssistantMeta) ||
-                  row.kind === "worktree-setup" ||
-                  row.kind === "context-compaction" ||
-                  row.kind === "event" ||
-                  row.kind === "attempt-fold" ||
-                  row.kind === "html-render" ||
-                  row.kind === "sent-message" ||
-                  row.kind === "home-widget" ||
-                  row.kind === "mcp-app" ||
-                  row.kind === "viewed-images"
-                ? "pb-2"
-                : "pb-4",
+          : row.kind === "task-header"
+            ? row.expanded
+              ? "pb-1.5"
+              : "pb-2"
+            : row.kind === "turn-fold" || row.kind === "working"
+              ? "pb-1.5"
+              : row.kind === "message" && row.groupedWithNext
+                ? "pb-1"
+                : (row.kind === "message" &&
+                      row.message.role === "assistant" &&
+                      !row.showAssistantMeta) ||
+                    row.kind === "worktree-setup" ||
+                    row.kind === "context-compaction" ||
+                    row.kind === "event" ||
+                    row.kind === "attempt-fold" ||
+                    row.kind === "html-render" ||
+                    row.kind === "sent-message" ||
+                    row.kind === "home-widget" ||
+                    row.kind === "mcp-app" ||
+                    row.kind === "viewed-images"
+                  ? "pb-2"
+                  : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
           row.kind === "assistant-meta"
           ? "group/assistant"
@@ -2242,6 +2327,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
         </WorkLogBlock>
       ) : null}
+      {row.kind === "task-header" ? <TaskHeaderTimelineRow row={row} /> : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
@@ -2417,6 +2503,122 @@ function WorkHistorySkeleton() {
           />
         </div>
       ))}
+    </div>
+  );
+}
+
+function TaskHeaderTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "task-header" }> }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const Chevron = row.expanded ? ChevronDownIcon : ChevronRightIcon;
+  const StatusIcon =
+    row.status === "failed"
+      ? CircleAlertIcon
+      : row.status === "interrupted"
+        ? CircleStopIcon
+        : row.status === "active"
+          ? CircleDotIcon
+          : CheckCircle2Icon;
+  const statusLabel =
+    row.status === "failed"
+      ? gt({ context: "task accordion status" })`Failed`
+      : row.status === "interrupted"
+        ? gt({ context: "task accordion status" })`Stopped`
+        : row.status === "active"
+          ? gt({ context: "task accordion status" })`In progress`
+          : gt({ context: "task accordion status" })`Completed`;
+  const title =
+    row.promptPreview ?? gt({ context: "fallback title for an attachment-only prompt" })`Prompt`;
+  const retryBadge =
+    row.retryCount > 0
+      ? gt`${plural(
+          { count: row.retryCount },
+          {
+            one: part`${{ count: row.retryCount }} retry`,
+            other: part`${{ count: row.retryCount }} retries`,
+          },
+        )}`
+      : null;
+  const steerBadge =
+    row.steerCount > 0
+      ? gt`${plural(
+          { count: row.steerCount },
+          {
+            one: part`+${{ count: row.steerCount }} follow-up`,
+            other: part`+${{ count: row.steerCount }} follow-ups`,
+          },
+        )}`
+      : null;
+
+  return (
+    <div className="group/task">
+      <button
+        type="button"
+        aria-expanded={row.expanded}
+        data-scroll-anchor-ignore
+        data-task-accordion-id={row.taskId}
+        data-task-status={row.status}
+        onClick={() => ctx.onToggleTaskFold(row.taskId, row.expanded)}
+        className={cn(
+          "flex w-full cursor-pointer select-none items-center gap-2 rounded-lg border px-2.5 py-1.5 text-start text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          row.status === "failed"
+            ? "border-destructive/35 bg-destructive/5 text-foreground hover:bg-destructive/10"
+            : row.expanded
+              ? "border-border/50 bg-muted/20 text-foreground hover:bg-muted/45"
+              : "border-border/60 bg-muted/35 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+        )}
+      >
+        <StatusIcon
+          aria-hidden="true"
+          className={cn(
+            "size-3.5 shrink-0",
+            row.status === "failed"
+              ? "text-destructive"
+              : row.status === "interrupted"
+                ? "text-warning"
+                : row.status === "active"
+                  ? "text-primary"
+                  : "text-success",
+          )}
+        />
+        {row.expanded ? (
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground group-hover/task:text-foreground">
+            {statusLabel}
+          </span>
+        ) : (
+          <>
+            <span className="sr-only">{statusLabel}</span>
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate font-medium",
+                row.status === "completed"
+                  ? "text-foreground/80 group-hover/task:text-foreground"
+                  : "text-foreground",
+              )}
+            >
+              {title}
+            </span>
+          </>
+        )}
+        {retryBadge ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+            <RotateCwIcon aria-hidden="true" className="size-3 shrink-0" />
+            {retryBadge}
+          </span>
+        ) : null}
+        {steerBadge ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+            <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            {steerBadge}
+          </span>
+        ) : null}
+        <TimelineRowTimestamp
+          createdAt={row.createdAt}
+          timestampFormat={ctx.timestampFormat}
+          className="hidden shrink-0 sm:inline-flex"
+        />
+        <Chevron aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      </button>
     </div>
   );
 }

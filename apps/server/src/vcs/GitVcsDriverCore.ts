@@ -200,6 +200,7 @@ const PUSH_HOOKS_START_TIMEOUT = Duration.seconds(10);
 const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
 // Asking the remote for its HEAD is one more round trip, so the background poll does it less often.
 const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
+const STATUS_FETCH_SSH_ENV_TTL = Duration.minutes(5);
 const FETCHED_OBJECTS_REPACK_INTERVAL = Duration.hours(1);
 // As long as Git itself waits after a failed `gc --auto` (`gc.logExpiry`).
 const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);
@@ -1435,6 +1436,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
   const remoteHeadRefreshedAt = new Map<string, number>();
+  const statusFetchSshEnvCache = new Map<
+    string,
+    { readonly expiresAt: number; readonly env: Record<string, string | undefined> }
+  >();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
 
@@ -2484,6 +2489,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const inherited = (name: string) => hostEnv[envKeys(name)[0] ?? name];
     const override = (name: string, value: string | undefined) =>
       Object.fromEntries([...envKeys(name), name].map((key) => [key, value]));
+    const cacheKey = [
+      gitCommonDir,
+      envKeys("GIT_SSH_COMMAND").join("\x01"),
+      envKeys("GIT_SSH_VARIANT").join("\x01"),
+      inherited("GIT_SSH_COMMAND") ?? "\x02",
+      inherited("GIT_SSH_VARIANT") ?? "\x02",
+      inherited("GIT_SSH") ?? "\x02",
+      inherited("GIT_CONFIG_GLOBAL") ?? "\x02",
+      inherited("GIT_CONFIG_SYSTEM") ?? "\x02",
+      inherited("GIT_CONFIG_NOSYSTEM") ?? "\x02",
+      inherited("HOME") ?? "\x02",
+      inherited("XDG_CONFIG_HOME") ?? "\x02",
+    ].join("\0");
+    const now = yield* Clock.currentTimeMillis;
+    const cached = statusFetchSshEnvCache.get(cacheKey);
+    if (cached !== undefined && now < cached.expiresAt) {
+      return cached.env;
+    }
 
     const operation = "GitVcsDriver.statusFetchSshEnv";
     const args = [
@@ -2537,10 +2560,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const fallback = /^[\w./:+-]+$/.test(executable)
       ? executable
       : `'${executable.replaceAll("'", "'\\''")}'`;
-    return {
+    const resolvedEnv = {
       ...override("GIT_SSH_COMMAND", command ?? fallback),
       ...override("GIT_SSH_VARIANT", variant ?? "auto"),
     };
+    // ponytail: bounded FIFO cache matching remoteHeadRefreshedAt; add fs watcher only if global ssh config changes must apply instantly.
+    statusFetchSshEnvCache.delete(cacheKey);
+    statusFetchSshEnvCache.set(cacheKey, {
+      expiresAt: now + Duration.toMillis(STATUS_FETCH_SSH_ENV_TTL),
+      env: resolvedEnv,
+    });
+    if (statusFetchSshEnvCache.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+      const oldestKey = statusFetchSshEnvCache.keys().next().value;
+      if (oldestKey !== undefined) statusFetchSshEnvCache.delete(oldestKey);
+    }
+    return resolvedEnv;
   });
 
   // Fetch never moves an existing `<remote>/HEAD` (before Git 2.48 nothing can make it), so a

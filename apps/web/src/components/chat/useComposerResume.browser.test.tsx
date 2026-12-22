@@ -47,7 +47,6 @@ function composerShowing(selectedModelSelection: typeof threadAModel) {
 function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
-  readonly retryModelSelection: typeof threadAModel | undefined;
 }) {
   const { onResume } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
@@ -70,40 +69,33 @@ function ResumeButton(props: {
     setThreadError: () => undefined,
   });
   return (
-    <button type="button" onClick={() => void onResume(props.retryModelSelection)}>
+    <button type="button" onClick={() => void onResume()}>
       Resume
     </button>
   );
 }
 
-it.each([false, true])(
-  "preserves the continuation model across navigation (failed-run retry: %s)",
-  async (retryFailedRun) => {
-    const { startedTurn } = setup();
-    const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
-    // ChatView keeps one composer across thread routes, so its ref follows navigation.
-    const composerRef: ComposerHandleRef = {
-      current: composerShowing(retryFailedRun ? threadBModel : threadAModel),
-    };
-    await using screen = await render(
-      <ResumeButton
-        composerRef={composerRef}
-        persistSettings={() => settingsPersisted.promise}
-        retryModelSelection={retryFailedRun ? threadAModel : undefined}
-      />,
-    );
+it("captures the composer's selected model across navigation", async () => {
+  const { startedTurn } = setup();
+  const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
+  // ChatView keeps one composer across thread routes, so its ref follows navigation.
+  const composerRef: ComposerHandleRef = {
+    current: composerShowing(threadBModel),
+  };
+  await using screen = await render(
+    <ResumeButton composerRef={composerRef} persistSettings={() => settingsPersisted.promise} />,
+  );
 
-    await screen.getByRole("button", { name: "Resume" }).click();
-    await screen.getByRole("button", { name: "Resume" }).click();
-    expect(state.dispatchCount).toBe(0);
-    composerRef.current = composerShowing(threadBModel);
-    settingsPersisted.resolve(AsyncResult.success(undefined));
+  await screen.getByRole("button", { name: "Resume" }).click();
+  await screen.getByRole("button", { name: "Resume" }).click();
+  expect(state.dispatchCount).toBe(0);
+  composerRef.current = composerShowing(threadAModel);
+  settingsPersisted.resolve(AsyncResult.success(undefined));
 
-    expect(await startedTurn.promise).toMatchObject({
-      threadId: threadA,
-      manualContinuationOfRunId: "run:interrupted",
-      modelSelection: threadAModel,
-    });
-    expect(state.dispatchCount).toBe(1);
-  },
-);
+  expect(await startedTurn.promise).toMatchObject({
+    threadId: threadA,
+    manualContinuationOfRunId: "run:interrupted",
+    modelSelection: threadBModel,
+  });
+  expect(state.dispatchCount).toBe(1);
+});

@@ -72,6 +72,9 @@ describe("VcsDriverRegistry", () => {
       yield* Effect.gen(function* () {
         const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
         assert.equal(yield* registry.detect({ cwd: repoDir }), null);
+        // Repeated negative lookup without any `.git` created must hit the cache.
+        assert.equal(yield* registry.detect({ cwd: repoDir }), null);
+        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 1);
 
         yield* fs.makeDirectory(path.join(repoDir, ".git"));
 

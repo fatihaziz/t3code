@@ -47,7 +47,11 @@ describe("Spec: Provider turn startup", () => {
         Story.runningTurn(thread, "Build and verify the report"),
         Story.emit(Provider.assistantMessage(thread, "Report written. Verification is next.")),
         Story.emit(
-          Provider.turnFailed(thread, { class: failureClass, message: "Connection failed" }),
+          Provider.turnFailed(thread, {
+            class: failureClass,
+            message: "Request rejected",
+            retryable: false,
+          }),
         ),
         Story.runs(thread, ["failed"]),
         Story.when(Thread.continue(thread)),
@@ -70,12 +74,257 @@ describe("Spec: Provider turn startup", () => {
       Story.call(Provider.startTurn, { threadId: thread, text: "Build the report" }),
       Story.fail(
         Provider.startTurn,
-        Provider.startError("Connection failed", { refusedBeforePrompt: true }),
+        Provider.startError(
+          { _tag: "AcpModelSelectionError", model: "missing-model" },
+          { refusedBeforePrompt: true },
+        ),
       ),
       Story.runs(thread, ["failed"]),
       Story.when(Thread.continue(thread)),
       Story.turnStarts(thread, /Build the report$/),
       Story.runs(thread, ["failed", "running"]),
+    );
+  });
+
+  const swarmTeamContext = {
+    version: 1 as const,
+    records: [],
+    team: {
+      mode: "swarm" as const,
+      kind: "code" as const,
+      autoSize: false,
+      pool: [],
+      skills: [],
+      sources: [],
+      evaluation: "lead" as const,
+      synthesis: true,
+      helpers: [
+        {
+          id: "c4404abe-0f12-44e8-91b8-1622867d231b",
+          role: "Builder",
+          instructions: "Implement the parser.",
+        },
+      ],
+    },
+  };
+
+  it.effect(
+    "automatically recovers a Swarm Lead on retryable failure and preserves team directives",
+    () => {
+      const thread = Thread.ref("swarm-lead-auto-retry");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Coordinate the migration", { context: swarmTeamContext })),
+        Story.turnStarts(
+          thread,
+          /parallel T3 delegation[\s\S]*c4404abe-0f12-44e8-91b8-1622867d231b[\s\S]*Coordinate the migration/,
+        ),
+        Story.emit(
+          Provider.turnFailed(thread, {
+            class: "provider_error",
+            message: "The provider process exited with code 1073807364.",
+            retryable: null,
+          }),
+        ),
+        // Lead auto-retries immediately without giving up as failed, keeping team directives.
+        Story.turnStarts(
+          thread,
+          /parallel T3 delegation[\s\S]*c4404abe-0f12-44e8-91b8-1622867d231b[\s\S]*Retry the interrupted task/,
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["failed", "completed"]),
+        Story.projection(thread, ({ runs }) => {
+          assert.equal(runs[1]?.restartContinuationOfRunId, runs[0]?.id);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "automatically retries an undelivered Swarm Lead turn with its original request and team",
+    () => {
+      const thread = Thread.ref("swarm-lead-undelivered-retry");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Coordinate the migration", { context: swarmTeamContext })),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: /c4404abe-0f12-44e8-91b8-1622867d231b[\s\S]*Coordinate the migration/,
+        }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("Connection reset", { refusedBeforePrompt: true }),
+        ),
+        Story.turnStarts(
+          thread,
+          /c4404abe-0f12-44e8-91b8-1622867d231b[\s\S]*Coordinate the migration/,
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["failed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("does not auto-retry a Swarm Lead on non-retryable failures", () => {
+    const thread = Thread.ref("swarm-lead-non-retryable");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Coordinate the migration", { context: swarmTeamContext })),
+      Story.turnStarts(thread, /Coordinate the migration/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "provider_error",
+          message: "HTTP 413 Payload Too Large",
+          retryable: false,
+        }),
+      ),
+      Story.runs(thread, ["failed"]),
+    );
+  });
+
+  it.effect("caps consecutive Swarm Lead automatic retries after 3 bounded retries", () => {
+    const thread = Thread.ref("swarm-lead-retry-cap");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Coordinate the migration", { context: swarmTeamContext })),
+      Story.turnStarts(thread, /Coordinate the migration/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "transport_error",
+          message: "Reset 1",
+          retryable: true,
+        }),
+      ),
+      // Retry 1 fires immediately (0ms).
+      Story.turnStarts(thread, /Retry the interrupted task/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "transport_error",
+          message: "Reset 2",
+          retryable: true,
+        }),
+      ),
+      // Retry 2 fires after 3s backoff.
+      Story.advance("3 seconds"),
+      Story.turnStarts(thread, /Retry the interrupted task/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "transport_error",
+          message: "Reset 3",
+          retryable: true,
+        }),
+      ),
+      // Retry 3 fires after 10s backoff.
+      Story.advance("10 seconds"),
+      Story.turnStarts(thread, /Retry the interrupted task/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "transport_error",
+          message: "Reset 4",
+          retryable: true,
+        }),
+      ),
+      // 4th failure stops auto-retrying so the Lead does not loop forever.
+      Story.advance("30 seconds"),
+      Story.runs(thread, ["failed", "failed", "failed", "failed"]),
+    );
+  });
+
+  it.effect("honors Stop during Swarm Lead automatic retry backoff", () => {
+    const thread = Thread.ref("swarm-lead-retry-stop");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Coordinate the migration", { context: swarmTeamContext })),
+      Story.turnStarts(thread, /Coordinate the migration/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "transport_error",
+          message: "Reset 1",
+          retryable: true,
+        }),
+      ),
+      Story.turnStarts(thread, /Retry the interrupted task/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "transport_error",
+          message: "Reset 2",
+          retryable: true,
+        }),
+      ),
+      // Stop arrives during the 3s backoff before Retry 2 is dispatched.
+      Story.when(Thread.stop(thread)),
+      Story.advance("10 seconds"),
+      Story.runs(thread, ["failed", "failed"]),
+    );
+  });
+
+  it.effect("preserves team directives when manually retrying a failed Swarm Lead", () => {
+    const thread = Thread.ref("swarm-lead-manual-retry");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Coordinate the migration", { context: swarmTeamContext })),
+      Story.turnStarts(thread, /Coordinate the migration/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "provider_error",
+          message: "Payload too large",
+          retryable: false,
+        }),
+      ),
+      Story.runs(thread, ["failed"]),
+      Story.when(Thread.continue(thread)),
+      Story.turnStarts(
+        thread,
+        /parallel T3 delegation[\s\S]*c4404abe-0f12-44e8-91b8-1622867d231b[\s\S]*Retry the interrupted task/,
+      ),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["failed", "completed"]),
+    );
+  });
+
+  it.effect(
+    "automatically recovers a regular non-swarm agent on retryable outage with longer backoff",
+    () => {
+      const thread = Thread.ref("regular-agent-outage-retry");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Run the verification suite")),
+        Story.turnStarts(thread, /Run the verification suite/),
+        Story.emit(
+          Provider.turnFailed(thread, {
+            class: "transport_error",
+            code: "ETIMEDOUT",
+            message: "Connection failed: error sending request (ETIMEDOUT)",
+            retryable: true,
+          }),
+        ),
+        // Outage backoff waits 3s before retry 1.
+        Story.advance("3 seconds"),
+        Story.turnStarts(thread, /Retry the interrupted task/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["failed", "completed"]),
+        Story.projection(thread, ({ runs }) => {
+          assert.equal(runs[1]?.restartContinuationOfRunId, runs[0]?.id);
+        }),
+      );
+    },
+  );
+
+  it.effect("does not auto-retry a regular agent on permanent HTTP 403 or model rejection", () => {
+    const thread = Thread.ref("regular-agent-permanent-failure");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Run the verification suite")),
+      Story.turnStarts(thread, /Run the verification suite/),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          class: "provider_error",
+          message: 'unexpected status 403 Forbidden: {"detail":{"error_code":"access_denied"}}',
+          retryable: null,
+        }),
+      ),
+      Story.advance("60 seconds"),
+      Story.runs(thread, ["failed"]),
     );
   });
 

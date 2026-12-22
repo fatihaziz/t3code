@@ -610,6 +610,81 @@ it.effect(
 );
 
 it.effect(
+  "allows toggling assistant mode before workflow starts without marking FRAME satisfied",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:assistant-mode-pre-frame");
+      const orchestrator = yield* createThread(threadId);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      assert.isUndefined((yield* projections.getThread(threadId)).workflowState);
+
+      // Child cannot initialize workflow via set_assistant_mode.
+      const childAttempt = yield* Effect.exit(
+        orchestrator.dispatch({
+          type: "thread.workflow-phase",
+          commandId: CommandId.make("am-child-fail"),
+          threadId,
+          actorRole: "child",
+          operation: { action: "set_assistant_mode", assistantMode: { enabled: true } },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(childAttempt));
+
+      // User toggles Assistant mode on before the first workflow phase.
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-phase",
+        commandId: CommandId.make("am-enable-before-frame"),
+        threadId,
+        actorRole: "user",
+        operation: { action: "set_assistant_mode", assistantMode: { enabled: true } },
+      });
+
+      const initialized = (yield* projections.getThread(threadId)).workflowState!;
+      assert.equal(initialized.stage, "FRAME");
+      expect(initialized.satisfiedStages).toEqual([]);
+      assert.isNull(initialized.outcome);
+      expect(initialized.assistantMode).toEqual({ enabled: true });
+
+      // FRAME is not satisfied yet, so EXPLORE must still be rejected.
+      const prematureExplore = yield* Effect.exit(
+        orchestrator.dispatch({
+          type: "thread.workflow-phase",
+          commandId: CommandId.make("am-explore-fail"),
+          threadId,
+          operation: {
+            action: "explore",
+            designDecision: "Skip framing",
+            observations: ["Should fail because FRAME is unsatisfied"],
+          },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(prematureExplore));
+
+      // First workflow_phase(action: "frame") succeeds, marks FRAME satisfied, and preserves assistantMode.
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-phase",
+        commandId: CommandId.make("am-frame"),
+        threadId,
+        operation: {
+          action: "frame",
+          outcome: "Preserve pre-frame assistant mode",
+          scope: "ThreadWorkflowDecider",
+          acceptanceChecks: [{ id: "c1", description: "Checks pass", required: true }],
+        },
+      });
+
+      const framed = (yield* projections.getThread(threadId)).workflowState!;
+      assert.equal(framed.stage, "FRAME");
+      expect(framed.satisfiedStages).toEqual(["FRAME"]);
+      expect(framed.assistantMode).toEqual({ enabled: true });
+      expect((yield* projections.getThreadShell(threadId))?.workflow?.assistantMode).toEqual({
+        enabled: true,
+      });
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
   "MCP workflow_phase tool: supports accepted plans, read/write lifecycle, and blocks subagent calls",
   () =>
     Effect.gen(function* () {

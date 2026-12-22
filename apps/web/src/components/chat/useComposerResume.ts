@@ -3,7 +3,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
   type EnvironmentId,
-  type ModelSelection,
   type ProviderInteractionMode,
   type RunId,
   type RuntimeMode,
@@ -90,7 +89,7 @@ export function useComposerResume(input: ComposerResumeInput) {
   const isResuming = resumingThreadKeys.has(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
-  const onResume = async (retryModelSelection?: ModelSelection) => {
+  const onResume = async () => {
     if (
       !activeThread ||
       !canResume ||
@@ -113,9 +112,9 @@ export function useComposerResume(input: ComposerResumeInput) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
-      // threads it holds the other thread's model.
+      // threads it holds the other thread's model. Retry follows the currently selected model.
       const context = composerRef.current?.getSendContext();
-      const modelSelection = retryModelSelection ?? context?.selectedModelSelection;
+      const modelSelection = context?.selectedModelSelection;
       const interactionMode =
         context?.interactionMode ?? activeThread.interactionMode ?? DEFAULT_INTERACTION_MODE;
       const createdAt = new Date().toISOString();

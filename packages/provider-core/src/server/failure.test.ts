@@ -302,3 +302,54 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
+
+it("marks permanent causes, codes, and 4xx/storage messages as non-retryable while keeping transient crashes retryable", () => {
+  const authFailure = makeProviderFailure({
+    cause: Cause.fail({ _tag: "AcpRequestError", code: -32000, errorMessage: "Sign in" }),
+  });
+  assert.equal(authFailure.class, "permission_error");
+  assert.equal(authFailure.retryable, false);
+
+  for (const cause of [
+    { _tag: "AcpModelSelectionError", model: "gemini-helium" },
+    { _tag: "ProviderResumeUnsupportedError" },
+    { _tag: "ProviderSetupError", message: "Missing binary" },
+    { _tag: "AcpRequestError", code: -32002, errorMessage: "Not found" },
+    { _tag: "AcpProcessExitedError", code: 2, cause: { reason: "storageFull" } },
+    { _tag: "RuntimePolicyAboveCeilingError" },
+  ]) {
+    assert.equal(makeProviderFailure({ cause }).retryable, false);
+  }
+
+  for (const message of [
+    'The agent did not accept the model "gemini-helium". Choose another model for this provider, then retry.',
+    "Sign in with ChatGPT to use managed Codex.",
+    'unexpected status 403 Forbidden: {"detail":{"error_code":"access_denied"}}',
+    '{\n  "error": { "message": "Bad Request" },\n  "status": 400\n}',
+    "The T3 Code server could not read or write its database (SQLITE_IOERR).",
+  ]) {
+    assert.equal(makeProviderFailure({ message, class: "provider_error" }).retryable, false);
+  }
+
+  assert.equal(
+    makeProviderFailure({
+      code: "BINVALID_ARGUMENT",
+      message: "Request contains an invalid argument.",
+    }).retryable,
+    false,
+  );
+  assert.notEqual(
+    makeProviderFailure({
+      cause: { _tag: "AcpProcessExitedError", code: 1073807364 },
+      class: "provider_error",
+    }).retryable,
+    false,
+  );
+  assert.notEqual(
+    makeProviderFailure({
+      message: "The T3 Code server database is busy (SQLITE_BUSY). Wait a moment, then retry.",
+      class: "unknown",
+    }).retryable,
+    false,
+  );
+});

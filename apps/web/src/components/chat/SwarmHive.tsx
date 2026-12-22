@@ -46,6 +46,10 @@ import {
   useThreadRelationshipShells,
 } from "../../state/entities";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  continuationChainRunIds,
+  latestContinuationRun,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
@@ -136,13 +140,15 @@ function renderInlineMentions(text: string) {
 function useHiveTasks(threadRef: ScopedThreadRef, requestRunId?: RunId) {
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const hidden = useHiddenThreadKeys();
+  const chainRunIds =
+    requestRunId && projection ? continuationChainRunIds(requestRunId, projection.runs) : undefined;
   const visibleTasks = (projection?.subagents ?? []).filter(
     (agent) =>
-      (!requestRunId || agent.runId === requestRunId) &&
+      (!chainRunIds || (agent.runId !== null && chainRunIds.has(agent.runId))) &&
       (!agent.childThreadId ||
         !hidden.has(threadKey(scopeThreadRef(threadRef.environmentId, agent.childThreadId)))),
   );
-  return { projection, visibleTasks };
+  return { projection, visibleTasks, chainRunIds };
 }
 
 export function SwarmRequestStatus({
@@ -154,9 +160,9 @@ export function SwarmRequestStatus({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { projection, visibleTasks } = useHiveTasks(threadRef, runId);
-  const run = projection?.runs.find((item) => item.id === runId);
-  const { counts, latest } = swarmRunSummary(visibleTasks, runId);
+  const { projection, visibleTasks, chainRunIds } = useHiveTasks(threadRef, runId);
+  const run = projection ? latestContinuationRun(runId, projection.runs) : undefined;
+  const { counts, latest } = swarmRunSummary(visibleTasks, chainRunIds ?? runId);
   const detail = latest?.progress?.trim() || latest?.title?.trim() || latest?.workerRole;
   const empty =
     run?.status === "running" || run?.status === "waiting"
@@ -187,7 +193,17 @@ export function SwarmRequestStatus({
               {n} {threadRelationshipStatusLabel(status, m)}
             </span>
           ))}
-          <span className={run?.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+          <span
+            className={cn(
+              run?.status === "failed"
+                ? "text-destructive"
+                : run?.status === "running" ||
+                    run?.status === "starting" ||
+                    run?.status === "preparing"
+                  ? "text-primary"
+                  : "text-muted-foreground",
+            )}
+          >
             {gt`Lead`}: {threadRelationshipStatusLabel(run?.status ?? null, m)}
           </span>
         </div>
@@ -359,7 +375,7 @@ function ThreadHive({
     item.type === "user_message" &&
     item.context?.team &&
     item.runId &&
-    (!requestRunId || item.runId === requestRunId)
+    (!requestRunId || continuationChainRunIds(item.runId, projection.runs).has(requestRunId))
       ? [{ team: item.context.team, runId: item.runId, ordinal: item.ordinal }]
       : [],
   );
@@ -385,9 +401,12 @@ function ThreadHive({
   ];
 
   // A team is a run-scoped view. The original timelines remain separate for replay.
+  const targetRunId = requestRunId ?? latestUser?.runId;
   const current = choices.find(
     (choice) =>
-      choice.kind === "team" && choice.request.runId === (requestRunId ?? latestUser?.runId),
+      choice.kind === "team" &&
+      targetRunId != null &&
+      continuationChainRunIds(choice.request.runId, projection.runs).has(targetRunId),
   );
   const resolvedKey =
     activeGroupKey && choices.some((c) => c.key === activeGroupKey)

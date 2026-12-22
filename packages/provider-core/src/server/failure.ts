@@ -51,6 +51,94 @@ const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
+const NON_RETRYABLE_PROVIDER_CODES = new Set([
+  "BINVALID_ARGUMENT",
+  "-32000",
+  "-32002",
+  "subscription_sharing_unsupported_capability",
+  "provider_storage_full",
+  "invalid_encrypted_content",
+  "workspace_preparation_failed",
+]);
+
+const NON_RETRYABLE_PROVIDER_MESSAGE =
+  /\b(?:The agent did not accept the model|Sign in with ChatGPT|The provider needs you to sign in|no space left on device|database or disk is full|SQLITE_FULL|SQLITE_IOERR|invalid_encrypted_content|subscription_sharing_unsupported_capability|BINVALID_ARGUMENT|access_denied)\b|\b(?:HTTP|status)["']?\s*[:=]?\s*(?:400|401|403|404|422)\b|\bunexpected status (?:400|401|403|404|422)\b/iu;
+
+function isPermanentProviderCause(cause: unknown): {
+  readonly permanent: boolean;
+  readonly authRequired: boolean;
+} {
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    try {
+      if (Cause.isCause(cause)) {
+        cause = Cause.squash(cause);
+        continue;
+      }
+      if (typeof cause !== "object") break;
+      const record = cause as Record<string, unknown>;
+      const tag = record._tag;
+      switch (tag) {
+        case "AcpModelSelectionError":
+        case "ProviderSetupError":
+        case "ProviderResumeUnsupportedError":
+        case "ProviderCompactionUnsupportedError":
+        case "ContextHandoffBudgetError":
+        case "ClaudeCodeRootRefusalError":
+        case "ClaudeConversationNotFoundError":
+        case "CursorModelUnavailableError":
+        case "CodexGoalObjectiveTooLongError":
+        case "RuntimePolicyAboveCeilingError":
+        case "WorktreeSetupScriptFailedError":
+          return { permanent: true, authRequired: false };
+        case "AcpRequestError":
+          if (record.code === -32000) return { permanent: true, authRequired: true };
+          if (record.code === -32002) return { permanent: true, authRequired: false };
+          break;
+        case "AcpProcessExitedError":
+          if (
+            typeof record.cause === "object" &&
+            record.cause !== null &&
+            (record.cause as Record<string, unknown>).reason === "storageFull"
+          ) {
+            return { permanent: true, authRequired: false };
+          }
+          break;
+        case "CodexAppServerRequestError": {
+          const rejection = stringField(cause, "message");
+          if (
+            rejection !== undefined &&
+            ((record.method === "thread/goal/set" &&
+              CODEX_GOAL_VALIDATION_MESSAGE.test(rejection)) ||
+              CODEX_ACCESS_REQUIREMENT_REJECTION.test(rejection) ||
+              CODEX_PERMISSION_PROFILE_REJECTION.test(rejection))
+          ) {
+            return { permanent: true, authRequired: false };
+          }
+          break;
+        }
+        case "CommandExecutionError": {
+          const rejection = stringField(cause, "message");
+          if (
+            record.command === "goal" &&
+            rejection !== undefined &&
+            (OPENCODE_GOAL_LENGTH_REJECTION.test(rejection) ||
+              rejection === "No paused goal to resume.")
+          ) {
+            return { permanent: true, authRequired: false };
+          }
+          break;
+        }
+      }
+      cause = record.cause;
+    } catch {
+      break;
+    }
+  }
+  return { permanent: false, authRequired: false };
+}
+
 const PROVIDER_FAILURE_CATEGORIES: Partial<
   Record<string, { readonly summary: string; readonly guidance: string }>
 > = {
@@ -362,13 +450,23 @@ export function makeProviderFailure(input: {
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
+  const causeClass = isPermanentProviderCause(input.cause);
+  const permanent =
+    requestTooLarge ||
+    causeClass.permanent ||
+    (code !== null && NON_RETRYABLE_PROVIDER_CODES.has(code)) ||
+    (input.retryable == null &&
+      input.message !== undefined &&
+      NON_RETRYABLE_PROVIDER_MESSAGE.test(input.message));
+  const failureClass: OrchestrationV2ProviderFailureClass =
+    input.class ?? (causeClass.authRequired ? "permission_error" : "unknown");
 
   return {
-    class: input.class ?? "unknown",
+    class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
+    retryable: permanent ? false : (input.retryable ?? null),
+    ...(failureClass === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }

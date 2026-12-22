@@ -25,19 +25,20 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   { themeRouting = false, widgetRouting = false }: T3CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [
-    `## T3 Code orchestration
+  `## T3 Code orchestration
 
-Assistant mode defaults on for main threads. For substantive work, frame a check with owner "Assistant"; steer exactly one assistant via \`delegate_task\` with title "Assistant". Omit target for automatic review unless the user pins one. Verify evidence before passing. Multiple workers only for explicit swarm or parallel work; match owners to unique titles. Answer casual chat and definitions directly. If Assistant mode is off or delegates forbidden, work directly. Report routing failure; proceed directly unless delegation is required.
+Assistant mode defaults off for main threads. When enabled, for substantive work, frame a check with owner "Assistant"; steer exactly one assistant via \`delegate_task\` with title "Assistant". Omit target for automatic review unless the user pins one. Verify evidence before passing. Multiple workers only for explicit swarm or parallel work; match owners to unique titles. Answer casual chat and definitions directly. If Assistant mode is off or delegates forbidden, work directly. Report routing failure; proceed directly unless delegation is required.
 
-- ${nativeSubagents
+- ${
+    nativeSubagents
       ? `Use native subagents only when explicitly requested and supported. For a separate checkout use \`delegate_task\` with \`isolation:"worktree"\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-    } Durable Labs workflows (\`t3_workflow\`) only when asked.
+  } Durable Labs workflows (\`t3_workflow\`) only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, \`t3_workflow\` or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Never start another assistant or subagent.`,
-    `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
+  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
@@ -49,27 +50,27 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     themeRouting
       ? `Asked by name to change what T3 Code's own sidebar thread rows show: \`t3_theme_set\` does that too`
       : `\`t3_theme_set\` also arranges T3 Code's own sidebar thread rows. Asked by name to change what they show: use it`
-    }, never settings.json, and T3's source only when asked to edit it. Any other sidebar is the project's: edit its files.
+  }, never settings.json, and T3's source only when asked to edit it. Any other sidebar is the project's: edit its files.
 - T3 tools may load late. Try the name once before you call it absent.`,
-    `### Visuals and preview
+  `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
-    `### Session hygiene and handoff
+  `### Session hygiene and handoff
 
 - Keep one feature or bug fix per thread; cut and rotate to a fresh session before context reaches 180K–200K tokens rather than riding repeated compactions.
 - When a feature or bug fix finishes, include a brief **Technical decisions** block in the closing reply (files changed, key invariants or constraints, rejected approaches, and verified state) so a fresh thread can continue cleanly.
 - After any compaction, never rely on the compressed summary alone to rewrite code: inspect \`git diff\`, recent commits, or current file contents before editing any area touched earlier in the thread to prevent Ghost Reverts.`,
-    `### Worktree dependencies and artifacts
+  `### Worktree dependencies and artifacts
 
 - In a Git worktree, run project code or checks only after dependencies exist. For coding work, call \`t3_worktree_install_dependencies\` once when \`node_modules\` is missing; it installs at the workspace root under existing permission checks. Skip it for read-only research or planning. Never run package-manager installs directly in a worktree.
 - At worker completion or retirement, call \`t3_worktree_artifacts\` to identify generated dependency and build artifacts and verify work preservation; include the review offer in your final reply. Never delete artifacts or worktree files automatically.`,
-    `### Thread workflow and TokenSaver
+  `### Thread workflow and TokenSaver
 
 - On every main server thread task (coding, debugging, research, planning, or multi-step work), call \`workflow_phase\` (\`action: "frame"\`) first before editing files or delegating, then advance \`FRAME\` -> \`EXPLORE\` -> \`BUILD\` -> \`PROVE\` -> \`DONE\` (or \`BLOCKED\` when waiting on an external dependency). Skip only for 1-line casual chat or simple definitions. Only the main run advances the parent workflow; child/subagent runs report back to the parent.
 - Record outcome, scope, and acceptance checks in \`FRAME\`; design decision and supporting observation in \`EXPLORE\`; deliverable and workers in \`BUILD\`; and concrete check evidence in \`PROVE\` before calling \`complete\` to enter \`DONE\`.
 - When \`ci_logs\` returns a compressed log containing a \`<<ccr:HASH>>\` marker and exact lines are needed, call \`headroom_retrieve\` with that hash to recover the original bytes.`,
-  ];
+];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 
@@ -150,14 +151,14 @@ export function t3AcpPromptWithInstructions(input: {
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-        ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-        ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-        T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-        ...(input.state.toolExposure === "deferred-proxy"
-          ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-          : []),
-        T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-      ]
+          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(input.state.toolExposure === "deferred-proxy"
+            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            : []),
+          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ]
       : []),
   ];
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
@@ -208,13 +209,13 @@ export function t3OrchestrationPrompt(input: {
   const instructions = [
     ...(input.orchestrationDelivered
       ? [
-        input.hasBrowserTools && !input.browserInstructionsDelivered
-          ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
-          : undefined,
-        input.hasDeviceTools && !input.deviceInstructionsDelivered
-          ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
-          : undefined,
-      ]
+          input.hasBrowserTools && !input.browserInstructionsDelivered
+            ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasDeviceTools && !input.deviceInstructionsDelivered
+            ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
+            : undefined,
+        ]
       : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
@@ -243,7 +244,7 @@ export function formatThreadWorkflowTurnReminder(
     return THREAD_WORKFLOW_NOT_STARTED_REMINDER;
   }
   const off =
-    workflowState.assistantMode?.enabled === false
+    workflowState.assistantMode?.enabled !== true
       ? "Assistant mode is off. Work directly unless the user explicitly requests delegation."
       : null;
   if (workflowState.stage === "DONE") return off;
@@ -269,12 +270,12 @@ export function isMainServerWorkflowThread(
 export function threadWorkflowTurnReminderForTurn(input: {
   readonly hasT3Mcp: boolean;
   readonly appThread:
-  | {
-    readonly lineage: OrchestrationV2AppThread["lineage"];
-    readonly workflowState?: ReminderState | null | undefined;
-  }
-  | null
-  | undefined;
+    | {
+        readonly lineage: OrchestrationV2AppThread["lineage"];
+        readonly workflowState?: ReminderState | null | undefined;
+      }
+    | null
+    | undefined;
   readonly messageText?: string | undefined;
   readonly resume?: boolean | undefined;
 }): string | null {

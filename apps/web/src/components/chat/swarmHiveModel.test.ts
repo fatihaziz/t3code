@@ -99,6 +99,85 @@ it("joins by run and request key, never by title or requested model", () => {
   expect(rows.observed[0]?.task.status).toBe("cancelled");
 });
 
+it("follows Lead continuation chains when aggregating helper tasks and team rows", () => {
+  const baseProjection = makeThreadProjectionFixture();
+  const rootRunId = RunId.make("run-lead-1");
+  const retryRunId = RunId.make("run-lead-2");
+  const helper = {
+    id: "cdf41b11-1298-4984-844d-0488dc913abb",
+    role: "Builder",
+    instructions: "Ship it",
+    target: baseProjection.thread.modelSelection,
+  };
+  const projection = {
+    ...baseProjection,
+    runs: [
+      {
+        ...baseProjection.runs[0]!,
+        id: rootRunId,
+        ordinal: 1,
+        status: "failed" as const,
+      },
+      {
+        ...baseProjection.runs[0]!,
+        id: retryRunId,
+        ordinal: 2,
+        status: "running" as const,
+        restartContinuationOfRunId: rootRunId,
+      },
+    ],
+  };
+  const retryTask = {
+    id: NodeId.make(
+      "node:delegated-task:" + encodeURIComponent("command:mcp:session:delegate-task:" + helper.id),
+    ),
+    threadId: projection.thread.id,
+    runId: retryRunId,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: projection.thread.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make("child-retry"),
+    nativeTaskRef: null,
+    prompt: "Ship it",
+    title: "Builder",
+    model: null,
+    status: "running",
+    progress: "Resumed work",
+    result: null,
+    startedAt: projection.thread.updatedAt,
+    completedAt: null,
+    updatedAt: projection.thread.updatedAt,
+  } as const;
+
+  const rows = hiveTeamRows(
+    {
+      mode: "swarm",
+      kind: "code",
+      helpers: [helper],
+      autoSize: false,
+      synthesis: true,
+      sources: [],
+      skills: [],
+      pool: [],
+      evaluation: "lead",
+    },
+    rootRunId,
+    projection,
+    [retryTask],
+  );
+  expect(rows.missing).toEqual([]);
+  expect(rows.observed).toHaveLength(1);
+  expect(rows.observed[0]?.helper).toBe(helper);
+  expect(rows.observed[0]?.task.runId).toBe(retryRunId);
+
+  const summary = swarmRunSummary([retryTask], new Set([rootRunId, retryRunId]));
+  expect([...summary.counts]).toEqual([["running", 1]]);
+  expect(summary.latest).toBe(retryTask);
+});
+
 it("keeps delegate reports attributed without turning prompts, titles or status into posts", () => {
   const agent = {
     id: NodeId.make("task"),

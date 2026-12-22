@@ -525,6 +525,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly retryable?: boolean | null;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
@@ -550,7 +551,7 @@ export const ProviderEvents = {
                 class: input.class ?? "provider_error",
                 message: input.message,
                 code: input.code ?? null,
-                retryable: false,
+                retryable: input.retryable === undefined ? false : input.retryable,
                 ...(input.resetInMs === undefined
                   ? {}
                   : {

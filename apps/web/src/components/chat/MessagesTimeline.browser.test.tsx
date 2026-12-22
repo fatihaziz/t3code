@@ -3219,3 +3219,123 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
     expect(rail.className).toContain("pointer-events-auto");
   });
 });
+
+it("renders task accordion headers, auto-collapses completed tasks, keeps failed and active tasks open, and expands on click", async () => {
+  const run1 = RunId.make("run-completed");
+  const run1Retry = RunId.make("run-completed-retry");
+  const run2 = RunId.make("run-failed");
+  const run3 = RunId.make("run-active");
+  const runs = [
+    {
+      id: run1,
+      ordinal: 1,
+      status: "failed" as const,
+      userMessageId: MessageId.make("u1"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: {
+        provider: "codex" as const,
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+      },
+    },
+    {
+      id: run1Retry,
+      ordinal: 2,
+      status: "completed" as const,
+      userMessageId: MessageId.make("u1"),
+      manualContinuationOfRunId: run1,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: {
+        provider: "codex" as const,
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+      },
+    },
+    {
+      id: run2,
+      ordinal: 3,
+      status: "failed" as const,
+      userMessageId: MessageId.make("u2"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: {
+        provider: "codex" as const,
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+      },
+    },
+    {
+      id: run3,
+      ordinal: 4,
+      status: "running" as const,
+      userMessageId: MessageId.make("u3"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: {
+        provider: "codex" as const,
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+      },
+    },
+  ];
+  const entries: Entry[] = [
+    message("Rebuild FigCraft skill", { runId: run1 }, "u1"),
+    message("Rebuilt and verified", { role: "assistant", runId: run1Retry }, "a1"),
+    message("Deploy broken migration", { runId: run2 }, "u2"),
+    message("Failed on step 2", { role: "assistant", runId: run2 }, "a2"),
+    message("Implement prompt accordion", { runId: run3 }, "u3"),
+    message("Working on accordion...", { role: "assistant", runId: run3, streaming: true }, "a3"),
+  ];
+
+  await using screen = await renderTimeline(entries, {
+    runs: runs as never,
+    isWorking: true,
+    runningRunId: run3,
+    latestRun: {
+      runId: run3,
+      status: "running",
+      startedAt: CREATED_AT,
+      completedAt: null,
+    },
+  });
+
+  await vi.waitFor(() => {
+    const header1 = screen.container.querySelector<HTMLButtonElement>(
+      '[data-task-accordion-id="u1"]',
+    );
+    const header2 = screen.container.querySelector<HTMLButtonElement>(
+      '[data-task-accordion-id="u2"]',
+    );
+    const header3 = screen.container.querySelector<HTMLButtonElement>(
+      '[data-task-accordion-id="u3"]',
+    );
+    expect(header1?.getAttribute("aria-expanded")).toBe("false");
+    expect(header1?.dataset.taskStatus).toBe("completed");
+    expect(header1?.textContent).toContain("1 retry");
+    expect(header2?.getAttribute("aria-expanded")).toBe("true");
+    expect(header2?.dataset.taskStatus).toBe("failed");
+    expect(header3?.getAttribute("aria-expanded")).toBe("true");
+    expect(header3?.dataset.taskStatus).toBe("active");
+  });
+
+  // Collapsed completed task hides its body until expanded
+  expect(screen.text()).not.toContain("Rebuilt and verified");
+  // Failed task and active task remain visible
+  expect(screen.text()).toContain("Failed on step 2");
+  expect(screen.text()).toContain("Working on accordion...");
+
+  // Clicking the collapsed header expands the original prompt and reply
+  const header1 = screen.container.querySelector<HTMLButtonElement>(
+    '[data-task-accordion-id="u1"]',
+  )!;
+  await click(header1);
+  await vi.waitFor(() => {
+    expect(header1.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.text()).toContain("Rebuilt and verified");
+  });
+
+  // Clicking again collapses it back
+  await click(header1);
+  await vi.waitFor(() => {
+    expect(header1.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("Rebuilt and verified");
+  });
+});

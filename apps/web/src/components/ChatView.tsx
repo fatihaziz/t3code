@@ -366,7 +366,8 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
-import { ForumRoom } from "./chat/ForumRoom";
+import { ForumRoom, InlineAllHandsPanel, type InlineAllHandsPanelProps } from "./chat/ForumRoom";
+import { useOpenThreadFamily } from "./ThreadRouteView";
 import { Button } from "./ui/button";
 import { MessagesSquare } from "lucide-react";
 import {
@@ -1627,15 +1628,22 @@ export default function ChatView(props: ChatViewProps) {
     preparedConnection,
   );
   const workflowThreadId = serverProjection?.thread.id ?? null;
+  const [assistantModePendingThreadId, setAssistantModePendingThreadId] = useState<string | null>(
+    null,
+  );
   const handleWorkflowAssistantModeChange = useStableCallback(
     (assistantMode: ThreadWorkflowAssistantMode) => {
-      if (!workflowThreadId) return;
+      if (!workflowThreadId || assistantModePendingThreadId === workflowThreadId) return;
+      const targetThreadId = workflowThreadId;
+      setAssistantModePendingThreadId(targetThreadId);
       void setThreadAssistantMode({
         environmentId,
         input: {
-          threadId: workflowThreadId,
+          threadId: targetThreadId,
           assistantMode,
         },
+      }).finally(() => {
+        setAssistantModePendingThreadId((current) => (current === targetThreadId ? null : current));
       });
     },
   );
@@ -2320,14 +2328,15 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string, replyTo?: number) => {
-    if (!isServerThread || activeThreadId === null) {
+  const sendAppMessage = async (text: string, replyTo?: number, targetThreadId?: ThreadId) => {
+    const destination = targetThreadId ?? activeThreadId;
+    if (!isServerThread || destination === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
     const result = await startThreadTurn({
       environmentId,
       input: {
-        threadId: activeThreadId,
+        threadId: destination,
         message: {
           messageId: newMessageId(),
           role: "user",
@@ -2352,6 +2361,12 @@ export default function ChatView(props: ChatViewProps) {
   const forumRoom = activeThreadId?.startsWith("forum:room:");
   const linkedForum = serverProjection?.messages.findLast((m) => m.forum?.kind === "link")?.forum
     ?.author;
+  const sendLinkedForumMessageStable = useStableCallback((text: string, replyTo?: number) =>
+    linkedForum ? sendAppMessage(text, replyTo, linkedForum) : Promise.resolve(),
+  );
+  const stopLinkedForumStable = useStableCallback(() =>
+    linkedForum ? sendAppMessage("/stop", undefined, linkedForum) : Promise.resolve(),
+  );
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -3177,6 +3192,54 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const { onResume, isResuming } = useComposerResume({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    activeThread,
+    resumableRunId,
+    hasHeldQueuedRuns,
+    canResume: canResume && missingWorkspace === null,
+    isSendBusy,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    composerRef,
+    persistThreadSettingsForNextTurn,
+    clearUsageLimitsFor,
+    scrollToEnd,
+    setThreadError,
+  });
+  const failedResumeRun = serverProjection?.runs.find(
+    (run) => run.id === resumableRunId && run.status === "failed",
+  );
+  const retryItem =
+    failedResumeRun && serverProjection
+      ? latestRootProviderFailureItem(failedResumeRun, serverProjection.turnItems)
+      : null;
+  const onRetryFailedRunStable = useStableCallback(() => {
+    if (canOperateThread && failedResumeRun && missingWorkspace === null) {
+      void onResume();
+    }
+  });
+  const failedRunRetry =
+    canOperateThread && failedResumeRun && retryItem
+      ? {
+          runId: failedResumeRun.id,
+          itemId: retryItem.id,
+          disabled:
+            !canResume ||
+            isResuming ||
+            isSendBusy ||
+            isRevertingCheckpoint ||
+            activeEnvironmentUnavailable ||
+            threadDetailLoading ||
+            missingWorkspace !== null,
+          onRetry: onRetryFailedRunStable,
+        }
+      : undefined;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -3189,6 +3252,8 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          onRetry: failedRunRetry?.onRetry,
+          retryDisabled: failedRunRetry?.disabled,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3627,26 +3692,6 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
-  const { onResume, isResuming } = useComposerResume({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    activeThread,
-    resumableRunId,
-    hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
-    isSendBusy,
-    isRevertingCheckpoint,
-    threadDetailLoading,
-    activeEnvironmentUnavailable,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    composerRef,
-    persistThreadSettingsForNextTurn,
-    clearUsageLimitsFor,
-    scrollToEnd,
-    setThreadError,
-  });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
@@ -3806,34 +3851,6 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(() => onResume());
-  const failedResumeRun = serverProjection?.runs.find(
-    (run) => run.id === resumableRunId && run.status === "failed",
-  );
-  const retryItem =
-    failedResumeRun && serverProjection
-      ? latestRootProviderFailureItem(failedResumeRun, serverProjection.turnItems)
-      : null;
-  const onRetryFailedRunStable = useStableCallback(() => {
-    if (canOperateThread && failedResumeRun && missingWorkspace === null) {
-      void onResume(failedResumeRun.modelSelection);
-    }
-  });
-  const failedRunRetry =
-    canOperateThread && failedResumeRun && retryItem
-      ? {
-          runId: failedResumeRun.id,
-          itemId: retryItem.id,
-          disabled:
-            !canResume ||
-            isResuming ||
-            isSendBusy ||
-            isRevertingCheckpoint ||
-            activeEnvironmentUnavailable ||
-            threadDetailLoading ||
-            missingWorkspace !== null,
-          onRetry: onRetryFailedRunStable,
-        }
-      : undefined;
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
   const readPromptHistoryStable = useStableCallback(readPromptHistory);
@@ -4379,15 +4396,15 @@ export default function ChatView(props: ChatViewProps) {
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
             {linkedForum && !forumRoom ? (
-              <div className="flex justify-center">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onOpenRelatedThreadStable(linkedForum)}
-                >
-                  <MessagesSquare /> {gt`Open All Hands`}
-                </Button>
-              </div>
+              <InlineLinkedForum
+                key={linkedForum}
+                environmentId={environmentId}
+                roomId={linkedForum}
+                providers={providerInstanceEntries}
+                canOperate={canOperateThread && !activeEnvironmentUnavailable}
+                onPost={sendLinkedForumMessageStable}
+                onStop={stopLinkedForumStable}
+              />
             ) : null}
             {forumRoom && routeThreadDetailRef && serverThreadHistory.hasMoreHistory && (
               <ForumHistorySync threadRef={routeThreadDetailRef} />
@@ -4886,9 +4903,11 @@ export default function ChatView(props: ChatViewProps) {
                                 <ThreadWorkflowStatusBar
                                   action={hiveControl}
                                   trailingDock={kyotoRadioDock}
-                                  {...(canOperateThread && serverProjection?.thread.workflowState
+                                  {...(canOperateThread && workflowThreadId !== null
                                     ? {
                                         onAssistantModeChange: handleWorkflowAssistantModeChange,
+                                        assistantModePending:
+                                          assistantModePendingThreadId === workflowThreadId,
                                       }
                                     : {})}
                                   workflowState={serverProjection?.thread.workflowState ?? null}
@@ -5176,14 +5195,16 @@ function preventMiddleClickPasteOutsideEditable(event: ReactMouseEvent) {
 }
 
 // A room is capped at 64 posts. Load its opening roster even if the first snapshot starts later.
-const forumHistoryAtom = Atom.family(({ environmentId, threadId }: ScopedThreadRef) =>
-  Atom.make((get): boolean => {
+const forumHistoryAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key);
+  return Atom.make((get): boolean => {
+    if (!ref) return false;
     const controller = new AbortController();
     get.addFinalizer(() => controller.abort());
     void runAtomCommand(
       get.registry,
       threadEnvironment.loadEarlierHistory,
-      { environmentId, input: { threadId, throughStart: true } },
+      { environmentId: ref.environmentId, input: { threadId: ref.threadId, throughStart: true } },
       { signal: controller.signal },
     ).then((result) => {
       if (
@@ -5194,12 +5215,45 @@ const forumHistoryAtom = Atom.family(({ environmentId, threadId }: ScopedThreadR
       }
     });
     return false;
-  }),
-);
+  });
+});
+
+function InlineLinkedForum({
+  environmentId,
+  roomId,
+  providers,
+  canOperate,
+  onPost,
+  onStop,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: ThreadId;
+  readonly providers: InlineAllHandsPanelProps["providers"];
+  readonly canOperate: boolean;
+  readonly onPost: (text: string, replyTo?: number) => Promise<void>;
+  readonly onStop: () => Promise<void>;
+}) {
+  const roomRef = scopeThreadRef(environmentId, roomId);
+  useOpenThreadFamily(roomRef, true);
+  const projection = useQuietThreadProjection(roomRef)?.projection;
+  const history = useThreadHistory(roomRef);
+  return (
+    <>
+      {history.hasMoreHistory ? <ForumHistorySync threadRef={roomRef} /> : null}
+      <InlineAllHandsPanel
+        messages={projection?.messages ?? []}
+        providers={providers}
+        canOperate={canOperate}
+        onPost={onPost}
+        onStop={onStop}
+      />
+    </>
+  );
+}
 
 function ForumHistorySync({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const atom = forumHistoryAtom(threadRef);
+  const atom = forumHistoryAtom(scopedThreadKey(threadRef));
   const retry = useAtomRefresh(atom);
   return useAtomValue(atom) ? (
     <Button variant="ghost" size="sm" onClick={retry}>

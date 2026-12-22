@@ -8,6 +8,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { continuationChainRunIds } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as DateTime from "effect/DateTime";
 
 type Status = OrchestrationV2Subagent["status"];
@@ -38,12 +39,20 @@ function hiveRequestKey(taskId: string) {
   }
 }
 
-// Count reported tasks, never requested seats or selections.
-export function swarmRunSummary(tasks: readonly OrchestrationV2Subagent[], runId: RunId) {
+// Count reported tasks across the lead's continuation chain, never requested seats or selections.
+export function swarmRunSummary(
+  tasks: readonly OrchestrationV2Subagent[],
+  runIds: RunId | ReadonlySet<RunId>,
+) {
   const counts = new Map<Status, number>();
   let latest: OrchestrationV2Subagent | undefined;
   for (const task of tasks) {
-    if (task.runId !== runId) continue;
+    if (
+      typeof runIds === "string"
+        ? task.runId !== runIds
+        : task.runId === null || !runIds.has(task.runId)
+    )
+      continue;
     const status = task.parked ? "waiting" : task.status;
     counts.set(status, (counts.get(status) ?? 0) + 1);
     if (
@@ -61,19 +70,22 @@ export function hiveTeamRows(
   projection: ThreadStructure,
   tasks: readonly OrchestrationV2Subagent[],
 ) {
+  const chainRunIds = continuationChainRunIds(runId, projection.runs);
   const workers = new Map(
     projection.thread.workflowState?.workers
-      .filter((worker) => worker.ownerRunId === runId)
+      .filter((worker) => worker.ownerRunId != null && chainRunIds.has(worker.ownerRunId))
       .map((worker) => [worker.workerId, worker]),
   );
   const items = new Map(
     projection.turnItems.flatMap((item) =>
-      item.type === "subagent" && item.runId === runId ? [[item.subagentId, item] as const] : [],
+      item.type === "subagent" && item.runId !== null && chainRunIds.has(item.runId)
+        ? [[item.subagentId, item] as const]
+        : [],
     ),
   );
   const byKey = new Map(team.helpers.map((helper) => [helper.id, helper]));
   const observed = tasks
-    .filter((task) => task.runId === runId)
+    .filter((task) => task.runId !== null && chainRunIds.has(task.runId))
     .map((task) => {
       const key = task.origin === "app_owned" ? hiveRequestKey(task.id) : undefined;
       return {

@@ -9,6 +9,8 @@ import {
   type ChatAttachment,
   type OrchestrationMessageContext,
   MessageId,
+  type OrchestrationV2Run,
+  type RunId,
   ThreadId,
   type ForumEntry,
   ModelSelection,
@@ -17,6 +19,10 @@ import {
   type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import {
+  continuationSourceRunId,
+  rootContinuationRun,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -930,14 +936,46 @@ export const forum = Effect.fn("Forum.agent")(
     if (input.action === "open") {
       if (caller.startsWith("forum:") || !input.requestId?.trim() || !input.text?.trim())
         return yield* refuse("Open requires an originating agent, requestId and topic.");
-      const message = (yield* threads.getMessagesById(caller, [active.userMessageId])).get(
-        active.userMessageId,
+      let allRuns: ReadonlyArray<OrchestrationV2Run> | undefined;
+      let rootMessageId: MessageId | undefined;
+      if (continuationSourceRunId(active) !== undefined) {
+        allRuns = (yield* threads.getThreadRecords(caller, ["runs"])).runs;
+        const rootRun = rootContinuationRun(active, allRuns);
+        if (rootRun.userMessageId !== active.userMessageId) {
+          rootMessageId = rootRun.userMessageId;
+        }
+      }
+      const fetched = yield* threads.getMessagesById(
+        caller,
+        rootMessageId === undefined
+          ? [active.userMessageId]
+          : [active.userMessageId, rootMessageId],
       );
+      const message = fetched.get(active.userMessageId);
+      const rootMessage = rootMessageId === undefined ? undefined : fetched.get(rootMessageId);
+      let effectiveTeam = message?.context?.team ?? rootMessage?.context?.team;
+      let delegatedCursor = rootMessage ?? message;
+      const visitedOrigins = new Set<RunId>();
+      while (!effectiveTeam && delegatedCursor?.delegatedCompletion?.parentRunId !== undefined) {
+        allRuns ??= (yield* threads.getThreadRecords(caller, ["runs"])).runs;
+        const delegatedParent = allRuns.find(
+          (candidate) => candidate.id === delegatedCursor?.delegatedCompletion?.parentRunId,
+        );
+        if (delegatedParent === undefined) break;
+        const originRun = rootContinuationRun(delegatedParent, allRuns);
+        if (visitedOrigins.has(originRun.id)) break;
+        visitedOrigins.add(originRun.id);
+        const originMessage = (yield* threads.getMessagesById(caller, [
+          originRun.userMessageId,
+        ])).get(originRun.userMessageId);
+        effectiveTeam = originMessage?.context?.team;
+        delegatedCursor = originMessage;
+      }
       if (
         !message ||
         message.context?.guest ||
-        message.context?.team?.mode === "one" ||
-        message.context?.team?.mode === "compare" ||
+        effectiveTeam?.mode === "one" ||
+        effectiveTeam?.mode === "compare" ||
         message.senderThreadId?.startsWith(roomPrefix)
       )
         return yield* refuse("This turn cannot open another All Hands.");

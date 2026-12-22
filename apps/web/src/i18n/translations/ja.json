@@ -1,6 +1,8 @@
 {
   "000365af57580164": "分かりにくい",
   "00059e31915373d2": [["_gt_1"], " KB SOUL"],
+  "93de86de1b4a1852": "Timing by SOUL revision group",
+  "335815f339ffd8d4": "Correction flags are estimates from the next message. Confidence refers to era grouping, not completion.",
   "000846f1079f38a2": "デフォルト",
   "000b0df227182d39": "別のアドレス…",
   "000eb0d8ff801e9b": "コンテキスト",
@@ -104,7 +106,6 @@
   "00db4a9a7aee6adb": "保存先のパスを選択し、Enter を押してクローンします。",
   "00e01016036ec853": "このストップのメモ",
   "00ead26b6ddcf38c": "このスレッドで競合を解決",
-  "00eb787b9281beff": "SOUL.md Era Blame",
   "00f3d1a9386325ff": "この OpenDocument ファイルには読み取り可能なコンテンツがありません。",
   "00fa39796ba143d1": "実行中",
   "00fd39155f15d018": "この環境のサーバーはまだ対応済みをサポートしていません。対応済みを使うにはサーバーを更新してください。",
@@ -192,6 +193,8 @@
   "01b253117b8dcb05": ["読み取り ", ["bytes"]],
   "01b498bc46bc79d1": [["name"], " をプレビュー"],
   "01bb4eccc3dc49f0": "Max effort",
+  "4bb198f9828f514b": "Median turn duration by SOUL.md era and effort",
+  "2f98f652ce1342be": "Minutes per matched turn. Task mix and difficulty can vary between eras.",
   "01c39250fb1cebcd": "ビューポートを回転",
   "01c4c228140e4c4d": [["name"], " を移動"],
   "01c6bbc1f4d6794d": [
@@ -641,7 +644,6 @@
   "07376fb60aafbb40": ["拒否 · ", ["path"]],
   "0739a81c1e02a6b3": "サインインしました。",
   "073ad21690501dcf": "スナップショットを使うにはデスクトップアプリを更新してください。",
-  "0744d979c5ea06a4": "Controlled for reasoning_effort so effort=max runs do not distort SOUL.md blame.",
   "074b2e6983bd5858": "プルリクエストの URL を貼り付けるか、123 / #123 を入力してください。",
   "074d225fd9ccdd66": "アプリケーションの現在のバージョン。",
   "074ed33cf9045725": "Android デバイス",
@@ -2524,6 +2526,7 @@
   "1cc3606699b32265": "環境リクエストの認可証明を作成できませんでした。",
   "1ccb63be368ad475": [["environment"], " に別の接続方法が追加されました。"],
   "1ccd2b6285a40bc2": ["(n=", ["_gt_1"], ", ", ["_gt_2"], " tools, ", ["_gt_3"], "% >15m)"],
+  "ef0ce2139c85dfa1": "Median turn duration by SOUL.md era and reasoning effort",
   "1cd07ed99a80c170": "コミットとプルリクエストの文章作成",
   "1cd9f4b9279781b9": "MCP の URL をクリップボードにコピーできませんでした。",
   "1ce32298d5826604": "計画を見直す",
@@ -2885,6 +2888,7 @@
   "21755d6e9eaa5f1c": "音声入力を開始",
   "217b8df0fc8e3f8c": "MCP の URL をコピーする際にクリップボード API を利用できませんでした。",
   "2184ca1f87ab8c6f": "Try switching the model filter to All models or expanding the time window.",
+  "acd897278f4f6220": "Timed turns",
   "2188eee8f81b0f51": "サブエージェントを開く",
   "2188f8c4a49df39f": "プルリクエスト PR ガイド付き レビュー ガイド 好み テイスト プロンプト カスタム review guide",
   "2189dabefce2613a": "音声の文字起こしに失敗しました。[設定] → [音声] で送信先を確認してください。",
@@ -3365,6 +3369,28 @@
   "26fbf055c91139cc": "削除されませんでした。サーバー上では何も変更されていません。",
   "26fefa51882ff187": "退避がいっぱいです",
   "27058f07fb4b5813": [["_gt_1"], " (", ["_gt_2"], "KB +overlay)"],
+  "d8b664bd2228cc56": "Request outcomes",
+  "3228b5f3686c159e": ["Restart continuations: ", ["_gt_1"]],
+  "230c0db8a9083b13": "T3 request history unavailable.",
+  "a8b99bdb4334ef10": "No human requests match these filters.",
+  "c371d3d7f5e5a61f": "T3 request outcomes",
+  "1474231048fd9360": "T3 requests",
+  "0cbc5e6e10555c6d": "Met",
+  "44b5bc8346ac77da": "Missed",
+  "8893e2dd544faa52": "Abandoned",
+  "42210a1178f7fcc0": "Corrections",
+  "2486efc2caf6f00b": "Repeats",
+  "48dc9cfd939f5748": "No restart",
+  "950f0bfa2dcfe8ec": "Restarted",
+  "5f0d5191513f9897": "Only evidence-reviewed requests have a verdict. Unknown includes unreviewed work. Corrections and repeats are estimated message counts. Stopped runs may still have delivered.",
+  "27afa353567e0bbf": [
+    "Separate timing sample: ",
+    ["_gt_1"],
+    " matched Codex turns, ",
+    ["_gt_2"],
+    " without a matching SOUL revision."
+  ],
+  "9b387c664971254b": "SOUL.md eras",
   "2705d52ee06ccf36": [
     "そこにはインストールされていないため、",
     ["repository"],
@@ -4077,7 +4103,6 @@
       }
     ]
   ],
-  "2efda899ca706b53": ["Era ", ["_gt_1"], " Tail Stalls (>15m)"],
   "2eff0cc7af7b3bef": "ヘルパーの人数",
   "2f0365a92862cf13": "ツール",
   "2f0c483a5aea8b35": "アートワーク",
@@ -4226,6 +4251,7 @@
   "305dbd9eab931373": "ヘッダーを削除",
   "3061e50bc3dcb4ed": "このタスクは削除されたか、別のプロジェクトに属しています。プロジェクトのフィルターを確認してください。",
   "3063dcbcaac2ce0d": "Could not analyze SOUL.md eras",
+  "6990f7b5f7f5106c": "No matching timed turns in this window",
   "306462f7543ee037": "入力欄: 送信して新しいスレッドを開始",
   "3067f0998a85baff": [["login"], " のプロフィールを開く"],
   "306998211e8d0b54": "計測対象のアプリケーション I/O",
@@ -5640,7 +5666,6 @@
   "3e471b43f85cfdd0": "Web で chatgpt.com/plugins を開き、[+]、[Add custom MCP server] の順に選択します。",
   "3e49cb6102c735e1": "エージェントにデバイスの操作を許可",
   "3e4b562f883d33b8": "他のクライアント 1 台を取り消しました",
-  "3e4f789e6b3e5d1b": "Need >=3 tasks in an era",
   "3e597ec938e7551b": "あなた:",
   "3e5dfaef8d5cc08a": "このプロジェクトで上書きされています",
   "3e68dc9ebf575f54": "プルリクエスト",
@@ -7991,6 +8016,7 @@
     "。セットアップの進行状況を表示します。"
   ],
   "57400e65885df450": "自動オフ",
+  "b8d3eceac2377c06": "Round",
   "574584b1cd0a6a88": "ローカルの変更があるワークツリーを保持",
   "574819fc38a37ad1": "プロバイダーのスキルを実行",
   "57496b93966ad0f7": "このスレッドはあなたの対応を待っています。スヌーズする前に保留中のリクエストに応答してください。",
@@ -9152,6 +9178,8 @@
   ],
   "655aa807b4328a51": "受け入れチェックはまだ記録されていません。",
   "655c3d6f7196fc74": [["_gt_1"], " · exact SOUL match"],
+  "9c72ed05a0a8ae22": ["Shortest median · Era ", ["_gt_1"], " · ", ["_gt_2"]],
+  "9a832c3b8d5241ce": "Shortest median",
   "655e5ff47f47156c": [["resetsAt"], " にリセット"],
   "6567cec7258fcbc9": "共有のバックグラウンドポリシー",
   "6568a6668e0f3f9d": "WSL を利用できないため、代わりに Windows で実行しています。この設定をクリアするには WSL をオフにしてください。",
@@ -9652,7 +9680,6 @@
       }
     ]
   ],
-  "6a14a38acbdd23bc": ["Peak Era (Era ", ["_gt_1"], " · ", ["_gt_2"], ")"],
   "6a19ec67db3fa549": "日曜日",
   "6a1b4100eb1d93cb": "Atlassian アカウントがアクセスできるすべてのリポジトリに到達できます。",
   "6a1d62b29c4562f0": "Labs の機能は安定していません",
@@ -10487,7 +10514,6 @@
     " を開く"
   ],
   "72b0c7e586a1c485": "押している間だけ録音",
-  "72b4e0dcb665ec04": "Verdict",
   "72bf1ab52466d9a7": "デバイスのエラーを閉じる",
   "72c2bd3bc227aba3": "標準",
   "72c4913365ddfd69": "ACP の操作に失敗しました。",
@@ -10509,6 +10535,7 @@
   "72dba8a6224b38cf": "実行に失敗しました",
   "72dea87608e4858d": [["version"], " に更新"],
   "72e966799009968c": ">15m",
+  "74846f6e06361673": "Flagged",
   "72ed38b42795f9db": [["limit"], " 個中 ", ["used"], " 個のトンネルを使用中"],
   "72f8e14b1246d224": "この応答に返信",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
@@ -13148,7 +13175,6 @@
   "8eacea665a81477b": "未設定",
   "8eacf69a511fca58": "コミットとプルリクエストの文章作成をデフォルトにリセット",
   "8eadb8b01f860f30": "T3 Code での対象となる使用には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
-  "8eadde6c882587ac": "User Corr",
   "8eb455d90018a03f": "最初のフェーズで開始します",
   "8eb707d9834e4ba3": ["接続先: ", ["url"]],
   "8eb77e1d870796b9": "ライム",
@@ -13398,6 +13424,9 @@
     " を付与してください。"
   ],
   "915c92ecde05b381": "保留中",
+  "fd3e931bb0e9f364": "Collapse All Hands",
+  "b3bece88bc892cb0": "Expand All Hands",
+  "b37622cc82e7e330": [["used"], "/", ["limit"]],
   "9166fb07e13f1ba7": "戻ってきたとき",
   "916cac37cfe13e64": "この操作は元に戻せません。",
   "916d94493a523a44": "キュー内のメッセージの編集をキャンセル",
@@ -13853,7 +13882,6 @@
   "97040363f1f62ee7": "詳細を表示",
   "97041f24cb34b781": "リセットクレジットを使用できませんでした。",
   "9707bea3eb79cb1a": "別のマシンへの暗号化されていない HTTP のため、T3 Code はサインイン情報を送りません。",
-  "971420c9a3058dfe": "No matching SOUL.md tasks found in this window",
   "97159b8f9c3349a4": "使用量 クォータ レート制限 リセット 復旧 続行 usage limit",
   "971ac9e4c3a1fbad": "T3 Code が管理しています。",
   "971b21465081ce11": "準備ができたら送信",
@@ -15068,7 +15096,6 @@
       }
     ]
   ],
-  "47d1f18febba7379": "Open All Hands",
   "a424fe10a4cfed9d": [
     ["host"],
     " の T3 Code がこのデバイスのサインインを受け付けませんでした。再試行するか、T3 Connect からサインアウトして再度サインインしてください。"
@@ -15488,7 +15515,6 @@
   "a844a27ea5562bea": "集約すると、最初の配信からの期間が終了したときに最新のペイロードで 1 回だけ実行します。キーが空の場合は通常どおり実行します。",
   "a84968b2e0b44ae9": "アクセント",
   "a8522353343a1b62": "リンク済みの環境を削除",
-  "a85679844ad2ac22": "Median task duration by SOUL.md era and reasoning effort",
   "a85d67300d52c648": "接続できるのはこのマシンだけです。リモートでペアリングするには、ループバック以外のホストで再起動してください。",
   "a85e5014889a9732": "幅 全幅 列 レイアウト メッセージ 入力欄 モニター wide width",
   "a86874fadf5bd02d": [["environment"], " の設定を待っています。"],
@@ -16181,6 +16207,31 @@
   "af62f47adc48f93d": "パブリック",
   "af663e8520bb5888": "バックグラウンドアクティビティ",
   "af6bc7ae73374c91": "作業履歴を読み込んでいます",
+  "cd554f561fe73137": "Failed",
+  "0530802fc240787c": "Stopped",
+  "4cc668df891b3570": "In progress",
+  "49ae595568fb41b7": "Completed",
+  "4b10cc6976f8dedc": "Prompt",
+  "beced2070712a761": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " retry"],
+        "other": [["count"], " retries"]
+      }
+    ]
+  ],
+  "d1a3ef3fda62000b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+", ["count"], " follow-up"],
+        "other": ["+", ["count"], " follow-ups"]
+      }
+    ]
+  ],
   "af6e26f55b8534f4": [["host"], " で T3 Code が実行中であることを確認してください。"],
   "af78759c2937cec5": "このスレッドにはまだサブエージェントがありません。",
   "af7899e312a4e8a6": "コメントを追加…",
@@ -16789,7 +16840,6 @@
   "b52370a0dcac31a2": "パネルのアニメーションプレビューを再生",
   "b526890a6850ee95": "マイクを更新",
   "b52d5696e3dd83ca": "手動で入力",
-  "b53397a8c7539d51": "Median Task Duration (minutes) by SOUL.md Era & Reasoning Effort",
   "b534d4cd528ede39": "モデルの設定とカスタムモデルは選択した環境に保存され、接続されているデバイス間で共有されます。",
   "b536c4170fcefd03": "Kyoto Rain Radio",
   "b539d307638ab1f2": "効率コンテキスト上限を設定",
@@ -18985,6 +19035,11 @@
   "cdac45c7efe1cfcc": "なし",
   "cdaf8495788f5c45": "Git 操作を実行中です。",
   "cdb2348f69bc119f": [["_gt_1"], "s med · ", ["_gt_2"], "% corr (n=", ["_gt_3"], ")"],
+  "88c225d63d08bc15": "Requires three timed turns",
+  "d522df6e568c371d": ["Longest median · Era ", ["_gt_1"], " · ", ["_gt_2"]],
+  "c19e7b6426d1f6ac": "Longest median",
+  "2b1c3038dcb8dc49": ["Era ", ["_gt_1"], " turns over 15m"],
+  "09154cac6d33c489": "Latest turns over 15m",
   "cdb305d7c5065a39": "スレッド",
   "cdb30c93e57d9abc": "このメッセージの準備中に下書きが変更されました。内容を確認して、もう一度保存してください。",
   "cdba0f49a3696806": "新しいセッションを開始します。以前のメッセージは表示されたままです",
@@ -19583,7 +19638,6 @@
   "d35e3d78db4d3e28": "詳細設定 (1 つの環境)",
   "d35fe55664fb3c2c": "モデル ID",
   "d36051f565e7adbe": "モデルをダウンロードできませんでした。環境の接続とディスク容量を確認してください。",
-  "d36539c80bd9544b": "Grouped by actual loaded SOUL.md content in each Codex session and classified automatically by era boundaries.",
   "d368f8bcfca38fdd": "コミットとプルリクエストのカスタム指示",
   "d3712f31ab236465": "このファイルは利用できません。",
   "d37284be709c98cf": "更新をインストールできませんでした",
@@ -19826,7 +19880,6 @@
   "d5f227e47758c149": "T3 のサブエージェントに作業を割り振るよう依頼する",
   "d5f8adfb2413e4cc": [["label"], ": 残り ", ["remaining"], "%、期間の残り ", ["timeLeft"], "%"],
   "d5fd2016193915a0": [["label"], " (ローカル)"],
-  "d5feb382146c3d7b": "Worst Era",
   "d5fee41d56b41893": "ファイルの抜粋",
   "d614e1263207ab30": [
     [
@@ -19996,7 +20049,6 @@
   "d724ac4919368a30": "更新の背景",
   "d727d9bff27ebe3d": "T3 Code を再起動",
   "d72c13c30407b66f": "マネージドトンネル",
-  "d7303f07d3336e1b": "Latest Tail Stalls (>15m)",
   "d732f806391636c1": "インポート",
   "d73be50d0ec65421": "ペアリングコードをコピーできませんでした",
   "d7417ba9f3a49bf5": "リンク先の「共有とアクセス」、または t3 pair から",
@@ -20603,6 +20655,7 @@
   "de1ce76602af2a2d": "別のアカウント",
   "de2248fe4369cff5": "期間の長さが異なるため、合計の増減率は非表示にして 1 日平均を優先表示しています。",
   "de3548bed761d666": "Conf",
+  "3aaadfc893b03bfe": "Timing note",
   "de362c885cc0eb94": "スレッドで指摘事項を修正",
   "de36e8073b449873": "キャンセル",
   "de3f2fa2c1500ee8": [
@@ -22228,7 +22281,6 @@
   ],
   "efe0ddbb5f1a3c1c": "Cookie が見つかりません",
   "efe351f7ec99eea8": "この応答を読み上げられませんでした。",
-  "efe3c80cf7494891": "Tasks Analyzed",
   "efe494823426a7f9": "もう一度サインイン",
   "efe7838e919d703a": "参加を許可すると、ゲストはコマンドの出力やエージェントの推論を含むスレッドを閲覧し、エージェントに直接メッセージを送れます。",
   "efea9381e4240de0": [["name"], " を下へ移動"],
@@ -22553,7 +22605,6 @@
   "f3941fb9826ff5bc": "ステータスとメッセージ",
   "f398801cdffd7c63": "承認済み（あなた）",
   "f39eb68f8fe1edc6": "このショートカットを確認できませんでした。",
-  "f3a05e2629791cdc": "SOUL.md Blame Breakdown",
   "f3a2a928169c154f": "差分",
   "f3a5f4bcd1a42c23": "テーマを追加しましたが、選択できませんでした。もう一度お試しください。",
   "f3ab6e5bf749dd05": "ゴールがトークン予算に達しました",
@@ -23161,7 +23212,6 @@
   ],
   "fa70d2a49fb3a393": "解決済みにする",
   "fa7305d81d40046f": "更新",
-  "fa73237f16b52bac": "Peak Era",
   "fa7abddc6635a0c7": "プレビュー",
   "fa7d4ad3c25e571f": "スレッド詳細カードに表示する項目を選びます。カード上で右クリックするとこの一覧が開き、項目をドラッグすると移動できます。",
   "fa7de5b27d4622aa": "新しいタブで開く",
@@ -23292,7 +23342,6 @@
   "fbeef3b406bf39c9": "メディアを利用できません",
   "fbf55f7b88a7ed01": "数式のレンダリングをデフォルトにリセット",
   "fbf7274fe7a1fbfe": "T3 Code は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
-  "fbfb2b1af2cd2b8f": ["Worst Era (Era ", ["_gt_1"], " · ", ["_gt_2"], ")"],
   "fc03a0237e29235f": "この環境とペアリング",
   "fc03ea4f0b8998b7": "/side と同じ",
   "fc05a3512bf05489": "確認しています…",
@@ -23368,6 +23417,13 @@
   "fcb59aa57586e96b": "スタックをリベース",
   "fcb5f3c4d4753326": "この接続ではコマンドを承認できません。ターミナルを使用できるクライアントを使ってください。",
   "fcbca8397c224c3f": "ワークフロー進捗",
+  "b3e720e390720b41": "Assistant mode: Updating…",
+  "b25db503c732be15": "Assistant mode: On (read-only)",
+  "81a78a261212a216": "Assistant mode: Off (read-only)",
+  "605a298d9775ebcd": ["Assistant mode: On (", ["model"], "). Click to disable."],
+  "d8dee2e6c4cb89e0": "Assistant mode: On. Delegates substantive checks to Assistant.",
+  "63d6873a86c5cfe7": ["Assistant mode: Off (", ["model"], "). Click to enable."],
+  "3ccb5d8c6374c4d5": "Assistant mode: Off. Works directly unless delegation is requested.",
   "fcc3128b08de70fe": "プロジェクトを選択",
   "fcc675dbe55a5611": "作成者",
   "fccf8a01b9edab46": "デフォルトが異なります。推論レベルを編集するには、環境を 1 つ選択するか共通のモデルを選んでください。",

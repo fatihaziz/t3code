@@ -972,6 +972,7 @@ describe("deriveMessagesTimelineRows", () => {
         activeTurnStartedAt: input.working ? DateTime.formatIso(at(72)) : null,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
+        taskAccordionEnabled: false,
       });
     const shape = (timeline: ReadonlyArray<MessagesTimelineRow>) =>
       timeline.map((row) =>
@@ -1116,6 +1117,7 @@ describe("deriveMessagesTimelineRows", () => {
         ...(expandedRunIds === undefined ? {} : { expandedRunIds }),
         turnDiffSummaries: [],
         supportsConversationRollback: false,
+        taskAccordionEnabled: false,
       });
     const shape = (timeline: ReadonlyArray<MessagesTimelineRow>) =>
       timeline.map((row) =>
@@ -1515,6 +1517,7 @@ describe("v2 run and attempt history", () => {
     const rowIds = (timelineEntries: TimelineEntry[], toolCallVisibility?: "zen" | "hideAll") =>
       deriveMessagesTimelineRows({
         timelineEntries,
+        taskAccordionEnabled: false,
         isWorking: false,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
@@ -1598,6 +1601,7 @@ describe("v2 run and attempt history", () => {
     ) =>
       deriveMessagesTimelineRows({
         timelineEntries,
+        taskAccordionEnabled: false,
         expandedRunIds: new Set([runId]),
         isWorking: latestRun !== undefined,
         ...(latestRun ? { latestRun } : {}),
@@ -2123,6 +2127,7 @@ describe("v2 run and attempt history", () => {
         isWorking: false,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
+        taskAccordionEnabled: false,
       });
 
       const foldedRunIds = rows.flatMap((row) => (row.kind === "turn-fold" ? [row.runId] : []));
@@ -2345,7 +2350,11 @@ describe("streaming v2 row projection", () => {
         renewedInput,
         nextTimeline,
       );
-      const renewedRowsInput = { ...input, timelineEntries: renewedTimeline.entries };
+      const renewedRowsInput = {
+        ...input,
+        timelineEntries: renewedTimeline.entries,
+        taskFoldOverrides: new Map([["history-user", true]]),
+      };
       const renewed = deriveMessagesTimelineRowsWithState(renewedRowsInput, next);
       expect(renewed.rows).toEqual(deriveMessagesTimelineRows(renewedRowsInput));
       if (kind !== "file") {

@@ -39,8 +39,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    /** Set when the provider process exited under a live server; absent means a server restart. */
-    cause: Schema.optional(Schema.Literal("provider_exit")),
+    /** Set when the provider process exited under a live server or a Swarm Lead retries a retryable failure; absent means a server restart. */
+    cause: Schema.optional(Schema.Literals(["provider_exit", "lead_retry"])),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -557,33 +557,71 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const nowIso = DateTime.formatIso(now);
           yield* Effect.forEach(
             effects,
-            (effect) => sql`
-              INSERT INTO orchestration_v2_effect_outbox (
-                effect_id,
-                command_id,
-                thread_id,
-                effect_type,
-                payload_json,
-                status,
-                attempt_count,
-                available_at,
-                created_at,
-                updated_at
-              )
-              VALUES (
-                ${effect.id},
-                ${effect.commandId},
-                ${effect.threadId},
-                ${effect.request.type},
-                ${encodeRequest(effect.request)},
-                'pending',
-                0,
-                ${DateTime.formatIso(effect.availableAt ?? now)},
-                ${nowIso},
-                ${nowIso}
-              )
-              ON CONFLICT(effect_id) DO NOTHING
-            `,
+            (effect) => {
+              const availableAtIso = DateTime.formatIso(effect.availableAt ?? now);
+              const payloadJson = encodeRequest(effect.request);
+              return effect.request.type === "provider-runtime.continue"
+                ? sql`
+                    INSERT INTO orchestration_v2_effect_outbox (
+                      effect_id,
+                      command_id,
+                      thread_id,
+                      effect_type,
+                      payload_json,
+                      status,
+                      attempt_count,
+                      available_at,
+                      created_at,
+                      updated_at
+                    )
+                    VALUES (
+                      ${effect.id},
+                      ${effect.commandId},
+                      ${effect.threadId},
+                      ${effect.request.type},
+                      ${payloadJson},
+                      'pending',
+                      0,
+                      ${availableAtIso},
+                      ${nowIso},
+                      ${nowIso}
+                    )
+                    ON CONFLICT(effect_id) DO UPDATE SET
+                      command_id = excluded.command_id,
+                      payload_json = excluded.payload_json,
+                      available_at = excluded.available_at,
+                      updated_at = excluded.updated_at
+                    WHERE orchestration_v2_effect_outbox.status = 'pending'
+                      AND excluded.available_at > orchestration_v2_effect_outbox.available_at
+                  `
+                : sql`
+                    INSERT INTO orchestration_v2_effect_outbox (
+                      effect_id,
+                      command_id,
+                      thread_id,
+                      effect_type,
+                      payload_json,
+                      status,
+                      attempt_count,
+                      available_at,
+                      created_at,
+                      updated_at
+                    )
+                    VALUES (
+                      ${effect.id},
+                      ${effect.commandId},
+                      ${effect.threadId},
+                      ${effect.request.type},
+                      ${payloadJson},
+                      'pending',
+                      0,
+                      ${availableAtIso},
+                      ${nowIso},
+                      ${nowIso}
+                    )
+                    ON CONFLICT(effect_id) DO NOTHING
+                  `;
+            },
             { concurrency: 1, discard: true },
           );
           // EventSink owns the corresponding post-commit notification.

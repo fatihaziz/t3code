@@ -114,6 +114,18 @@ preset summary; the chair and every member retain independent assignments.
 - Reasoning changes take effect in the draft. Permission changes use a
   separate preview and explicit confirmation.
 
+### Task accordion
+
+When a conversation has two or more user tasks, group each task under a
+collapsible header row. Auto-collapse earlier completed tasks while keeping
+active, failed, and the latest task expanded. Group manual, restart, and
+usage-limit retries plus steers under their initiating prompt with tabular
+counts rather than creating separate entries. Collapsed headers show status
+icon, prompt preview, retry/follow-up badges, timestamp, and disclosure
+chevron; expanded headers show status and collapse controls without repeating
+the prompt text below them. Keep Thread Find, citations, pending approvals,
+minimap jumps, and remembered scroll positions able to reveal folded tasks.
+
 ### Requests and results
 
 Keep the task and mode visible first. Fold skills, model eligibility and

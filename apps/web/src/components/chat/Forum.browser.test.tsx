@@ -15,7 +15,7 @@ import { render } from "../../../test/render";
 import appCss from "../../index.css?inline";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { TeamComposer } from "./TeamComposer";
-import { ForumRoom } from "./ForumRoom";
+import { ForumRoom, InlineAllHandsPanel } from "./ForumRoom";
 
 const instanceId = ProviderInstanceId.make("codex");
 const lead = { instanceId, model: "gpt-5.4" };
@@ -514,4 +514,212 @@ it("renders an attributed handoff and retains the human reply if delivery fails"
   expect(go).toHaveBeenCalledWith(parent);
   await screen.getByRole("button", { name: "Stop" }).click();
   expect(stop).toHaveBeenCalledOnce();
+});
+
+it("renders InlineAllHandsPanel inline inside a parent thread with handoff header and collapse toggle", async () => {
+  using _css = styles();
+  const parent = ThreadId.make("parent");
+  const room = ThreadId.make("forum:room:inline");
+  const now = DateTime.makeUnsafe(1000);
+  const common = {
+    threadId: room,
+    nodeId: null,
+    runId: null,
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    attachments: [],
+    creationSource: "server",
+    createdBy: "agent",
+    role: "assistant",
+  } as const;
+  const messages: OrchestrationV2ConversationMessage[] = [
+    {
+      ...common,
+      id: MessageId.make("open"),
+      forum: { kind: "open", sequence: 1, author: parent, requestId: "open", roster },
+      text: "Which route keeps the bridge open?",
+    },
+    {
+      ...common,
+      id: MessageId.make("finding"),
+      forum: {
+        kind: "finding",
+        sequence: 2,
+        author: ThreadId.make("forum:peer:inline:0"),
+        requestId: "post",
+      },
+      text: "#2 · Member 1 · Reviewer · antigravity/gemini-helium · finding\n\nThe west route keeps both lanes open.",
+    },
+  ];
+  const post = vi.fn().mockResolvedValue(undefined);
+  const stop = vi.fn().mockResolvedValue(undefined);
+  await page.viewport(920, 720);
+  document.documentElement.classList.add("dark");
+  await using screen = await render(
+    <div className="flex flex-col gap-3 bg-background p-4 text-foreground">
+      <div data-testid="inline-pending">
+        <InlineAllHandsPanel
+          messages={[]}
+          providers={[]}
+          canOperate
+          defaultExpanded={false}
+          onPost={post}
+          onStop={stop}
+        />
+      </div>
+      <div data-testid="inline-active">
+        <InlineAllHandsPanel
+          messages={messages}
+          providers={[]}
+          canOperate
+          onPost={post}
+          onStop={stop}
+        />
+      </div>
+    </div>,
+  );
+  await expect.element(screen.getByText("Context handoff pending")).toBeVisible();
+  await expect.element(screen.getByText("The west route keeps both lanes open.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Parent task" })).not.toBeInTheDocument();
+  await page.screenshot({
+    path: "D:/__CODING/open-source/forks/t3code/tmp/inline-all-hands-920-dark.png",
+  });
+  await screen.getByRole("button", { name: "Collapse All Hands" }).click();
+  await expect
+    .element(screen.getByText("The west route keeps both lanes open."))
+    .not.toBeInTheDocument();
+  document.documentElement.classList.remove("dark");
+  await page.viewport(390, 720);
+  await screen.getByRole("button", { name: "Expand All Hands" }).first().click();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  await page.screenshot({
+    path: "D:/__CODING/open-source/forks/t3code/tmp/inline-all-hands-390-light.png",
+  });
+  await screen.unmount();
+});
+
+it("auto-collapses closed InlineAllHandsPanel once messages arrive and omits empty embedded header strips", async () => {
+  using _css = styles(true);
+  const parent = ThreadId.make("parent");
+  const room = ThreadId.make("forum:room:closed-load");
+  const now = DateTime.makeUnsafe(1000);
+  const common = {
+    threadId: room,
+    nodeId: null,
+    runId: null,
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+    attachments: [],
+    creationSource: "server",
+    createdBy: "agent",
+    role: "assistant",
+  } as const;
+  const closedMessages: OrchestrationV2ConversationMessage[] = [
+    {
+      ...common,
+      id: MessageId.make("open"),
+      forum: { kind: "open", sequence: 1, author: parent, requestId: "open", roster },
+      text: "Which route keeps the bridge open?",
+    },
+    {
+      ...common,
+      id: MessageId.make("verdict"),
+      forum: {
+        kind: "verdict",
+        sequence: 2,
+        author: ThreadId.make("forum:peer:closed-load:chair"),
+        requestId: "verdict",
+      },
+      text: "#2 · Chair · verdict\n\nTake the west route.",
+    },
+  ];
+  const closedNoRosterMessages: OrchestrationV2ConversationMessage[] = [
+    {
+      ...common,
+      id: MessageId.make("verdict-only"),
+      forum: {
+        kind: "verdict",
+        sequence: 24,
+        author: ThreadId.make("forum:peer:closed-load:chair"),
+        requestId: "verdict",
+      },
+      text: "#24 · Chair · verdict\n\nShip the paged verdict.",
+    },
+  ];
+  const post = vi.fn().mockResolvedValue(undefined);
+  const stop = vi.fn().mockResolvedValue(undefined);
+
+  await page.viewport(920, 720);
+  const renderPanels = (messages: readonly OrchestrationV2ConversationMessage[]) => (
+    <div className="flex flex-col gap-3 bg-background p-4 text-foreground">
+      <div data-testid="async-closed-panel">
+        <InlineAllHandsPanel
+          messages={messages}
+          providers={[]}
+          canOperate={false}
+          onPost={post}
+          onStop={stop}
+        />
+      </div>
+      <div data-testid="empty-readonly-panel">
+        <InlineAllHandsPanel
+          messages={[]}
+          providers={[]}
+          canOperate={false}
+          onPost={post}
+          onStop={stop}
+        />
+      </div>
+      <div data-testid="closed-no-roster-panel">
+        <InlineAllHandsPanel
+          messages={closedNoRosterMessages}
+          providers={[]}
+          canOperate
+          defaultExpanded
+          onPost={post}
+          onStop={stop}
+        />
+      </div>
+    </div>
+  );
+
+  await using screen = await render(renderPanels([]));
+
+  // Pending read-only embedded panel has no hollow header strip and shows compact loading state.
+  const emptySection = document.querySelector<HTMLElement>(
+    '[data-testid="empty-readonly-panel"] section',
+  )!;
+  expect(emptySection.querySelector("header")).toBeNull();
+  expect(emptySection.querySelector('[data-slot="forum-loading-state"]')?.textContent).toContain(
+    "Loading discussion…",
+  );
+
+  // Closed embedded panel without roster also omits the empty header strip.
+  const closedNoRosterSection = document.querySelector<HTMLElement>(
+    '[data-testid="closed-no-roster-panel"] section',
+  )!;
+  expect(closedNoRosterSection.querySelector("header")).toBeNull();
+  await expect.element(screen.getByText("Ship the paged verdict.")).toBeVisible();
+
+  // When closed messages arrive after initial mount, panel auto-collapses without user interaction.
+  await screen.rerender(renderPanels(closedMessages));
+  const asyncToggle = document.querySelector<HTMLButtonElement>(
+    '[data-testid="async-closed-panel"] [data-slot="inline-all-hands"] > div > button',
+  )!;
+  expect(asyncToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector('[data-testid="async-closed-panel"] section')).toBeNull();
+
+  // Explicit user expand overrides auto-collapse and survives re-renders.
+  await asyncToggle.click();
+  expect(asyncToggle.getAttribute("aria-expanded")).toBe("true");
+  await expect.element(screen.getByText("Take the west route.")).toBeVisible();
+  expect(
+    document.querySelector('[data-testid="async-closed-panel"] section header'),
+  ).not.toBeNull();
+  await screen.rerender(renderPanels(closedMessages));
+  expect(asyncToggle.getAttribute("aria-expanded")).toBe("true");
+
+  await screen.unmount();
 });
