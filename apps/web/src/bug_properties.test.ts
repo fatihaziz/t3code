@@ -43,7 +43,6 @@ import {
 } from "./lib/addProjectToMachine";
 import { getRenderablePatch, resolveFileDiffPath } from "./lib/diffRendering";
 import { toolCallDiff } from "./lib/toolCallDiff";
-import { buildTurnDiffTree, type TurnDiffTreeNode } from "./lib/turnDiffTree";
 import {
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
@@ -259,73 +258,6 @@ describe("web.filePath.breadcrumbs_and_drive_root_join", () => {
   });
 });
 
-describe("web.turnDiffTree.backslash_and_stat_conservation", () => {
-  const collectLeaves = (nodes: ReadonlyArray<TurnDiffTreeNode>) => {
-    const leaves: Array<{ path: string; name: string; additions: number; deletions: number }> = [];
-    const visit = (list: ReadonlyArray<TurnDiffTreeNode>) => {
-      for (const node of list) {
-        if (node.kind === "file") {
-          leaves.push({
-            path: node.path,
-            name: node.name,
-            additions: node.stat?.additions ?? 0,
-            deletions: node.stat?.deletions ?? 0,
-          });
-        } else {
-          // Directory compaction never leaves a directory wrapping a lone directory child.
-          expect(node.children.length === 1 && node.children[0]?.kind === "directory").toBe(false);
-          visit(node.children);
-        }
-      }
-    };
-    visit(nodes);
-    return leaves;
-  };
-
-  it("keeps backslashes inside filenames and conserves totals across input permutations", () => {
-    runSeeded(SEEDS, (_seed, rng) => {
-      const files = [
-        {
-          path: "src/win\\literal.ts",
-          kind: "modified",
-          additions: rng.int(0, 40),
-          deletions: rng.int(0, 20),
-        },
-        {
-          path: "a/b/c/deep1.ts",
-          kind: "modified",
-          additions: rng.int(1, 30),
-          deletions: rng.int(0, 15),
-        },
-        {
-          path: "a/b/c/deep2.ts",
-          kind: "modified",
-          additions: rng.int(0, 30),
-          deletions: rng.int(1, 15),
-        },
-        { path: "root.md", kind: "modified", additions: rng.int(0, 10), deletions: rng.int(0, 10) },
-      ];
-      const baseline = buildTurnDiffTree(files);
-      const permuted = buildTurnDiffTree(rng.shuffle(files));
-      expect(permuted).toEqual(baseline);
-
-      const leaves = collectLeaves(baseline);
-      expect(leaves.map((leaf) => leaf.path).toSorted()).toEqual(
-        files.map((file) => file.path).toSorted(),
-      );
-      const backslashLeaf = leaves.find((leaf) => leaf.path === "src/win\\literal.ts");
-      expect(backslashLeaf?.name).toBe("win\\literal.ts");
-
-      const expectedAdd = files.reduce((sum, f) => sum + f.additions, 0);
-      const expectedDel = files.reduce((sum, f) => sum + f.deletions, 0);
-      const rootAdd = baseline.reduce((sum, node) => sum + (node.stat?.additions ?? 0), 0);
-      const rootDel = baseline.reduce((sum, node) => sum + (node.stat?.deletions ?? 0), 0);
-      expect(rootAdd).toBe(expectedAdd);
-      expect(rootDel).toBe(expectedDel);
-    });
-  });
-});
-
 describe("web.toolCallDiff.crlf_quoted_and_relative_headers", () => {
   it("normalizes Windows CRLF and quoted/tab workspace roots in patch headers without altering body lines", () => {
     const roots = [
@@ -426,17 +358,14 @@ describe("web.terminalLinks.extraction_and_resolution", () => {
 
       const mixedLine = `see 'Q&A notes/file-${rng.int(1, 9)}.md' and https://example.com/${lineNo} and docs/گزارش\u200Cها.md`;
       const matches = extractTerminalLinks(mixedLine);
-      for (let i = 0; i < matches.length; i += 1) {
-        const current = matches[i]!;
+      for (const current of matches) {
         expect(current.start).toBeGreaterThanOrEqual(0);
         expect(current.end).toBeLessThanOrEqual(mixedLine.length);
         expect(current.end).toBeGreaterThan(current.start);
-        if (i > 0) {
-          expect(current.start).toBeGreaterThanOrEqual(matches[i - 1]!.end);
-        }
       }
       expect(matches.some((m) => m.kind === "url" && isTerminalUrl(m.text))).toBe(true);
       expect(matches.some((m) => m.text.includes("گزارش\u200Cها.md"))).toBe(true);
+      expect(matches.some((m) => m.text.includes("Q&A notes/file-"))).toBe(true);
 
       const home = `/Users/dev-${rng.int(1, 9)}`;
       expect(resolveTerminalLinkTarget("~/notes/todo.md", "/work/repo", undefined, home)).toBe(

@@ -112,7 +112,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
   configSchema: ClaudeSettings,
   defaultConfig: (): ClaudeSettings => decodeClaudeSettings({}),
   usage: claudeUsageReader,
-  create: Effect.fn("ClaudeDriver.create")(function*({
+  create: Effect.fn("ClaudeDriver.create")(function* ({
     instanceId,
     displayName,
     accentColor,
@@ -267,15 +267,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 capabilities === undefined
                   ? Effect.fail(error)
                   : readOrganizationId.pipe(
-                    Effect.flatMap((workspaceId) =>
-                      workspaceId === capabilities.workspaceId
-                        ? Effect.succeed({
-                          _tag: "fallback" as const,
-                          capabilities: withoutUsage(capabilities),
-                        })
-                        : Effect.fail(error),
+                      Effect.flatMap((workspaceId) =>
+                        workspaceId === capabilities.workspaceId
+                          ? Effect.succeed({
+                              _tag: "fallback" as const,
+                              capabilities: withoutUsage(capabilities),
+                            })
+                          : Effect.fail(error),
+                      ),
                     ),
-                  ),
               ),
             ),
           ),
@@ -287,8 +287,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         timeToLive: (exit) =>
           // Only fresh usage earns the TTL; failures, fallbacks and usage-less probes retry.
           Exit.isSuccess(exit) &&
-            exit.value._tag === "fresh" &&
-            exit.value.capabilities.usage !== undefined
+          exit.value._tag === "fresh" &&
+          exit.value.capabilities.usage !== undefined
             ? CAPABILITIES_PROBE_TTL
             : Duration.zero,
       },
@@ -347,7 +347,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ),
         ),
       ),
-      // Disabled, failed version checks and interruption never reach the probe.
+      // Disabled checks never reach the probe; failed version checks and interruption stop it early.
       Effect.ensuring(modelRoutes.settle),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -355,7 +355,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
-    const checkUsageLimits = Effect.gen(function*() {
+    const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       if (yield* usageAccessDenied) {
         return yield* needsUsageAccessLimits;
@@ -381,9 +381,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const auth =
         capabilities.email || workspaceId
           ? {
-            ...(capabilities.email ? { email: capabilities.email } : {}),
-            ...(workspaceId ? { workspaceId } : {}),
-          }
+              ...(capabilities.email ? { email: capabilities.email } : {}),
+              ...(workspaceId ? { workspaceId } : {}),
+            }
           : undefined;
       const switchedAccount =
         (capabilities.email !== undefined &&
@@ -481,7 +481,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = Effect.fn(
       "ClaudeDriver.consumeResetCredit",
     )(
-      function*(creditId) {
+      function* (creditId) {
         const current = yield* snapshot.getSnapshot;
         const credits = current.usageLimits?.resetCredits;
         const grantId =

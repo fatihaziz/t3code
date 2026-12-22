@@ -29,6 +29,7 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as WorktreeSetupTracker from "../../../project/WorktreeSetupTracker.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -274,6 +275,7 @@ const clientLaunchHarness = (input: {
       ]),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+    WorktreeSetupTracker.layer,
   );
 
   return Effect.gen(function* () {

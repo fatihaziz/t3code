@@ -53,17 +53,21 @@ describe("runMigrations", () => {
       ];
       const main = ["RefreshLinkLabelSearchText", "ScheduledTaskGateScript"];
       const indexes = ["DropUnusedNodeAndTurnItemIndexes", "EffectClaimIndex"];
-      const added = migrationManifest.filter(([id]) => id > 142).map(([, name]) => name);
+      const addedBeforeFork = migrationManifest
+        .filter(([id]) => id > 142 && id <= 169)
+        .map(([, name]) => name);
+      const addedAfterFork = migrationManifest.filter(([id]) => id > 169).map(([, name]) => name);
       const order =
         origin === "nightly"
-          ? [...main, ...indexes, ...added, ...fork, "UsageImports"]
+          ? [...main, ...indexes, ...addedBeforeFork, ...fork, "UsageImports", ...addedAfterFork]
           : origin === "upstream"
-            ? [...main, ...indexes, ...fork, "UsageImports", ...added]
+            ? [...main, ...indexes, ...fork, "UsageImports", ...addedBeforeFork, ...addedAfterFork]
             : [
                 ...(upstream ? [...main, ...fork] : [...fork, ...main]),
                 "UsageImports",
                 ...indexes,
-                ...added,
+                ...addedBeforeFork,
+                ...addedAfterFork,
               ];
       const tail = order.map((name, index) => [134 + index, name] as const);
       return Effect.gen(function* () {
@@ -152,10 +156,15 @@ describe("runMigrations", () => {
       for (const [id, name] of previousNativeHistory) {
         yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
       }
-      assert.deepStrictEqual(yield* runMigrations(), [[169, "ProviderThreadNativeIdIndex"]]);
+      const latestAdded = migrationManifest.filter(([id]) => id > 169);
+      assert.deepStrictEqual(yield* runMigrations(), [
+        [169, "ProviderThreadNativeIdIndex"],
+        ...latestAdded,
+      ]);
       assert.deepStrictEqual(yield* history, [
         ...previousNativeHistory,
         [169, "ProviderThreadNativeIdIndex"],
+        ...latestAdded,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

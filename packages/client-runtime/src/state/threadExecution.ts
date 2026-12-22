@@ -5,6 +5,7 @@ import {
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
+  usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   isOrchestrationV2WorkActive,
@@ -25,6 +26,7 @@ import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
   orchestrationV2RunWorkStartedAt,
+  WORKSPACE_MISSING_ERROR_CODE,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -470,8 +472,9 @@ export function deriveResumableRunId(
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&
-      runtime?.lastErrorClass === failure?.class &&
-      supportsManualFailureRetry(failure));
+      ((runtime?.lastErrorClass === failure?.class && supportsManualFailureRetry(failure)) ||
+        // The provider never saw the message; once the folder is restored or moved, resend it.
+        failure?.code === WORKSPACE_MISSING_ERROR_CODE));
   if (!resumable) return null;
   // After delivery, only interrupted runs need native resume. Failed manual retries can
   // continue through a fresh history handoff or retry prompt on any provider.
@@ -702,13 +705,29 @@ export function limitRecoveryOwnsSnooze(input: {
   );
 }
 
-export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
+export function threadLimitNoticeResetAt(thread: EnvironmentThreadShell, nowMs: number) {
+  return usageLimitNoticeResetAt({
+    runId: thread.latestRun?.runId,
+    resetAt: thread.runtime?.usageLimitResetAt,
+    stoppedAtMs: Date.parse(
+      thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+    ),
+    recovery: thread.limitRecovery,
+    snoozedUntilMs: thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null,
+    nowMs,
+  });
+}
+
+export function threadLimitRecoveryOwnsSnooze(
+  thread: EnvironmentThreadShell,
+  nowMs: number,
+): boolean {
   return (
     thread.runtime?.status === "failed" &&
     thread.runtime.lastErrorClass === "usage_limit" &&
     limitRecoveryOwnsSnooze({
       runId: thread.latestRun?.runId,
-      resetAt: thread.runtime.usageLimitResetAt,
+      resetAt: threadLimitNoticeResetAt(thread, nowMs),
       recovery: thread.limitRecovery,
       snoozedUntil: thread.snoozedUntil,
     })
@@ -851,7 +870,14 @@ export interface PendingBackgroundWorkPresentation {
 
 function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
   if (parts.length <= 1) return parts.join("");
-  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }} and ${{ last: parts.at(-1)! }}`);
+  const items = parts
+    .slice(0, -1)
+    .reduceRight((rest, first) =>
+      resolve(
+        msg({ context: "an item followed by the rest of a list" })`${{ first }}, ${{ rest }}`,
+      ),
+    );
+  return resolve(msg`${{ items }} and ${{ last: parts.at(-1)! }}`);
 }
 
 export function compactBackgroundWorkLabels<Label>(
@@ -1102,25 +1128,34 @@ const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string
   complete: msg("Goal complete"),
 };
 
-function formatGoalTokens(tokens: number): string {
+const goalMillionFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+function formatGoalTokens(tokens: number, locale: string | undefined): string {
   if (tokens < 1_000) return `${tokens}`;
   const thousands = Math.round(tokens / 1_000);
   if (thousands < 1_000) return `${thousands}k`;
-  return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+  let format = goalMillionFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
+    goalMillionFormats.set(locale, format);
+  }
+  return `${format.format(tokens / 1_000_000)}m`;
 }
 
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
   resolve: M = mSource,
+  locale: string | undefined,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
     usage.push(
       goal.tokenBudget == null
-        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed) }} tokens`)
+        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed, locale) }} tokens`)
         : resolve(
-            msg`${{ used: formatGoalTokens(goal.tokensUsed) }} / ${{ budget: formatGoalTokens(goal.tokenBudget) }} tokens`,
+            msg`${{ used: formatGoalTokens(goal.tokensUsed, locale) }} / ${{ budget: formatGoalTokens(goal.tokenBudget, locale) }} tokens`,
           ),
     );
   }

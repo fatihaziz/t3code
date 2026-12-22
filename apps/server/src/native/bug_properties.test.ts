@@ -17,7 +17,7 @@ import { makeLagTracker } from "../observability/EventLoopMonitor.ts";
 import { estimateThreadSpend, type SpendMeter, type SpendSession } from "../usage/threadSpend.ts";
 import { canonicalUpstream, makeReconciler, type ImportedUsage } from "../usage/usageImports.ts";
 import type { UsageAttributedRecord } from "../usage/UsageService.ts";
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   gitVersionAtLeast,

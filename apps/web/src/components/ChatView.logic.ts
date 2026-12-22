@@ -314,6 +314,33 @@ export function resolveProactiveTurnDiffAction(input: {
   return totals.count >= 3 || totals.additions + totals.deletions >= 50 ? "open" : "ignore";
 }
 
+interface ProactiveTurnDiffDeferral {
+  readonly turnId: RunId;
+  readonly revision: number;
+}
+
+/**
+ * A diff waiting for its checkpoint keeps the revision it was first deferred with, so a panel
+ * picked meanwhile still wins after the thread re-reads its revision. `deferral` is what to
+ * remember for the thread, set only while the diff waits.
+ */
+export function resolveProactiveTurnDiffRevision(input: {
+  readonly deferral: ProactiveTurnDiffDeferral | undefined;
+  readonly completedTurnId: RunId;
+  readonly diffAction: "defer" | "ignore" | "open";
+  readonly userActionRevision: number;
+}): { readonly revision: number; readonly deferral: ProactiveTurnDiffDeferral | undefined } {
+  const revision =
+    input.deferral?.turnId === input.completedTurnId
+      ? input.deferral.revision
+      : input.userActionRevision;
+  return {
+    revision,
+    deferral:
+      input.diffAction === "defer" ? { turnId: input.completedTurnId, revision } : undefined,
+  };
+}
+
 export function codexArtifactTemplatePromptToAppend(
   currentDraft: string,
   template: CodexArtifactTemplate,
@@ -505,7 +532,7 @@ export function resolveThreadMetadataUpdateForNextTurn(input: {
     (nextModelSelection.model !== input.currentModelSelection.model ||
       nextModelSelection.instanceId !== input.currentModelSelection.instanceId ||
       JSON.stringify(nextModelSelection.options ?? null) !==
-      JSON.stringify(input.currentModelSelection.options ?? null));
+        JSON.stringify(input.currentModelSelection.options ?? null));
   const branchChanged = input.nextBranch !== undefined && input.nextBranch !== input.currentBranch;
   if (!modelSelectionChanged && !branchChanged) {
     return null;
@@ -572,7 +599,7 @@ export function resolveComposerProviderSelection(input: {
     ProviderDriverKind.make("unconfigured");
   const lockedContinuationGroupKey = input.lockedProvider
     ? (input.entries.find((entry) => entry.instanceId === input.lockedInstanceId)
-      ?.continuationGroupKey ?? null)
+        ?.continuationGroupKey ?? null)
     : null;
   // Missing metadata must not move Antigravity history into another Google profile.
   const requiresExactInstance =
@@ -1052,7 +1079,7 @@ export async function waitForRevertedMessage(
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
     let accepted = false;
-    let unsubscribe = () => { };
+    let unsubscribe = () => {};
     let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
     const finish = (error?: unknown) => {
       if (settled) return;
@@ -1271,11 +1298,11 @@ export function mergeDirectPreviewAnnotation(input: {
   readonly fileCount: number;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly direct:
-  | {
-    readonly annotation: PreviewAnnotationPayload;
-    readonly image: ComposerImageAttachment | null;
-  }
-  | undefined;
+    | {
+        readonly annotation: PreviewAnnotationPayload;
+        readonly image: ComposerImageAttachment | null;
+      }
+    | undefined;
 }): {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
@@ -1294,15 +1321,15 @@ export function mergeDirectPreviewAnnotation(input: {
   )
     ? input.previewAnnotations
     : [
-      ...input.previewAnnotations,
-      {
-        ...direct.annotation,
-        screenshot:
-          direct.annotation.screenshot && (imageAppended || imageAlreadyAttached)
-            ? { ...direct.annotation.screenshot, dataUrl: "" }
-            : null,
-      },
-    ];
+        ...input.previewAnnotations,
+        {
+          ...direct.annotation,
+          screenshot:
+            direct.annotation.screenshot && (imageAppended || imageAlreadyAttached)
+              ? { ...direct.annotation.screenshot, dataUrl: "" }
+              : null,
+        },
+      ];
   return { images, previewAnnotations };
 }
 
@@ -1623,27 +1650,27 @@ export function optimisticMessageAttachments(
   return attachments.map((attachment) =>
     attachment.type === "image"
       ? {
-        type: "image" as const,
-        id: attachment.id,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-        previewUrl: attachment.previewUrl,
-        ...(attachment.source ? { source: attachment.source } : {}),
-      }
+          type: "image" as const,
+          id: attachment.id,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          sizeBytes: attachment.sizeBytes,
+          previewUrl: attachment.previewUrl,
+          ...(attachment.source ? { source: attachment.source } : {}),
+        }
       : {
-        type: "file" as const,
-        id: attachment.id,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-        downloadable: false,
-        // The send path tracks and revokes this blob with the image previews.
-        ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
-          ? { previewUrl: URL.createObjectURL(attachment.file) }
-          : {}),
-        ...(attachment.source ? { source: attachment.source } : {}),
-      },
+          type: "file" as const,
+          id: attachment.id,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          sizeBytes: attachment.sizeBytes,
+          downloadable: false,
+          // The send path tracks and revokes this blob with the image previews.
+          ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
+            ? { previewUrl: URL.createObjectURL(attachment.file) }
+            : {}),
+          ...(attachment.source ? { source: attachment.source } : {}),
+        },
   );
 }
 
@@ -1664,10 +1691,10 @@ export function deriveComposerSendTitle(
     terminalLabels.values().next().value,
     reviewComment
       ? resolve(
-        msg({
-          context: "title seed for a new thread started from a review comment",
-        })`Review: ${{ label: reviewCommentContextLabel(reviewComment, resolve) }}`,
-      )
+          msg({
+            context: "title seed for a new thread started from a review comment",
+          })`Review: ${{ label: reviewCommentContextLabel(reviewComment, resolve) }}`,
+        )
       : undefined,
     previewAnnotation ? previewAnnotationContextLabel(previewAnnotation, resolve) : undefined,
   ];
@@ -1763,8 +1790,8 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
   const captured = new Set(
     conversationRewindCheckpoints(projection).flatMap((checkpoint) =>
       checkpoint.runId !== null &&
-        checkpoint.appRunOrdinal !== null &&
-        checkpoint.status !== "stale"
+      checkpoint.appRunOrdinal !== null &&
+      checkpoint.status !== "stale"
         ? [checkpoint.runId]
         : [],
     ),

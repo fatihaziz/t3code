@@ -497,21 +497,52 @@ const upstreamNextTail = [
     () => import("./Migrations/169_ProviderThreadNativeIdIndex.ts"),
   ],
 ] as const;
+const upstreamLatestTail = [
+  [170, "ProviderTurnUsageIndex", () => import("./Migrations/170_ProviderTurnUsageIndex.ts")],
+  [
+    171,
+    "PendingMergeBackTransferIndex",
+    () => import("./Migrations/171_PendingMergeBackTransferIndex.ts"),
+  ],
+  [172, "RemoteDelegatedTaskIndex", () => import("./Migrations/172_RemoteDelegatedTaskIndex.ts")],
+  [173, "TurnPlanningIndexes", () => import("./Migrations/173_TurnPlanningIndexes.ts")],
+  [174, "LiveWindowReadIndexes", () => import("./Migrations/174_LiveWindowReadIndexes.ts")],
+  [175, "TaskFolderBaseBranch", () => import("./Migrations/175_TaskFolderBaseBranch.ts")],
+  [
+    176,
+    "DeletedThreadWorktreeIndex",
+    () => import("./Migrations/176_DeletedThreadWorktreeIndex.ts"),
+  ],
+  [
+    177,
+    "PullRequestWatchCandidateIndex",
+    () => import("./Migrations/177_PullRequestWatchCandidateIndex.ts"),
+  ],
+  [178, "RemoteResultIndex", () => import("./Migrations/178_RemoteResultIndex.ts")],
+  [179, "DeletedThreadIndex", () => import("./Migrations/179_DeletedThreadIndex.ts")],
+  [180, "RunProviderInstanceIndex", () => import("./Migrations/180_RunProviderInstanceIndex.ts")],
+  [181, "WorkflowStepThreadIndexes", () => import("./Migrations/181_WorkflowStepThreadIndexes.ts")],
+  [
+    182,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/182_ProviderAutoUpdateReleases.ts"),
+  ],
+  [183, "ScheduledTaskCreatedFrom", () => import("./Migrations/183_ScheduledTaskCreatedFrom.ts")],
+] as const;
 const commonTail = [
   [140, "UsageImports", () => import("./Migrations/140_UsageImports.ts")],
   ...indexes.map(([id, name, load]) => [id + 5, name, load] as const),
 ] as const;
-const afterConvergence = [...convergenceTail, ...upstreamNextTail].map(([id, name, load]) => [
-  id + forkTail.length + 1,
-  name,
-  load,
-] as const);
+const afterConvergence = [...convergenceTail, ...upstreamNextTail].map(
+  ([id, name, load]) => [id + forkTail.length + 1, name, load] as const,
+);
 const migrationEntries = [
   ...sharedEntries,
   ...forkTail,
   ...upstreamTail.map(([id, name, load]) => [id + forkTail.length, name, load] as const),
   ...commonTail,
   ...afterConvergence,
+  ...upstreamLatestTail,
 ];
 const legacyUpstreamEntries = [
   ...sharedEntries,
@@ -519,6 +550,7 @@ const legacyUpstreamEntries = [
   ...forkTail.map(([id, name, load]) => [id + upstreamTail.length, name, load] as const),
   ...commonTail,
   ...afterConvergence,
+  ...upstreamLatestTail,
 ];
 const upstreamEntries = [
   ...sharedEntries,
@@ -527,6 +559,7 @@ const upstreamEntries = [
   ...forkTail.map(([id, name, load]) => [id + 4, name, load] as const),
   [142, "UsageImports", () => import("./Migrations/140_UsageImports.ts")] as const,
   ...afterConvergence,
+  ...upstreamLatestTail,
 ];
 const nativeUpstreamEntries = [
   ...sharedEntries,
@@ -539,6 +572,7 @@ const nativeUpstreamEntries = [
       [id + 4 + convergenceTail.length + upstreamNextTail.length, name, load] as const,
   ),
   [169, "UsageImports", () => import("./Migrations/140_UsageImports.ts")] as const,
+  ...upstreamLatestTail,
 ];
 const nativeUpstreamForkEntries = [
   ...sharedEntries,
@@ -556,6 +590,7 @@ const nativeUpstreamForkEntries = [
     "ProviderThreadNativeIdIndex",
     () => import("./Migrations/169_ProviderThreadNativeIdIndex.ts"),
   ] as const,
+  ...upstreamLatestTail,
 ];
 
 function entriesForHistory(
@@ -588,12 +623,22 @@ const LONG_MIGRATION_NAMES: ReadonlySet<string> = new Set([
   "RunUpdatedEventIndex",
   "TimelineHistoryReadIndexes",
   "ThreadMessageCjkSearch",
+  "ProviderTurnUsageIndex",
+  "TurnPlanningIndexes",
 ]);
+
+// The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
+// a large database. Under one, a remote update refuses a large database with it pending. Move this
+// to a newer migration that rebuilds indexes over every turn item, event, or message.
+export const LATEST_DEADLINE_BREAKING_MIGRATION_ID = 139;
+
+// Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
+export const migrationPrefetchBytes = (availableBytes: number) => Math.floor(availableBytes * 0.75);
 
 // SQLite skips overflow pages during index builds, defeating filesystem read-ahead.
 // Closing another descriptor here would drop SQLite's POSIX locks. Only a child opens the file.
 const migrationPrefetch = Effect.fn("migrationPrefetch")(
-  function*() {
+  function* () {
     const platform = yield* HostProcess.Platform;
     if (platform !== "darwin" && platform !== "linux") return;
     const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
@@ -624,15 +669,14 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
       return;
     }
 
-    // Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
     const available = yield* HostProcess.AvailableMemoryBytes;
     const count = Math.min(
       Math.ceil(db.bytes / (4 * MiB)),
-      Math.floor((available() * 0.75) / (4 * MiB)),
+      Math.floor(migrationPrefetchBytes(available()) / (4 * MiB)),
     );
     if (count < 1) return;
     // exitCode scopes each child to its read so a failure stops the other readers before migrations run.
-    const read = Effect.fn("Migrations.readRange")(function*(skip: number) {
+    const read = Effect.fn("Migrations.readRange")(function* (skip: number) {
       const code = yield* spawner.value.exitCode(readCommand(skip, count));
       if (code !== 0) return yield* Effect.fail(code);
     });
@@ -698,7 +742,7 @@ export function checkMigrationHistory(
   return { entries, history, latest, preview: history !== recorded };
 }
 
-export const checkMigrations = Effect.fn("checkMigrations")(function*(throughId?: number) {
+export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
@@ -728,7 +772,7 @@ export const isDatabaseBusy = (cause: unknown) =>
   SqlError.isSqlError(cause) && cause.reason._tag === "LockTimeoutError";
 
 // Closing a writer can checkpoint a WAL left by a crashed server, even without a single write.
-export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function*(
+export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   filename: string,
   options?: {
     readonly writerWorker?: boolean;
@@ -753,13 +797,15 @@ export interface RunMigrationsOptions {
   readonly toMigrationInclusive?: number | undefined;
 }
 
-export const runMigrations = Effect.fn("runMigrations")(function*({
+export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { entries, latest: latestRecordedId, preview } = yield* checkMigrations(
-    toMigrationInclusive,
-  );
+  const {
+    entries,
+    latest: latestRecordedId,
+    preview,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
@@ -772,15 +818,15 @@ export const runMigrations = Effect.fn("runMigrations")(function*({
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
-  yield* Effect.gen(function*() {
+  yield* Effect.gen(function* () {
     const prefetch =
       latestRecordedId > 0 &&
-        pending.some(
-          ([, name]) =>
-            name === "TurnItemFoldPlanningIndexes" ||
-            name === "HomeWidgetInlineWorkOutput" ||
-            name === "RunUpdatedEventIndex",
-        )
+      pending.some(
+        ([, name]) =>
+          name === "TurnItemFoldPlanningIndexes" ||
+          name === "HomeWidgetInlineWorkOutput" ||
+          name === "RunUpdatedEventIndex",
+      )
         ? yield* migrationPrefetch()
         : undefined;
     for (const [index, [id, name]] of pending.entries()) {
@@ -788,8 +834,8 @@ export const runMigrations = Effect.fn("runMigrations")(function*({
         current: index + 1,
         total: pending.length,
         ...(LONG_MIGRATION_IDS.has(id) ||
-          LONG_MIGRATION_NAMES.has(name) ||
-          (index === 0 && prefetch)
+        LONG_MIGRATION_NAMES.has(name) ||
+        (index === 0 && prefetch)
           ? { long: true }
           : {}),
       };

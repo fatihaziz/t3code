@@ -13,6 +13,7 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
@@ -30,7 +31,14 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "fork" | ComposerTaskCommand;
+export type ComposerSlashCommand =
+  | "model"
+  | "secret"
+  | "side"
+  | "btw"
+  | "clear"
+  | "fork"
+  | ComposerTaskCommand;
 export type ComposerSubmissionIntent =
   | "foreground"
   | "background"
@@ -97,13 +105,13 @@ export function composerSubmissionIntentForKey(input: {
     ...(event.key === "Enter"
       ? {}
       : {
-        matchCommand: (candidate) =>
-          candidate === "composer.sendAlternate" ||
-          candidate === "composer.sendFastest" ||
-          candidate === "composer.sendBackground" ||
-          candidate === "composer.sendAndNewThread" ||
-          candidate === "composer.sendAndNextThread",
-      }),
+          matchCommand: (candidate) =>
+            candidate === "composer.sendAlternate" ||
+            candidate === "composer.sendFastest" ||
+            candidate === "composer.sendBackground" ||
+            candidate === "composer.sendAndNewThread" ||
+            candidate === "composer.sendAndNextThread",
+        }),
     readContext: () => ({
       ...(typeof input.context === "function" ? input.context() : input.context),
       composerFocus: true,
@@ -215,10 +223,11 @@ export function collapseExpandedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  contextReferences?: ReadonlyArray<ComposerContextReferenceOccurrence>,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  const segments = splitPromptIntoComposerSegments(text, contextReferences);
   if (segments.length === 0) {
     return expandedCursor;
   }

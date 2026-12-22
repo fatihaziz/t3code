@@ -65,8 +65,10 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 // React Compiler will not cache `items` around inline gt`` calls, which re-rendered every row per keypress.
 const MODEL_COMMAND_DESCRIPTION = msg("Switch response model for this thread");
+const SECRET_COMMAND_DESCRIPTION = msg("Add a key or password, kept out of chat");
 const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
+const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
@@ -85,6 +87,8 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   planModeAvailable,
+  forkAvailable,
+  secretAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -107,6 +111,8 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly planModeAvailable: boolean;
+  readonly forkAvailable: boolean;
+  readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -130,8 +136,8 @@ export function useComposerMenuItems({
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
     composerTriggerKind === "pull-request" &&
-      pullRequestTriggerQuery.length > 0 &&
-      !/^\d+$/u.test(pullRequestTriggerQuery)
+    pullRequestTriggerQuery.length > 0 &&
+    !/^\d+$/u.test(pullRequestTriggerQuery)
       ? pullRequestTriggerQuery
       : null;
   const debouncedPullRequestTextQuery = useDebouncedValue(pullRequestTextQuery, 180);
@@ -162,22 +168,22 @@ export function useComposerMenuItems({
 
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
-      pullRequestProjectId === null ||
-      (pullRequestTextQuery !== null && settledPullRequestTextQuery === null)
+    pullRequestProjectId === null ||
+    (pullRequestTextQuery !== null && settledPullRequestTextQuery === null)
       ? EMPTY_PULL_REQUEST_LIST_TARGETS
       : [
-        {
-          environmentId,
-          input: {
-            state: "all" as const,
-            projectId: pullRequestProjectId,
-            limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
-            ...(settledPullRequestTextQuery === null
-              ? {}
-              : { query: settledPullRequestTextQuery }),
+          {
+            environmentId,
+            input: {
+              state: "all" as const,
+              projectId: pullRequestProjectId,
+              limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
+              ...(settledPullRequestTextQuery === null
+                ? {}
+                : { query: settledPullRequestTextQuery }),
+            },
           },
-        },
-      ];
+        ];
   const pullRequestLookup = usePullRequestList(pullRequestListTargets);
   const pullRequestTriggerNumber = (() => {
     if (composerTrigger?.kind !== "pull-request" || composerTrigger.query.length === 0) {
@@ -204,13 +210,13 @@ export function useComposerMenuItems({
       recentHasExactPullRequest
       ? null
       : pullRequestEnvironment.detail({
-        environmentId,
-        input: {
-          projectId: pullRequestProjectId,
-          repository: pullRequestRepository,
-          number: settledPullRequestNumber,
-        },
-      }),
+          environmentId,
+          input: {
+            projectId: pullRequestProjectId,
+            repository: pullRequestRepository,
+            number: settledPullRequestNumber,
+          },
+        }),
   );
 
   const linkedPullRequests =
@@ -242,14 +248,14 @@ export function useComposerMenuItems({
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
-            {
-              environments: mentionableEnvironments,
-              linkedEnvironments,
-              environmentId,
-              query: composerTrigger.query,
-            },
-            messages,
-          )
+              {
+                environments: mentionableEnvironments,
+                linkedEnvironments,
+                environmentId,
+                query: composerTrigger.query,
+              },
+              messages,
+            )
           : []),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
@@ -305,34 +311,56 @@ export function useComposerMenuItems({
                   ? gt`Ask the agent to use a swarm or T3 delegates`
                   : gt`Ask the agent to coordinate T3 delegates`,
           })),
+        ...(secretAvailable
+          ? ([
+              {
+                id: "slash:secret",
+                type: "slash-command",
+                command: "secret",
+                label: "/secret",
+                description: messages(SECRET_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
-            {
-              id: "slash:side",
-              type: "slash-command",
-              command: "side",
-              label: "/side",
-              description: sideChatDisabledReason ?? messages(SIDE_COMMAND_DESCRIPTION),
-            },
-            {
-              id: "slash:btw",
-              type: "slash-command",
-              command: "btw",
-              label: "/btw",
-              description: sideChatDisabledReason ?? messages(BTW_COMMAND_DESCRIPTION),
-            },
-          ] as const)
+              {
+                id: "slash:side",
+                type: "slash-command",
+                command: "side",
+                label: "/side",
+                description: sideChatDisabledReason ?? messages(SIDE_COMMAND_DESCRIPTION),
+              },
+              {
+                id: "slash:btw",
+                type: "slash-command",
+                command: "btw",
+                label: "/btw",
+                description: sideChatDisabledReason ?? messages(BTW_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
+        ...(forkAvailable
+          ? ([
+              {
+                id: "slash:fork",
+                type: "slash-command",
+                command: "fork",
+                label: "/fork",
+                description: messages(FORK_COMMAND_DESCRIPTION),
+              },
+            ] as const)
           : []),
         ...(freshSessionAvailable
           ? ([
-            {
-              id: "slash:clear",
-              type: "slash-command",
-              command: "clear",
-              label: "/clear",
-              description: messages(CLEAR_COMMAND_DESCRIPTION),
-            },
-          ] as const)
+              {
+                id: "slash:clear",
+                type: "slash-command",
+                command: "clear",
+                label: "/clear",
+                description: messages(CLEAR_COMMAND_DESCRIPTION),
+              },
+            ] as const)
           : []),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
@@ -398,48 +426,48 @@ export function useComposerMenuItems({
       const exactPullRequest =
         exactPullRequestLookup.data?.number === pullRequestTriggerNumber
           ? [
-            {
-              ...exactPullRequestLookup.data,
-              // Only the host: the URL's full repository path would not match the project's selector.
-              host: legacyThreadPullRequestKey(exactPullRequestLookup.data).host,
-            },
-          ]
+              {
+                ...exactPullRequestLookup.data,
+                // Only the host: the URL's full repository path would not match the project's selector.
+                host: legacyThreadPullRequestKey(exactPullRequestLookup.data).host,
+              },
+            ]
           : [];
       const matches = /^\d*$/u.test(composerTrigger.query)
         ? filterComposerPullRequestMatches({
-          keyOf: threadPullRequestKeyOf,
-          entries: [...exactPullRequest, ...(pullRequestLookup.data?.entries ?? [])],
-          linked: linkedPullRequests,
-          projectId: pullRequestProjectId,
-          repository: pullRequestRepository,
-          query: composerTrigger.query,
-          limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
-        })
+            keyOf: threadPullRequestKeyOf,
+            entries: [...exactPullRequest, ...(pullRequestLookup.data?.entries ?? [])],
+            linked: linkedPullRequests,
+            projectId: pullRequestProjectId,
+            repository: pullRequestRepository,
+            query: composerTrigger.query,
+            limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+          })
         : withLinkedComposerPullRequestsFirst({
-          keyOf: threadPullRequestKeyOf,
-          matches: rankPullRequestMatches(
-            (pullRequestLookup.data?.entries ?? []).filter((entry) => {
-              if (
-                entry.projectId !== pullRequestProjectId ||
-                entry.repository.trim().toLowerCase() !==
-                pullRequestRepository.trim().toLowerCase()
-              ) {
-                return false;
-              }
-              const provider = pullRequestLookup.data?.providers.find(
-                (candidate) => candidate.host === entry.host,
-              );
-              return (
-                provider?.searchesOnHost === true ||
-                matchesPullRequestQuery(entry, composerTrigger.query)
-              );
-            }),
-            composerTrigger.query,
-          ),
-          linked: linkedPullRequests,
-          query: composerTrigger.query,
-          limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
-        });
+            keyOf: threadPullRequestKeyOf,
+            matches: rankPullRequestMatches(
+              (pullRequestLookup.data?.entries ?? []).filter((entry) => {
+                if (
+                  entry.projectId !== pullRequestProjectId ||
+                  entry.repository.trim().toLowerCase() !==
+                    pullRequestRepository.trim().toLowerCase()
+                ) {
+                  return false;
+                }
+                const provider = pullRequestLookup.data?.providers.find(
+                  (candidate) => candidate.host === entry.host,
+                );
+                return (
+                  provider?.searchesOnHost === true ||
+                  matchesPullRequestQuery(entry, composerTrigger.query)
+                );
+              }),
+              composerTrigger.query,
+            ),
+            linked: linkedPullRequests,
+            query: composerTrigger.query,
+            limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+          });
       return matches.map((pullRequest) => ({
         id: `pull-request:${pullRequest.projectId}:${threadPullRequestKeyOf(pullRequest)}`,
         type: "pull-request",

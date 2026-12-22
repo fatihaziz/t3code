@@ -15,7 +15,9 @@ export function useWorkspaceMutationRefresh(input: {
   readonly skipInitial?: () => boolean;
 }): void {
   const { enabled = true, mutationId, refresh, resourceKey, skipInitial } = input;
-  const handledTokenRef = useRef<string | null>(null);
+  const token = workspaceMutationRefreshToken(resourceKey, mutationId);
+  // Without `skipInitial`, the resource is read fresh on mount, so the mutation it mounts under needs no refresh.
+  const handledTokenRef = useRef<string | null>(skipInitial ? null : enabled ? token : null);
   const mountedRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the resource once per new workspace mutation token
@@ -23,10 +25,9 @@ export function useWorkspaceMutationRefresh(input: {
     const isInitial = !mountedRef.current;
     mountedRef.current = true;
     if (!enabled) return;
-    const token = workspaceMutationRefreshToken(resourceKey, mutationId);
     if (token === null || token === handledTokenRef.current) return;
     handledTokenRef.current = token;
     if (isInitial && skipInitial?.()) return;
     refresh();
-  }, [enabled, mutationId, refresh, resourceKey, skipInitial]);
+  }, [enabled, refresh, skipInitial, token]);
 }

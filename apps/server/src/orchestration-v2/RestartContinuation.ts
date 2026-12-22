@@ -42,6 +42,7 @@ import {
   isRestartNoteSource,
   neverStarted,
   restartCancelledBackgroundWorkNote,
+  restartContinuationBlockReason,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
 
@@ -49,56 +50,6 @@ const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 
 const MAX_CONTINUATION_CHAIN = 3;
-
-function restartContinuationBlockReason(
-  projection: Pick<
-    ProjectionRuntimeRecoveryState,
-    "thread" | "runtimeRequests" | "providerTurns" | "turnItems"
-  >,
-  source: OrchestrationV2Run,
-  now: DateTime.Utc,
-  settled: boolean,
-  allowFailedTurn = false,
-) {
-  const { thread } = projection;
-  if (thread.archivedAt !== null) return "archived";
-  if (thread.deletedAt !== null) return "deleted";
-  if (thread.settledOverride === "settled") return "settled";
-  if (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
-    return "snoozed";
-  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
-  if (
-    !settled &&
-    turn !== undefined &&
-    (turn.status === "completed" ||
-      (turn.status === "failed" && !allowFailedTurn) ||
-      turn.status === "interrupted")
-  )
-    return "provider-turn-ended";
-  const waitingRequest = projection.runtimeRequests.some(
-    (request) =>
-      request.kind !== "dynamic_tool_call" &&
-      request.kind !== "auth_refresh" &&
-      request.responseCapability.type !== "message" &&
-      (request.status === "pending" ||
-        ((request.status === "expired" || request.status === "cancelled") &&
-          request.responseCapability.type === "not_resumable" &&
-          turn !== undefined &&
-          turn.id === request.providerTurnId)),
-  );
-  if (waitingRequest) return "runtime-request";
-  const waitingSecret = projection.turnItems.some(
-    (item) =>
-      item.type === "secret_request" &&
-      item.runId === source.id &&
-      (item.secretStatus === "pending" ||
-        (item.secretStatus === "cancelled" &&
-          item.completedAt !== null &&
-          source.completedAt !== null &&
-          DateTime.Equivalence(item.completedAt, source.completedAt))),
-  );
-  if (waitingSecret) return "secret-request";
-}
 
 export function restartContinuationBlocked(
   ...args: Parameters<typeof restartContinuationBlockReason>
@@ -321,8 +272,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection,
       source,
       yield* DateTime.now,
-      isRestartNoteSource(source, projection.providerTurns),
-      autoFailureRetry,
+      isRestartNoteSource(source, projection.providerTurns) ||
+        (autoFailureRetry &&
+          latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId)?.status ===
+            "failed"),
     );
     if (reason) return yield* skip(reason);
     if (

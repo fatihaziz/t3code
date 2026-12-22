@@ -88,7 +88,11 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatUsageContractMismatch,
+  formatCacheSavings,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
 import { ProviderMark } from "./ProviderMark";
@@ -1855,14 +1859,14 @@ function UsageOverview({
             value={
               cacheSavingsCurrentUnpriced
                 ? gt`Unpriced`
-                : formatUsd(merged.costQuality.cacheSavingsUsd, locale)
+                : formatCacheSavings(merged.costQuality, m, locale)
             }
             comparison={
               comparison && comparisonSummary
                 ? {
                     baselineValue: cacheSavingsBaselineUnpriced
                       ? gt`Unpriced`
-                      : formatUsd(comparison.mergedB.costQuality.cacheSavingsUsd, locale),
+                      : formatCacheSavings(comparison.mergedB.costQuality, m, locale),
                     delta: comparisonSummary.cacheSavingsUsd,
                     baselineReady,
                     baselineUnavailable,
@@ -2729,7 +2733,9 @@ function UsageEnvironmentFilter({
                 }}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate">
+                    {environment.label}
+                  </span>
                   {showUsageStatus ? (
                     <span
                       className={cn(

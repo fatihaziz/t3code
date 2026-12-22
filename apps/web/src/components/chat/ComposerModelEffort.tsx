@@ -127,11 +127,11 @@ export function describeComposerEffort(
   const glyph =
     reasoning?.type === "select"
       ? resolveEffortGlyph(
-        reasoning,
-        ultrathink
-          ? "ultrathink"
-          : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
-      )
+          reasoning,
+          ultrathink
+            ? "ultrathink"
+            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
+        )
       : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
@@ -145,10 +145,10 @@ export function describeComposerEffort(
         : ultrathink
           ? "Ultrathink"
           : (getProviderOptionCurrentLabel(
-            reasoning,
-            modelSelection,
-            traits.reportedModelSelection,
-          ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
+              reasoning,
+              modelSelection,
+              traits.reportedModelSelection,
+            ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
   const fast = display.speedIcon !== null;
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
@@ -540,9 +540,11 @@ function OptionMenuRow(props: { descriptor: SelectDescriptor; traits: TraitsSele
             <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
               <span className="flex items-center gap-3">
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{choice.label}</span>
+                  <span dir="auto" className="truncate">
+                    {choice.label}
+                  </span>
                   {choice.description ? (
-                    <span className="line-clamp-2 text-muted-foreground text-xs">
+                    <span dir="auto" className="line-clamp-2 text-muted-foreground text-xs">
                       {choice.description}
                     </span>
                   ) : null}
@@ -606,15 +608,20 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       : null;
   return (
     <>
-      <div className="shrink-0 px-3 pt-2">
-        <div className="flex flex-row-reverse items-center gap-2 text-xs">
-          <span className="shrink-0 text-muted-foreground">
+      {/* Matches the search row's box, so one rule runs across the top of the popup. */}
+      <div className="shrink-0 px-3 pt-2.5">
+        <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm">
+          <span dir="auto" className="max-w-2/3 shrink-0 truncate text-muted-foreground">
             {controls?.effort?.descriptor.label ??
               (controls?.others.length
                 ? gt({ context: "heading for model options" })`Options`
                 : gt({ context: "heading for reasoning effort levels" })`Effort`)}
           </span>
-          <span className="me-auto min-w-0 truncate font-medium">{picker.modelLabel}</span>
+          {visibility?.modelIsUnavailable ? null : (
+            <span className="ms-auto min-w-0 truncate text-muted-foreground">
+              {picker.modelLabel}
+            </span>
+          )}
         </div>
       </div>
       <div
@@ -680,28 +687,28 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
     >
       {speedSelect
         ? selectableProviderOptionChoices(speedSelect).map((option) => (
-          <SpeedSegment
-            key={option.id}
-            checked={option.id === traits.selectValue(speedSelect)}
-            label={option.label}
-            description={option.description}
-            onPick={() => traits.changeSelect(speedSelect, option.id)}
-          />
-        ))
-        : fastToggle
-          ? ([false, true] as const).map((value) => (
             <SpeedSegment
-              key={String(value)}
-              checked={(fastToggle.currentValue === true) === value}
-              speed={value ? "Fast" : "Standard"}
-              label={
-                value
-                  ? gt({ context: "response speed" })`Fast`
-                  : gt({ context: "response speed" })`Standard`
-              }
-              onPick={() => traits.changeBoolean(fastToggle.id, value)}
+              key={option.id}
+              checked={option.id === traits.selectValue(speedSelect)}
+              label={option.label}
+              description={option.description}
+              onPick={() => traits.changeSelect(speedSelect, option.id)}
             />
           ))
+        : fastToggle
+          ? ([false, true] as const).map((value) => (
+              <SpeedSegment
+                key={String(value)}
+                checked={(fastToggle.currentValue === true) === value}
+                speed={value ? "Fast" : "Standard"}
+                label={
+                  value
+                    ? gt({ context: "response speed" })`Fast`
+                    : gt({ context: "response speed" })`Standard`
+                }
+                onPick={() => traits.changeBoolean(fastToggle.id, value)}
+              />
+            ))
           : null}
     </div>
   );

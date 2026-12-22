@@ -13,6 +13,7 @@ import {
   hasPendingKeys,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
+import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -70,6 +71,7 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -175,6 +177,11 @@ function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null
   }
 }
 
+/** Drafts saved by every tab, including ones this tab never loaded into memory. */
+export function readStoredComposerDrafts() {
+  return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
+}
+
 function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
@@ -213,9 +220,9 @@ function mergeComposerDraftStates(
       // removed. A message typed after a send has no images of its own and must not gain any.
       (draft, previous, saved, key) =>
         (draft.attachments.length > 0 || !cleared.has(key)) &&
-          persistedComposerDraftHasUserContent(previous) &&
-          persistedComposerDraftHasUserContent(draft) &&
-          Equal.equals(draft.attachments, previous.attachments)
+        persistedComposerDraftHasUserContent(previous) &&
+        persistedComposerDraftHasUserContent(draft) &&
+        Equal.equals(draft.attachments, previous.attachments)
           ? { ...draft, attachments: saved?.attachments ?? [] }
           : draft,
     ),
@@ -658,7 +665,7 @@ interface ComposerDraftStoreState {
    * "Open draft" toast) after the draft is gone. In memory only, one small entry per sent draft.
    */
   promotedDraftRedirects: Record<string, ScopedThreadRef>;
-  /** Content cleared by a send that is still uploading, saved in place of an empty draft until then. */
+  /** Content cleared by a send that has not left yet, saved in place of an empty draft until then. */
   sendingDraftsByThreadKey: Record<string, ComposerThreadDraftState>;
   rewindingThreadKeys: ReadonlySet<string>;
   stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -798,6 +805,7 @@ interface ComposerDraftStoreState {
     options?: { allowDuplicates?: boolean; appendReference?: boolean },
   ) => { addedIds: string[]; committedIds: string[] };
   removeFile: (threadRef: ComposerThreadTarget, fileId: string) => void;
+  restoreFileBytes: (threadRef: ComposerThreadTarget, fileId: string, file: File) => void;
   /** Drops attachments another draft now holds: previews stay live, text and contexts stay put. */
   removeMovedAttachments: (threadRef: ComposerThreadTarget, ids: ReadonlySet<string>) => void;
   setFileUpload: (
@@ -1076,7 +1084,7 @@ export function composerFileMatchesReattachMarker(
   if (
     normalizedMarkerMimeType === "image/x-adobe-dng" &&
     normalizedMarkerMimeType ===
-    composerFileAttachmentMimeType({ name: file.name, type: file.mimeType })
+      composerFileAttachmentMimeType({ name: file.name, type: file.mimeType })
   ) {
     return true;
   }
@@ -1280,10 +1288,10 @@ function normalizeModelSelection(
   const kindForLegacyOptions = normalizeProviderDriverKind(instanceId);
   const modelOptions = kindForLegacyOptions
     ? normalizeProviderModelOptions(
-      candidate?.options ? { [kindForLegacyOptions]: candidate.options } : legacy?.modelOptions,
-      kindForLegacyOptions,
-      kindForLegacyOptions === "codex" ? legacy?.legacyCodex : undefined,
-    )
+        candidate?.options ? { [kindForLegacyOptions]: candidate.options } : legacy?.modelOptions,
+        kindForLegacyOptions,
+        kindForLegacyOptions === "codex" ? legacy?.legacyCodex : undefined,
+      )
     : null;
   const options = kindForLegacyOptions ? modelOptions?.[kindForLegacyOptions] : undefined;
   return createModelSelection(instanceId, model, options) as NormalizedModelSelection;
@@ -1390,12 +1398,12 @@ function composerModelIdentity(
 
 export function deriveEffectiveComposerModelState(input: {
   draft:
-  | Pick<
-    ComposerThreadDraftState,
-    "modelSelectionByProvider" | "activeProvider" | "modelSelectionExplicit"
-  >
-  | null
-  | undefined;
+    | Pick<
+        ComposerThreadDraftState,
+        "modelSelectionByProvider" | "activeProvider" | "modelSelectionExplicit"
+      >
+    | null
+    | undefined;
   threadStarted: boolean;
   providers: ReadonlyArray<ServerProvider>;
   selectedProvider: ProviderDriverKind;
@@ -1413,10 +1421,10 @@ export function deriveEffectiveComposerModelState(input: {
     : undefined;
   const fallbackSource =
     requestedInstanceId &&
-      selectedInstanceId &&
-      requestedInstanceId !== selectedInstanceId &&
-      !instanceSelection &&
-      input.providers.find((provider) => provider.instanceId === requestedInstanceId)?.driver ===
+    selectedInstanceId &&
+    requestedInstanceId !== selectedInstanceId &&
+    !instanceSelection &&
+    input.providers.find((provider) => provider.instanceId === requestedInstanceId)?.driver ===
       input.selectedProvider
       ? requestedInstanceId
       : null;
@@ -1434,15 +1442,15 @@ export function deriveEffectiveComposerModelState(input: {
   const baseModel =
     (input.selectedInstanceId
       ? resolveAppModelSelectionForInstance(
-        input.selectedInstanceId,
-        input.settings,
-        input.providers,
-        baseModelCandidate,
-        {
-          preserveUnavailableSelection: preserveThreadModel,
-          preserveHiddenSelection: preserveThreadModel && input.threadStarted,
-        },
-      )
+          input.selectedInstanceId,
+          input.settings,
+          input.providers,
+          baseModelCandidate,
+          {
+            preserveUnavailableSelection: preserveThreadModel,
+            preserveHiddenSelection: preserveThreadModel && input.threadStarted,
+          },
+        )
       : null) ??
     // Antigravity has no static model or cross-account catalog fallback.
     (input.selectedProvider === "antigravity" && input.selectedInstanceId ? "" : null) ??
@@ -1457,7 +1465,7 @@ export function deriveEffectiveComposerModelState(input: {
   // Legacy driver-keyed drafts belong to the default instance.
   const legacySelection =
     input.selectedInstanceId &&
-      input.selectedInstanceId !== defaultInstanceIdForDriver(input.selectedProvider)
+    input.selectedInstanceId !== defaultInstanceIdForDriver(input.selectedProvider)
       ? undefined
       : draft?.modelSelectionByProvider?.[ProviderInstanceId.make(input.selectedProvider)];
   const activeSelection = instanceSelection ?? legacySelection;
@@ -1466,12 +1474,12 @@ export function deriveEffectiveComposerModelState(input: {
     : ProviderInstanceId.make(input.selectedProvider);
   const selectedModel = activeSelection?.model
     ? (resolveAppModelSelectionForInstance(
-      activeSelectionInstanceId,
-      input.settings,
-      input.providers,
-      activeSelection.model,
-      { preserveUnavailableSelection: true },
-    ) ??
+        activeSelectionInstanceId,
+        input.settings,
+        input.providers,
+        activeSelection.model,
+        { preserveUnavailableSelection: true },
+      ) ??
       (input.selectedProvider === "antigravity" ? "" : null) ??
       resolveAppModelSelection(
         input.selectedProvider,
@@ -1535,7 +1543,7 @@ export function isSameModel(
   return (
     a.model === b.model ||
     composerModelIdentity(input, a.instanceId, a.model) ===
-    composerModelIdentity(input, b.instanceId, b.model)
+      composerModelIdentity(input, b.instanceId, b.model)
   );
 }
 
@@ -1758,7 +1766,7 @@ export function questionAttachmentDraftEnvironmentPrefix(environmentId: Environm
 function draftKeyBelongsToEnvironment(draftKey: string, environmentId: EnvironmentId): boolean {
   return (
     (queuedRunEditThreadRef(draftKey) ?? parseScopedThreadKey(draftKey))?.environmentId ===
-    environmentId || draftKey.startsWith(questionAttachmentDraftEnvironmentPrefix(environmentId))
+      environmentId || draftKey.startsWith(questionAttachmentDraftEnvironmentPrefix(environmentId))
   );
 }
 
@@ -1891,10 +1899,10 @@ function createDraftThreadState(
       ? { loadBalancedEnvironmentId: options.loadBalancedEnvironmentId }
       : existingThread?.loadBalancedEnvironmentId !== undefined
         ? {
-          loadBalancedEnvironmentId: projectChanged
-            ? null
-            : existingThread.loadBalancedEnvironmentId,
-        }
+            loadBalancedEnvironmentId: projectChanged
+              ? null
+              : existingThread.loadBalancedEnvironmentId,
+          }
         : {}),
     createdAt: options?.createdAt ?? existingThread?.createdAt ?? new Date().toISOString(),
     runtimeMode: options?.runtimeMode ?? existingThread?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
@@ -2087,13 +2095,13 @@ function normalizePersistedDraftThreads(
       const threadId =
         parsedThreadRef?.threadId ??
         (typeof candidateDraftThread.threadId === "string" &&
-          candidateDraftThread.threadId.length > 0
+        candidateDraftThread.threadId.length > 0
           ? (candidateDraftThread.threadId as ThreadId)
           : (threadKeyOrId as ThreadId));
       const environmentId =
         parsedThreadRef?.environmentId ??
         (typeof candidateDraftThread.environmentId === "string" &&
-          candidateDraftThread.environmentId.length > 0
+        candidateDraftThread.environmentId.length > 0
           ? (candidateDraftThread.environmentId as EnvironmentId)
           : environmentIdByThreadId.get(threadKeyOrId as ThreadId));
       const projectId = candidateDraftThread.projectId;
@@ -2112,14 +2120,14 @@ function normalizePersistedDraftThreads(
           : null;
       const promotedTo =
         promotedToRecord &&
-          typeof promotedToRecord.environmentId === "string" &&
-          promotedToRecord.environmentId.length > 0 &&
-          typeof promotedToRecord.threadId === "string" &&
-          promotedToRecord.threadId.length > 0
+        typeof promotedToRecord.environmentId === "string" &&
+        promotedToRecord.environmentId.length > 0 &&
+        typeof promotedToRecord.threadId === "string" &&
+        promotedToRecord.threadId.length > 0
           ? scopeThreadRef(
-            promotedToRecord.environmentId as EnvironmentId,
-            promotedToRecord.threadId as ThreadId,
-          )
+              promotedToRecord.environmentId as EnvironmentId,
+              promotedToRecord.threadId as ThreadId,
+            )
           : null;
       if (typeof projectId !== "string" || projectId.length === 0 || environmentId === undefined) {
         continue;
@@ -2131,7 +2139,7 @@ function normalizePersistedDraftThreads(
         projectId: projectId as ProjectId,
         logicalProjectKey:
           typeof candidateDraftThread.logicalProjectKey === "string" &&
-            candidateDraftThread.logicalProjectKey.length > 0
+          candidateDraftThread.logicalProjectKey.length > 0
             ? candidateDraftThread.logicalProjectKey
             : parsedThreadRef
               ? projectDraftKey(scopeProjectRef(normalizedEnvironmentId, projectId as ProjectId))
@@ -2145,7 +2153,7 @@ function normalizePersistedDraftThreads(
           : DEFAULT_RUNTIME_MODE,
         interactionMode:
           candidateDraftThread.interactionMode === "plan" ||
-            candidateDraftThread.interactionMode === "default"
+          candidateDraftThread.interactionMode === "default"
             ? candidateDraftThread.interactionMode
             : DEFAULT_INTERACTION_MODE,
         branch: typeof branch === "string" ? branch : null,
@@ -2154,11 +2162,11 @@ function normalizePersistedDraftThreads(
         startFromOrigin,
         ...(candidateDraftThread.workspaceExplicit === true ? { workspaceExplicit: true } : {}),
         ...(candidateDraftThread.environmentSelection === "manual" ||
-          candidateDraftThread.environmentSelection === "auto"
+        candidateDraftThread.environmentSelection === "auto"
           ? { environmentSelection: candidateDraftThread.environmentSelection }
           : {}),
         ...(typeof candidateDraftThread.loadBalancedEnvironmentId === "string" &&
-          candidateDraftThread.loadBalancedEnvironmentId.length > 0
+        candidateDraftThread.loadBalancedEnvironmentId.length > 0
           ? { loadBalancedEnvironmentId: candidateDraftThread.loadBalancedEnvironmentId }
           : candidateDraftThread.loadBalancedEnvironmentId === null
             ? { loadBalancedEnvironmentId: null }
@@ -2166,10 +2174,10 @@ function normalizePersistedDraftThreads(
         ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
         ...(Array.isArray(candidateDraftThread.worktreeRepositories)
           ? {
-            worktreeRepositories: candidateDraftThread.worktreeRepositories.filter(
-              (path): path is string => typeof path === "string",
-            ),
-          }
+              worktreeRepositories: candidateDraftThread.worktreeRepositories.filter(
+                (path): path is string => typeof path === "string",
+              ),
+            }
           : {}),
         ...(isThreadGroup(candidateDraftThread.group) ? { group: candidateDraftThread.group } : {}),
         promotedTo,
@@ -2282,7 +2290,7 @@ function normalizePersistedDraftsByThreadId(
   }
 
   const nextDraftsByThreadKey: DeepMutable<PersistedComposerDraftStoreState["draftsByThreadKey"]> =
-  {};
+    {};
   for (const [threadKeyOrId, draftValue] of Object.entries(
     rawDraftMap as Record<string, unknown>,
   )) {
@@ -2296,18 +2304,18 @@ function normalizePersistedDraftsByThreadId(
     const promptCandidate = typeof draftCandidate.prompt === "string" ? draftCandidate.prompt : "";
     const attachments = Array.isArray(draftCandidate.attachments)
       ? draftCandidate.attachments.flatMap((entry) => {
-        const normalized = normalizePersistedAttachment(entry);
-        return normalized ? [normalized] : [];
-      })
+          const normalized = normalizePersistedAttachment(entry);
+          return normalized ? [normalized] : [];
+        })
       : [];
     const files = Array.isArray(draftCandidate.files)
       ? draftCandidate.files.filter(isPersistedComposerDraftFileAttachment)
       : [];
     const terminalContexts = Array.isArray(draftCandidate.terminalContexts)
       ? draftCandidate.terminalContexts.flatMap((entry) => {
-        const normalized = normalizePersistedTerminalContextDraft(entry);
-        return normalized ? [normalized] : [];
-      })
+          const normalized = normalizePersistedTerminalContextDraft(entry);
+          return normalized ? [normalized] : [];
+        })
       : [];
     const reviewComments = Array.isArray(draftCandidate.reviewComments)
       ? draftCandidate.reviewComments.filter(isReviewCommentContext)
@@ -2452,11 +2460,11 @@ function normalizePersistedDraftsByThreadId(
         : draftThreadsByThreadKey[threadKeyOrId] !== undefined
           ? threadKeyOrId
           : (() => {
-            const environmentId = environmentIdByThreadId.get(threadKeyOrId as ThreadId);
-            return environmentId
-              ? normalizeLegacyComposerStorageKey(threadKeyOrId, { environmentId })
-              : threadKeyOrId;
-          })();
+              const environmentId = environmentIdByThreadId.get(threadKeyOrId as ThreadId);
+              return environmentId
+                ? normalizeLegacyComposerStorageKey(threadKeyOrId, { environmentId })
+                : threadKeyOrId;
+            })();
     nextDraftsByThreadKey[normalizedThreadKey] = {
       prompt,
       attachments,
@@ -2470,10 +2478,10 @@ function normalizePersistedDraftsByThreadId(
       ...(team ? { team: team as DeepMutable<SwarmTeam> } : {}),
       ...(hasModelData
         ? {
-          modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
-          activeProvider,
-          ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
-        }
+            modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
+            activeProvider,
+            ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+          }
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
@@ -2621,46 +2629,46 @@ export function partializeComposerDraftStoreState(
       attachments,
       ...(draft.files.length > 0
         ? {
-          files: draft.files.map((file) => ({
-            id: file.id,
-            name: file.name,
-            mimeType: file.mimeType,
-            sizeBytes: file.sizeBytes,
-            ...(file.source ? { source: file.source } : {}),
-            ...(file.uploadedAttachmentId && file.uploadEnvironmentId
-              ? {
-                attachmentId: file.uploadedAttachmentId,
-                environmentId: file.uploadEnvironmentId,
-              }
-              : {}),
-          })),
-        }
+            files: draft.files.map((file) => ({
+              id: file.id,
+              name: file.name,
+              mimeType: file.mimeType,
+              sizeBytes: file.sizeBytes,
+              ...(file.source ? { source: file.source } : {}),
+              ...(file.uploadedAttachmentId && file.uploadEnvironmentId
+                ? {
+                    attachmentId: file.uploadedAttachmentId,
+                    environmentId: file.uploadEnvironmentId,
+                  }
+                : {}),
+            })),
+          }
         : {}),
       ...(draft.terminalContexts.length > 0
         ? {
-          terminalContexts: draft.terminalContexts.map((context) => ({
-            id: context.id,
-            threadId: context.threadId,
-            createdAt: context.createdAt,
-            terminalId: context.terminalId,
-            terminalLabel: context.terminalLabel,
-            lineStart: context.lineStart,
-            lineEnd: context.lineEnd,
-            text: context.text,
-          })),
-        }
+            terminalContexts: draft.terminalContexts.map((context) => ({
+              id: context.id,
+              threadId: context.threadId,
+              createdAt: context.createdAt,
+              terminalId: context.terminalId,
+              terminalLabel: context.terminalLabel,
+              lineStart: context.lineStart,
+              lineEnd: context.lineEnd,
+              text: context.text,
+            })),
+          }
         : {}),
       ...(draft.previewAnnotations.length > 0
         ? {
-          previewAnnotations: draft.previewAnnotations.map(
-            (annotation) => ({ ...annotation }) as DeepMutable<PreviewAnnotationPayload>,
-          ),
-        }
+            previewAnnotations: draft.previewAnnotations.map(
+              (annotation) => ({ ...annotation }) as DeepMutable<PreviewAnnotationPayload>,
+            ),
+          }
         : {}),
       ...(draft.reviewComments.length > 0
         ? {
-          reviewComments: draft.reviewComments.map((comment) => ({ ...comment })),
-        }
+            reviewComments: draft.reviewComments.map((comment) => ({ ...comment })),
+          }
         : {}),
       ...(draft.threadContexts.length > 0
         ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
@@ -2674,12 +2682,12 @@ export function partializeComposerDraftStoreState(
       ...(draft.team ? { team: draft.team as DeepMutable<SwarmTeam> } : {}),
       ...(hasModelData
         ? {
-          modelSelectionByProvider: compactModelSelectionByProvider(
-            draft.modelSelectionByProvider,
-          ),
-          activeProvider: draft.activeProvider,
-          ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
-        }
+            modelSelectionByProvider: compactModelSelectionByProvider(
+              draft.modelSelectionByProvider,
+            ),
+            activeProvider: draft.activeProvider,
+            ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+          }
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
@@ -2726,11 +2734,11 @@ function normalizeCurrentPersistedComposerDraftStoreState(
   const { draftThreadsByThreadKey, logicalProjectDraftThreadKeyByLogicalProjectKey } =
     normalizePersistedDraftThreads(
       normalizedPersistedState.draftThreadsByThreadKey ??
-      normalizedPersistedState.draftThreadsByThreadId,
+        normalizedPersistedState.draftThreadsByThreadId,
       normalizedPersistedState.logicalProjectDraftThreadKeyByLogicalProjectKey ??
-      normalizedPersistedState.projectDraftThreadKeyByProjectKey ??
-      normalizedPersistedState.projectDraftThreadIdByProjectKey ??
-      normalizedPersistedState.projectDraftThreadIdByProjectId,
+        normalizedPersistedState.projectDraftThreadKeyByProjectKey ??
+        normalizedPersistedState.projectDraftThreadIdByProjectKey ??
+        normalizedPersistedState.projectDraftThreadIdByProjectId,
     );
 
   let stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>> = {};
@@ -2814,8 +2822,8 @@ function verifyPersistedAttachments(
       | ComposerDraftStoreState
       | Partial<ComposerDraftStoreState>
       | ((
-        state: ComposerDraftStoreState,
-      ) => ComposerDraftStoreState | Partial<ComposerDraftStoreState>),
+          state: ComposerDraftStoreState,
+        ) => ComposerDraftStoreState | Partial<ComposerDraftStoreState>),
     replace?: false,
   ) => void,
 ): boolean {
@@ -2824,7 +2832,7 @@ function verifyPersistedAttachments(
   try {
     deferred = !composerDebouncedStorage.flush();
     if (!deferred) saved = readPersistedAttachmentsFromStorage(threadKey);
-  } catch { }
+  } catch {}
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
     if (!current) {
@@ -3026,9 +3034,9 @@ function toHydratedDraftThreadState(
       : {}),
     ...(persistedDraftThread.loadBalancedEnvironmentId !== undefined
       ? {
-        loadBalancedEnvironmentId:
-          persistedDraftThread.loadBalancedEnvironmentId as EnvironmentId | null,
-      }
+          loadBalancedEnvironmentId:
+            persistedDraftThread.loadBalancedEnvironmentId as EnvironmentId | null,
+        }
       : {}),
     ...(persistedDraftThread.checkoutPullRequest
       ? { checkoutPullRequest: persistedDraftThread.checkoutPullRequest }
@@ -3039,9 +3047,9 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.group ? { group: persistedDraftThread.group } : {}),
     promotedTo: persistedDraftThread.promotedTo
       ? scopeThreadRef(
-        persistedDraftThread.promotedTo.environmentId as EnvironmentId,
-        persistedDraftThread.promotedTo.threadId as ThreadId,
-      )
+          persistedDraftThread.promotedTo.environmentId as EnvironmentId,
+          persistedDraftThread.promotedTo.threadId as ThreadId,
+        )
       : null,
   };
 }
@@ -3070,7 +3078,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           const draftId =
             get().logicalProjectDraftThreadKeyByLogicalProjectKey[
-            draftMappingKey(normalizedLogicalProjectKey, groupId)
+              draftMappingKey(normalizedLogicalProjectKey, groupId)
             ];
           if (!draftId) {
             return null;
@@ -3228,6 +3236,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
               !hasPendingKeys(previousThreadKeyForLogicalProject) &&
+              countPreparingComposerImages(previousThreadKeyForLogicalProject) === 0 &&
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&
@@ -3379,11 +3388,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
               ...(nextDraft !== undefined && nextDraft !== existingDraft
                 ? {
-                  draftsByThreadKey: {
-                    ...state.draftsByThreadKey,
-                    [threadKey]: nextDraft,
-                  },
-                }
+                    draftsByThreadKey: {
+                      ...state.draftsByThreadKey,
+                      [threadKey]: nextDraft,
+                    },
+                  }
                 : {}),
             };
           });
@@ -3709,8 +3718,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             nextMap[instanceKey] = createModelSelection(
               instanceKey,
               normalizeCustomModelSlug(options?.model) ??
-              nextMap[instanceKey]?.model ??
-              fallbackModel,
+                nextMap[instanceKey]?.model ??
+                fallbackModel,
               providerOpts,
             );
 
@@ -3779,10 +3788,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               draftsByThreadKey: nextDraftsByThreadKey,
               ...(options?.persistSticky === true
                 ? {
-                  stickyModelSelectionByProvider: nextStickyMap,
-                  stickyOptionsByModelByProvider: nextOptionsByModel,
-                  stickyActiveProvider: nextStickyActiveProvider,
-                }
+                    stickyModelSelectionByProvider: nextStickyMap,
+                    stickyOptionsByModelByProvider: nextOptionsByModel,
+                    stickyActiveProvider: nextStickyActiveProvider,
+                  }
                 : {}),
             };
           });
@@ -4012,11 +4021,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               const duplicate = options?.allowDuplicates
                 ? undefined
                 : (existing.files.find(
-                  (candidate) =>
-                    composerFileNeedsReattach(candidate) &&
-                    !replacements.has(candidate.id) &&
-                    composerFileMatchesReattachMarker(candidate, file),
-                ) ?? knownFiles.get(key));
+                    (candidate) =>
+                      composerFileNeedsReattach(candidate) &&
+                      !replacements.has(candidate.id) &&
+                      composerFileMatchesReattachMarker(candidate, file),
+                  ) ?? knownFiles.get(key));
               if (duplicate) {
                 if (composerFileNeedsReattach(duplicate) && !replacements.has(duplicate.id)) {
                   replacements.set(duplicate.id, file);
@@ -4046,14 +4055,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               replacements.size === 0
                 ? existing.prompt
                 : replaceComposerContextReferences(existing.prompt, (occurrence) => {
-                  const original = existing.files.find(
-                    (file) => fileContextReference(file).contextId === occurrence.contextId,
-                  );
-                  const replacement = original ? replacements.get(original.id) : undefined;
-                  return replacement
-                    ? formatInlineContextReference(fileContextReference(replacement))
-                    : occurrence.source;
-                });
+                    const original = existing.files.find(
+                      (file) => fileContextReference(file).contextId === occurrence.contextId,
+                    );
+                    const replacement = original ? replacements.get(original.id) : undefined;
+                    return replacement
+                      ? formatInlineContextReference(fileContextReference(replacement))
+                      : occurrence.source;
+                  });
             return {
               draftsByThreadKey: {
                 ...state.draftsByThreadKey,
@@ -4061,9 +4070,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ...existing,
                   prompt: options?.appendReference
                     ? ensureInlineContextReferences(
-                      prompt,
-                      [...accepted, ...replacements.values()].map(fileContextReference),
-                    )
+                        prompt,
+                        [...accepted, ...replacements.values()].map(fileContextReference),
+                      )
                     : prompt,
                   files: [...retained, ...accepted],
                 },
@@ -4124,6 +4133,36 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        restoreFileBytes: (threadRef, fileId, file) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            const current = state.draftsByThreadKey[threadKey];
+            const existing = current?.files.find((entry) => entry.id === fileId);
+            if (
+              !current ||
+              !existing ||
+              !composerFileNeedsReattach(existing) ||
+              existing.name !== file.name ||
+              existing.sizeBytes !== file.size
+            ) {
+              return state;
+            }
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...current,
+                  files: current.files.map((entry) =>
+                    entry.id === fileId ? { ...entry, file } : entry,
+                  ),
+                },
+              },
+            };
+          });
+        },
         setFileUpload: (threadRef, fileId, environmentId, attachmentId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
@@ -4148,10 +4187,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   files: current.files.map((entry) =>
                     entry.id === fileId
                       ? {
-                        ...entry,
-                        uploadedAttachmentId: attachmentId,
-                        uploadEnvironmentId: environmentId,
-                      }
+                          ...entry,
+                          uploadedAttachmentId: attachmentId,
+                          uploadEnvironmentId: environmentId,
+                        }
                       : entry,
                   ),
                 },
@@ -4273,11 +4312,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     placedAtCaret || options?.appendReference === false
                       ? existing.prompt
                       : ensureInlineContextReferences(
-                        existing.prompt,
-                        [...existing.terminalContexts, ...acceptedContexts].map(
-                          terminalContextReference,
+                          existing.prompt,
+                          [...existing.terminalContexts, ...acceptedContexts].map(
+                            terminalContextReference,
+                          ),
                         ),
-                      ),
                   terminalContexts: [...existing.terminalContexts, ...acceptedContexts],
                 },
               },
@@ -4577,9 +4616,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     placedAtCaret || options?.appendReference === false
                       ? existing.prompt
                       : ensureInlineContextReferences(
-                        existing.prompt,
-                        accepted.map(threadContextReference),
-                      ),
+                          existing.prompt,
+                          accepted.map(threadContextReference),
+                        ),
                   threadContexts: [...existing.threadContexts, ...accepted],
                 },
               },
@@ -4644,9 +4683,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     placedAtCaret || options?.appendReference === false
                       ? existing.prompt
                       : ensureInlineContextReferences(
-                        existing.prompt,
-                        accepted.map(environmentContextReference),
-                      ),
+                          existing.prompt,
+                          accepted.map(environmentContextReference),
+                        ),
                   environmentContexts: [...existing.environmentContexts, ...accepted],
                 },
               },
@@ -5004,6 +5043,29 @@ export function subscribeComposerDraftModelReconciliation(input: {
   };
 }
 
+/** Moves unsent drafts to the thread a move continues as; see `subscribeMovedThreadDrafts`. */
+export function subscribeMovedComposerDrafts(
+  input: Omit<Parameters<typeof subscribeMovedThreadDrafts>[0], "draftKeysAtom" | "move">,
+): () => void {
+  const draftKeysOf = (drafts: ComposerDraftStoreState["draftsByThreadKey"]) =>
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      composerDraftHasUserContent(draft) ? [key] : [],
+    );
+  const draftKeysAtom = Atom.make(draftKeysOf(composerDraftStore.getState().draftsByThreadKey));
+  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
+    input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
+  );
+  const unsubscribeMoves = subscribeMovedThreadDrafts({
+    ...input,
+    draftKeysAtom,
+    move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
+  });
+  return () => {
+    unsubscribeMoves();
+    unsubscribeDrafts();
+  };
+}
+
 export function beginBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef): void {
   const threadKey = scopedThreadKey(threadRef);
   useComposerDraftStore.setState((state) => ({
@@ -5180,10 +5242,10 @@ export function useComposerDraftModelState(
       const draft = getComposerDraftState(state, threadRef);
       return draft
         ? {
-          activeProvider: draft.activeProvider,
-          modelSelectionByProvider: draft.modelSelectionByProvider,
-          modelSelectionExplicit: draft.modelSelectionExplicit === true,
-        }
+            activeProvider: draft.activeProvider,
+            modelSelectionByProvider: draft.modelSelectionByProvider,
+            modelSelectionExplicit: draft.modelSelectionExplicit === true,
+          }
         : EMPTY_COMPOSER_DRAFT_MODEL_STATE;
     }),
   );
@@ -5236,9 +5298,9 @@ export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): vo
     const promotedRef = draftThread.promotedTo;
     const matches = promotedRef
       ? promotedRef.environmentId === threadRef.environmentId &&
-      promotedRef.threadId === threadRef.threadId
+        promotedRef.threadId === threadRef.threadId
       : draftThread.environmentId === threadRef.environmentId &&
-      draftThread.threadId === threadRef.threadId;
+        draftThread.threadId === threadRef.threadId;
     if (matches) {
       const target = DraftId.make(draftId);
       draftStore.markDraftThreadPromoting(target, threadRef);

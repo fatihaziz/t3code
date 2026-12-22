@@ -51,6 +51,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     stale.current.delete(directoryPath);
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     const detached = detachedRequests.current.get(directoryPath);
+    let readAgain = false;
     const request = (async () => {
       // A shared query still waiting would join the removed folder's read.
       if (detached) await detached;
@@ -59,6 +60,19 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       if (directoryPath === "" && !refresh) {
         initialRootJoinedPending.current = isPendingQueryAtom(atom);
       }
+      // A first read joins a listing already in flight, as one a closed explorer left behind,
+      // which may predate the latest workspace mutation, so one fresh read follows it. A refresh
+      // that joins one reads what another reader fetched for the same mutation.
+      readAgain =
+        !refresh &&
+        active.current &&
+        Option.exists(
+          appAtomRegistry
+            .getNodes()
+            .get(atom.initialValueTarget ?? atom)
+            ?.valueOption() ?? Option.none(),
+          (result) => result.waiting,
+        );
       const result = active.current
         ? await executeAtomQuery(appAtomRegistry, atom, {
             refresh: true,
@@ -74,6 +88,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       .then((result) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
+        // Queued while this request is registered, so it shares a refresh already waiting on it.
+        if (readAgain) void load(directoryPath, true);
         if (result._tag === "Success") {
           const children = result.value.entries.filter(
             (entry) =>
