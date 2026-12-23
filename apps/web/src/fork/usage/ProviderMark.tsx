@@ -1,6 +1,6 @@
 import type { UsageReportingKind } from "@t3tools/contracts";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { REPORTING_PRESENTATION } from "./usageProviders";
+import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
+import { REPORTING_PRESENTATION } from "~/components/usage/usageProviders";
 
 export function ProviderMark({
   provider,

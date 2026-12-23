@@ -11,11 +11,11 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
-import { UsageLimitsPooled } from "./UsageLimitsPooled";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import type { EnvironmentQuotaHistoryStatus } from "~/state/usage";
+import { UsageLimitsPooled } from "~/components/usage/UsageLimitsPooled";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
 const NOW_MS = Date.parse("2026-08-15T12:00:00.000Z");
 

@@ -37,14 +37,14 @@ import {
 } from "lucide-react";
 import { useGT, useLocale, useMessages } from "gt-react";
 
-import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
-import { useClientSettings } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Skeleton } from "../ui/skeleton";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
+import type { EnvironmentQuotaHistoryStatus } from "~/state/usage";
+import { useClientSettings } from "~/hooks/useSettings";
+import { cn } from "~/lib/utils";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { Skeleton } from "~/components/ui/skeleton";
+import { PROVIDER_PRESENTATION } from "~/components/usage/usageProviders";
 
 export function formatCompactPercent(value: number): string {
   const clamped = Math.max(0, Math.min(100, value));

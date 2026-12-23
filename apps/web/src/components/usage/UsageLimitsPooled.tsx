@@ -67,15 +67,15 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { OpenAI } from "../Icons";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { UsageDeltaBadge } from "./UsageCompareBar";
-import { QuotaYieldPanels, type QuotaScopeTarget } from "./UsageQuotaYield";
+import { UsageDeltaBadge } from "~/fork/usage/UsageCompareBar";
+import { QuotaYieldPanels, type QuotaScopeTarget } from "~/fork/usage/UsageQuotaYield";
 import {
   CycleEfficiencySparkline,
   QuotaTokenEfficiencyComparisonReadout,
   QuotaTokenEfficiencyReadout,
   WindowTokenEfficiencyLoading,
   formatCompactPercent,
-} from "./UsageQuotaEfficiencyDisplay";
+} from "~/fork/usage/UsageQuotaEfficiencyDisplay";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import { PROVIDER_PRESENTATION, REPORTING_PRESENTATION } from "./usageProviders";
 import {

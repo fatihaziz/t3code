@@ -25,18 +25,24 @@ import {
 } from "lucide-react";
 import { T, Var, msg, useGT, useLocale, useMessages } from "gt-react";
 
-import type { ExcludedComparisonEnvironment } from "../../state/usage";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { cn } from "../../lib/utils";
-import { weekStartsOn } from "../../timestampFormat";
-import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Calendar } from "../ui/calendar";
-import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Skeleton } from "../ui/skeleton";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import type { ExcludedComparisonEnvironment } from "~/state/usage";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { cn } from "~/lib/utils";
+import { weekStartsOn } from "~/timestampFormat";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Calendar } from "~/components/ui/calendar";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 
 export type UsageComparePreset = "off" | UsageComparisonPreset;
 

@@ -23,8 +23,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 function windowKeyOf(
   input: Pick<
@@ -63,7 +63,7 @@ const mocks = vi.hoisted(() => ({
     | null,
 }));
 
-vi.mock(import("../../state/presentation"), async (original) => {
+vi.mock(import("~/state/presentation"), async (original) => {
   const [actual, { Atom }] = await Promise.all([original(), import("effect/reactivity")]);
   mocks.presentationsAtom = Atom.make(new Map<EnvironmentId, unknown>()).pipe(Atom.keepAlive);
   mocks.presentationsWithProvidersAtom = Atom.make(new Map<EnvironmentId, unknown>()).pipe(
@@ -79,7 +79,7 @@ vi.mock(import("../../state/presentation"), async (original) => {
   };
 });
 
-vi.mock(import("../../state/session"), async (original) => {
+vi.mock(import("~/state/session"), async (original) => {
   const [actual, { AsyncResult, Atom }] = await Promise.all([
     original(),
     import("effect/reactivity"),
@@ -108,7 +108,7 @@ vi.mock(import("../../state/session"), async (original) => {
   };
 });
 
-vi.mock(import("../../state/server"), async (original) => {
+vi.mock(import("~/state/server"), async (original) => {
   const [actual, { AsyncResult, Atom }] = await Promise.all([
     original(),
     import("effect/reactivity"),
@@ -183,12 +183,12 @@ vi.mock(import("../../state/server"), async (original) => {
   };
 });
 
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => async () => AsyncResult.success(undefined)) as never,
 }));
 
-vi.mock(import("../../hooks/useEnvironmentPin"), async (original) => {
+vi.mock(import("~/hooks/useEnvironmentPin"), async (original) => {
   const actual = await original();
   return {
     ...actual,
@@ -205,7 +205,7 @@ vi.mock(import("@t3tools/client-runtime/state/usage"), async (original) => {
   };
 });
 
-import { UsagePage } from "./UsagePage";
+import { UsagePage } from "~/components/usage/UsagePage";
 
 function makeSummary(window: UsageSummaryInput, buckets: readonly UsageBucket[]): UsageSummary {
   return {

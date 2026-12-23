@@ -19,10 +19,10 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { cn } from "../../lib/utils";
-import type { EnvironmentQuotaHistoryStatus } from "../../state/usage";
-import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { cn } from "~/lib/utils";
+import type { EnvironmentQuotaHistoryStatus } from "~/state/usage";
+import { Button } from "~/components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { resolveWindowPoolBucket } from "./UsageQuotaEfficiencyDisplay";
 
 export interface QuotaScopeTarget extends Pick<
