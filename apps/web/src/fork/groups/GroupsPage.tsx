@@ -765,7 +765,10 @@ export function GroupsPage() {
           </section>
 
           {/* Loading skeleton */}
-          {isPending && viewModel.groups.length === 0 && !viewModel.ungrouped ? (
+          {isPending &&
+          viewModel.groups.length === 0 &&
+          !viewModel.ungrouped &&
+          ((tab !== "board" && tab !== "projects") || projects.length === 0) ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
               {SKELETON_CARD_KEYS.map((id) => (
                 <Skeleton key={id} className="h-56 w-full" />

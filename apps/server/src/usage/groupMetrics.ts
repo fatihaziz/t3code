@@ -636,8 +636,8 @@ export const readGroupMetrics = Effect.fn("groupMetrics.readGroupMetrics")(funct
     .queryTokenAttribution({
       minWindowStartMs: historySinceMs,
       maxWindowEndMs: nowMs + 1,
-      maxStaleMs: 30_000,
-      awaitRefresh: true,
+      maxStaleMs: 120_000,
+      awaitRefresh: false,
       instanceOwnedOnly: false,
     })
     .pipe(
