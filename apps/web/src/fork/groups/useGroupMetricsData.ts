@@ -11,13 +11,20 @@ import { msg, useMessages } from "gt-react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useSidebarProfiles } from "../../sidebarProfiles";
-import { useQuietThreadShells } from "../../state/entities";
+import {
+  profileIncludesAllProjects,
+  projectsInProfile,
+  useSidebarProfiles,
+  type SidebarProfile,
+} from "../../sidebarProfiles";
+import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
+import type { Project } from "../../types";
 import { buildGroupsViewModel, type GroupsDashboardViewModel } from "./groupMetricsViewModel";
 import { useGroupQuotaStore } from "./groupQuotaStore";
+import { useProjectModelPolicyStore } from "./projectPolicyStore";
 
 const DEFAULT_TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -81,12 +88,15 @@ const groupMetricsByFilterAtom = Atom.family((filterKey: string) =>
 
 export interface UseGroupMetricsDataResult {
   readonly viewModel: GroupsDashboardViewModel;
+  readonly projects: ReadonlyArray<Project>;
   readonly quotaStore: ReturnType<typeof useGroupQuotaStore>;
+  readonly policyStore: ReturnType<typeof useProjectModelPolicyStore>;
   readonly environments: ReadonlyArray<EnvironmentGroupMetricsEntry>;
   readonly isPending: boolean;
   readonly hasError: boolean;
   readonly errorMessage: string | null;
   readonly lastUpdatedAt: number;
+  readonly activeSidebarProfile: SidebarProfile | null;
   readonly activeSidebarProfileName: string | null;
   readonly usdToIdrRate: number;
   readonly refresh: () => void;
@@ -97,18 +107,22 @@ export function useGroupMetricsData(windowDays: 1 | 7 | 30 = 7): UseGroupMetrics
   const timeZone = DEFAULT_TIME_ZONE;
   const filterKey = JSON.stringify({ windowDays, timeZone });
   const environments = useAtomValue(groupMetricsByFilterAtom(filterKey));
+  const allProjects = useProjects();
   const shells = useQuietThreadShells(true);
   const sidebarProfiles = useSidebarProfiles();
   const quotaStore = useGroupQuotaStore();
+  const policyStore = useProjectModelPolicyStore();
   const usdToIdrRate = useClientSettings((s) => s.usageUsdToIdrRate);
   const subscriptionPriceOverrides = useClientSettings((s) => s.usageSubscriptionPricesUsd);
   const nowMinute = useNowMinute();
   const parsedNowMs = Date.parse(`${nowMinute}:00Z`);
 
   const activeSidebarProfile = sidebarProfiles.active;
-  const allowedProjectKeys = activeSidebarProfile
-    ? new Set(activeSidebarProfile.projects.map((p) => `${p.environmentId}:${p.projectId}`))
-    : null;
+  const includesAllProjects = profileIncludesAllProjects(activeSidebarProfile);
+  const allowedProjectKeys =
+    activeSidebarProfile && !includesAllProjects
+      ? new Set(activeSidebarProfile.projects.map((p) => `${p.environmentId}:${p.projectId}`))
+      : null;
 
   const reports = environments.flatMap((env) =>
     env.report ? [{ environmentId: env.environmentId, report: env.report }] : [],
@@ -123,6 +137,29 @@ export function useGroupMetricsData(windowDays: 1 | 7 | 30 = 7): UseGroupMetrics
     usdToIdrRate,
     subscriptionPriceOverrides,
     nowMs: Number.isFinite(parsedNowMs) ? parsedNowMs : lastUpdatedAt,
+  });
+
+  const projectKeysWithThreads = new Set<string>();
+  const recordGroupThreads = (
+    threads: ReadonlyArray<{ environmentId: string | null; projectId: string | null }>,
+  ) => {
+    for (const thread of threads) {
+      if (!thread.projectId) continue;
+      projectKeysWithThreads.add(thread.projectId);
+      if (thread.environmentId) {
+        projectKeysWithThreads.add(`${thread.environmentId}:${thread.projectId}`);
+      }
+    }
+  };
+  for (const group of viewModel.groups) recordGroupThreads(group.threads);
+  if (viewModel.ungrouped) recordGroupThreads(viewModel.ungrouped.threads);
+
+  const projects = projectsInProfile(allProjects, activeSidebarProfile).filter((project) => {
+    if (!project.archivedAt) return true;
+    return (
+      projectKeysWithThreads.has(`${project.environmentId}:${project.id}`) ||
+      projectKeysWithThreads.has(project.id)
+    );
   });
 
   const isPending = environments.some(
@@ -149,13 +186,16 @@ export function useGroupMetricsData(windowDays: 1 | 7 | 30 = 7): UseGroupMetrics
 
   return {
     viewModel,
+    projects,
     quotaStore,
+    policyStore,
     environments,
     isPending,
     hasError: firstError !== null && reports.length === 0,
     errorMessage: firstError,
     lastUpdatedAt,
-    activeSidebarProfileName: sidebarProfiles.active?.name ?? null,
+    activeSidebarProfile,
+    activeSidebarProfileName: activeSidebarProfile?.name ?? null,
     usdToIdrRate,
     refresh,
   };

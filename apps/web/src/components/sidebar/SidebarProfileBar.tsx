@@ -3,7 +3,16 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ProjectIconColor } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, FolderIcon, LayoutGridIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  Columns3Icon,
+  FolderIcon,
+  LayoutGridIcon,
+  ListIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -11,6 +20,7 @@ import { cn, randomUUID } from "../../lib/utils";
 import { PROJECT_ICON_COLORS, projectIconColorClassName } from "../../projectIconColors";
 import {
   adjacentProfileId,
+  isKanbanProfile,
   type ProfileAction,
   type SidebarProfile,
   type SidebarProfiles,
@@ -53,6 +63,8 @@ export function SidebarProfileBar({
   now,
   onChange,
   onEdit,
+  isOnKanbanRoute = false,
+  onOpenKanban,
 }: ProfileProps & {
   state: SidebarProfiles;
   excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -60,6 +72,8 @@ export function SidebarProfileBar({
   delegatedUnderParent: ReadonlySet<string>;
   now: string;
   onEdit: (profile: SidebarProfile | "new") => void;
+  isOnKanbanRoute?: boolean;
+  onOpenKanban?: () => void;
 }) {
   const gt = useGT();
   const all = gt`All projects`;
@@ -114,6 +128,7 @@ export function SidebarProfileBar({
         {chips.map((profile, index) => {
           const id = profile?.id ?? null;
           const active = state.activeId === id;
+          const kanban = profile !== null && isKanbanProfile(profile);
           const name = profile?.name ?? all;
           const counts = badges.get(id);
           const best = counts && profilePriority.find((key) => counts[key] > 0);
@@ -149,7 +164,10 @@ export function SidebarProfileBar({
                   )}
                   onClick={() => {
                     if (!active) onChange({ type: "select", id });
-                    else if (profile) onEdit(profile);
+                    else if (kanban) {
+                      if (!isOnKanbanRoute && onOpenKanban) onOpenKanban();
+                      else onEdit(profile);
+                    } else if (profile) onEdit(profile);
                     else onChange({ type: "select", id: null });
                   }}
                   onDoubleClick={() => {
@@ -182,10 +200,13 @@ export function SidebarProfileBar({
                   ) : active ? (
                     <>
                       <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                      {kanban && <Columns3Icon aria-hidden className="size-3.5 shrink-0" />}
                       <span dir="auto" className="truncate">
                         {name}
                       </span>
                     </>
+                  ) : kanban ? (
+                    <Columns3Icon aria-hidden className="size-3.5" />
                   ) : (
                     <span aria-hidden>{Array.from(name)[0]?.toLocaleUpperCase()}</span>
                   )}
@@ -248,6 +269,10 @@ export function SidebarProfileEditor({
   const formId = useId();
   const [name, setName] = useState(profile?.name ?? "");
   const [color, setColor] = useState<ProjectIconColor>(profile?.color ?? "blue");
+  const [homeView, setHomeView] = useState<"threads" | "kanban">(profile?.homeView ?? "threads");
+  const [includeAllProjects, setIncludeAllProjects] = useState(
+    profile?.includeAllProjects === true,
+  );
   const [members, setMembers] = useState(
     () => new Map(profile?.projects.map((ref) => [scopedProjectKey(ref), ref])),
   );
@@ -313,6 +338,10 @@ export function SidebarProfileEditor({
                       name: name.trim(),
                       color,
                       projects: [...members.values()],
+                      homeView,
+                      includeAllProjects,
+                      ...(profile?.appearance ? { appearance: profile.appearance } : {}),
+                      ...(profile?.interface ? { interface: profile.interface } : {}),
                     },
                   });
                 }}
@@ -327,6 +356,42 @@ export function SidebarProfileEditor({
                     aria-invalid={name.length > 0 && !name.trim()}
                   />
                 </label>
+                <fieldset>
+                  <legend>
+                    <T>Start view</T>
+                  </legend>
+                  <div
+                    role="group"
+                    aria-label={gt`Start view`}
+                    className="mt-1 grid grid-cols-2 gap-1"
+                  >
+                    {(
+                      [
+                        ["threads", gt`Threads`, ListIcon],
+                        ["kanban", gt`Kanban Dashboard`, Columns3Icon],
+                      ] as const
+                    ).map(([value, label, Icon]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={homeView === value}
+                        onClick={() => {
+                          setHomeView(value);
+                          if (value === "kanban" && profile === null) setIncludeAllProjects(true);
+                        }}
+                        className={cn(
+                          "flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                          homeView === value
+                            ? "border-ring bg-accent/40 text-foreground"
+                            : "border-border text-muted-foreground",
+                        )}
+                      >
+                        <Icon aria-hidden className="size-3.5 shrink-0" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
                 <fieldset>
                   <legend>
                     <T>Color</T>
@@ -363,11 +428,27 @@ export function SidebarProfileEditor({
                     ))}
                   </div>
                 </fieldset>
+                <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-1.5 hover:bg-accent">
+                  <Checkbox
+                    checked={includeAllProjects}
+                    onCheckedChange={(checked) => setIncludeAllProjects(checked)}
+                  />
+                  <span>
+                    <T>Include all projects</T>
+                  </span>
+                </label>
+                {includeAllProjects && (
+                  <p className="px-1.5 text-xs text-muted-foreground">
+                    <T>All projects are shown in this profile.</T>
+                  </p>
+                )}
                 <div className="flex items-center gap-2">
                   <span>
                     <T>Projects</T>
                   </span>
-                  <span className="text-xs text-muted-foreground tabular-nums">{members.size}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {includeAllProjects ? gt`All` : members.size}
+                  </span>
                 </div>
                 <Input
                   type="search"
@@ -391,11 +472,18 @@ export function SidebarProfileEditor({
                     return (
                       <label
                         key={key}
-                        className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-1.5 hover:bg-accent"
+                        className={cn(
+                          "flex min-h-11 items-center gap-2 rounded-md px-1.5",
+                          includeAllProjects
+                            ? "cursor-default opacity-50"
+                            : "cursor-pointer hover:bg-accent",
+                        )}
                       >
                         <Checkbox
-                          checked={members.has(key)}
+                          disabled={includeAllProjects}
+                          checked={includeAllProjects || members.has(key)}
                           onCheckedChange={(checked) => {
+                            if (includeAllProjects) return;
                             const next = new Map(members);
                             if (checked) next.set(key, ref);
                             else next.delete(key);

@@ -22,6 +22,7 @@ import {
 import type { Project } from "./types";
 
 const storageKey = "t3code:sidebar:profiles:v1";
+const kanbanSeedFlagKey = "t3code:sidebar:profiles:kanban-seeded:v1";
 const Appearance = Schema.Struct({
   theme: TrimmedNonEmptyString,
   mode: Schema.Literals(["system", "light", "dark"]),
@@ -50,6 +51,8 @@ const Profile = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(48)),
   color: ProjectIconColor,
   projects: Schema.Array(ScopedProjectRef),
+  homeView: Schema.optionalKey(Schema.Literals(["threads", "kanban"])),
+  includeAllProjects: Schema.optionalKey(Schema.Boolean),
   appearance: Schema.optionalKey(Appearance),
   interface: Schema.optionalKey(Interface),
 });
@@ -65,6 +68,52 @@ const Profiles = Schema.Struct({
 );
 export type SidebarProfiles = typeof Profiles.Type;
 const empty: SidebarProfiles = { profiles: [], activeId: null };
+const defaultKanbanProfile: SidebarProfile = {
+  id: "kanban-board",
+  name: "Board",
+  color: "sky",
+  projects: [],
+  homeView: "kanban",
+  includeAllProjects: true,
+};
+
+export function isKanbanProfile(profile: SidebarProfile | null): boolean {
+  return profile?.homeView === "kanban";
+}
+
+export function profileIncludesAllProjects(profile: SidebarProfile | null): boolean {
+  return profile === null || profile.includeAllProjects === true;
+}
+
+export function ensureDefaultKanbanProfileOnce(): boolean {
+  if (typeof window === "undefined") return false;
+  let flag: string | null;
+  try {
+    flag = window.localStorage.getItem(kanbanSeedFlagKey);
+  } catch {
+    return false;
+  }
+  if (flag === "1") return false;
+  const state = readLocalStorageValue(storageKey, empty, Profiles);
+  let seeded = false;
+  if (!state.profiles.some(isKanbanProfile)) {
+    writeLocalStorageValue(
+      storageKey,
+      (current) => {
+        if (current.profiles.some(isKanbanProfile)) return current;
+        seeded = true;
+        return { ...current, profiles: [...current.profiles, defaultKanbanProfile] };
+      },
+      empty,
+      Profiles,
+      { keepRejected: true },
+    );
+  }
+  try {
+    window.localStorage.setItem(kanbanSeedFlagKey, "1");
+  } catch {}
+  return seeded;
+}
 
 function activeProfile(state: SidebarProfiles) {
   return state.profiles.find((profile) => profile.id === state.activeId) ?? null;
@@ -163,7 +212,7 @@ export function adjacentProfileId(state: SidebarProfiles, step: -1 | 1) {
 
 // Filter physical checkouts before repository grouping can expand a selected member to its siblings.
 export function projectsInProfile(projects: readonly Project[], profile: SidebarProfile | null) {
-  if (profile === null) return projects;
+  if (profile === null || profileIncludesAllProjects(profile)) return projects;
   const keys = new Set(profile.projects.map(scopedProjectKey));
   return projects.filter(
     (project) =>

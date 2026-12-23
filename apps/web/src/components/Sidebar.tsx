@@ -125,6 +125,9 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { useGroupQuotaStore } from "../fork/groups/groupQuotaStore";
 import { formatBadgeFromState } from "../fork/groups/groupMetricsViewModel";
 import {
+  ensureDefaultKanbanProfileOnce,
+  isKanbanProfile,
+  readActiveSidebarProfile,
   updateSidebarProfiles,
   useSidebarProfiles,
   type ProfileAction,
@@ -1078,6 +1081,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const restricted = profiles.active !== null || excludedEnvironmentIds.size > 0;
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- seeds the default Kanban profile once per device when the sidebar first mounts
+  useEffect(() => {
+    ensureDefaultKanbanProfileOnce();
+  }, []);
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -1280,6 +1287,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     updateSidebarProfiles(action);
     setEditingProfile(null);
+    const activeChanged =
+      action.type === "select" ||
+      action.type === "create" ||
+      (action.type === "delete" ? action.id : action.profile.id) === profiles.activeId;
+    if (!activeChanged) return;
+    const wasKanban = isKanbanProfile(profiles.active);
+    const nextActive = readActiveSidebarProfile();
+    const isNowKanban = isKanbanProfile(nextActive);
+    if (action.type === "edit" && wasKanban === isNowKanban) return;
+    const onKanbanRoute =
+      router.state.location.pathname === "/groups" || router.state.location.pathname === "/groups/";
+    if (isNowKanban) {
+      if (!onKanbanRoute) void router.navigate({ to: "/groups" as never });
+    } else if (onKanbanRoute) {
+      void router.navigate({ to: "/" });
+    }
   });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
@@ -4645,6 +4668,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         now={snoozeNow}
         onChange={changeProfile}
         onEdit={setEditingProfile}
+        isOnKanbanRoute={router.state.location.pathname === "/groups"}
+        onOpenKanban={() => void router.navigate({ to: "/groups" as never })}
       />
       {editingProfile !== null && (
         <SidebarProfileEditor

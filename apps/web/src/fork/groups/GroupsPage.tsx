@@ -1,16 +1,22 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { msg, Plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ActivityIcon,
   AlertTriangleIcon,
+  ArrowUpDownIcon,
   CheckCircle2Icon,
-  GaugeIcon,
+  Columns3Icon,
+  CpuIcon,
+  FolderKanbanIcon,
   LayersIcon,
+  ListTreeIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
+  ShieldAlertIcon,
   SlidersHorizontalIcon,
+  Table2Icon,
   Trash2Icon,
   WalletIcon,
   XIcon,
@@ -43,6 +49,7 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { WorkspacePageContainer } from "../../components/WorkspacePageContainer";
 import { cn } from "../../lib/utils";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { GroupDetailSheet } from "./GroupDetailSheet";
 import {
   formatCompactNumber,
@@ -57,12 +64,29 @@ import { DEFAULT_QUOTA_PROFILE_ID } from "./groupQuotaStore";
 import { GroupQuotaDialog } from "./GroupQuotaDialog";
 import { FleetDonutRing, MiniRunsSparkbars, PoolRunwayArc } from "./GroupsCharts";
 import { GroupsListView } from "./GroupsListView";
+import { formatCacheHit, KanbanBoardView } from "./KanbanBoardView";
+import { ProjectAuditView } from "./ProjectAuditView";
+import { ProjectDetailSheet } from "./ProjectDetailSheet";
+import { ProjectModelPolicyDialog, type ModelPolicyDialogTarget } from "./ProjectModelPolicyDialog";
+import {
+  buildKanbanBoardModel,
+  type KanbanProjectCard,
+  type KanbanSortKey,
+  type KanbanThreadCard,
+} from "./projectWasteModel";
 import { QuotaPaceView } from "./QuotaPaceView";
 import { useGroupActions, type SnoozeDurationChoice } from "./useGroupActions";
 import { useGroupMetricsData } from "./useGroupMetricsData";
 
+export type GroupsTabId = "board" | "projects" | "groups" | "pace";
+
 export interface GroupsRouteSearch {
-  readonly tab?: "groups" | "pace" | undefined;
+  readonly tab?: GroupsTabId | undefined;
+  readonly cardMode?: "projects" | "threads" | undefined;
+  readonly sort?: KanbanSortKey | undefined;
+  readonly flagged?: "1" | undefined;
+  readonly model?: string | undefined;
+  readonly project?: string | undefined;
   readonly window?: 1 | 7 | 30 | undefined;
   readonly group?: string | undefined;
   readonly status?: "all" | "flagged" | "running" | "paused" | undefined;
@@ -70,15 +94,29 @@ export interface GroupsRouteSearch {
   readonly currency?: "idr" | "usd" | undefined;
 }
 
-const SKELETON_ROW_KEYS = ["sk-1", "sk-2", "sk-3", "sk-4"] as const;
+const SKELETON_CARD_KEYS = ["sk-1", "sk-2", "sk-3", "sk-4"] as const;
+
+const SORT_OPTIONS: ReadonlyArray<{ readonly value: KanbanSortKey; readonly label: string }> = [
+  { value: "waste", label: msg("Token waste") },
+  { value: "wrong_model", label: msg("Wrong model") },
+  { value: "tokens", label: msg("Total tokens") },
+  { value: "spend", label: msg("Spend") },
+  { value: "tokens_per_run", label: msg("Avg tok / run") },
+  { value: "name", label: msg("Name") },
+];
 
 export function GroupsPage() {
   const gt = useGT();
   const messages = useMessages();
   const search = useSearch({ strict: false }) as GroupsRouteSearch;
   const navigate = useNavigate();
+  const router = useRouter();
 
-  const tab = search.tab ?? "groups";
+  const tab: GroupsTabId = search.tab ?? "board";
+  const cardMode = search.cardMode ?? "projects";
+  const sortBy: KanbanSortKey = search.sort ?? "waste";
+  const onlyFlagged = search.flagged === "1";
+  const modelFilter = search.model ?? null;
   const windowDays: 1 | 7 | 30 = search.window === 1 || search.window === 30 ? search.window : 7;
   const statusFilter = search.status ?? "all";
   const query = search.q ?? "";
@@ -97,7 +135,9 @@ export function GroupsPage() {
 
   const {
     viewModel,
+    projects,
     quotaStore,
+    policyStore,
     isPending,
     hasError,
     errorMessage,
@@ -109,6 +149,7 @@ export function GroupsPage() {
 
   const actions = useGroupActions();
   const [editingGroup, setEditingGroup] = useState<GroupViewItem | null>(null);
+  const [policyTarget, setPolicyTarget] = useState<ModelPolicyDialogTarget | null>(null);
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const [newProfileName, setNewProfileName] = useState("");
 
@@ -117,6 +158,48 @@ export function GroupsPage() {
   if (viewModel.ungrouped) groupsByKey.set(viewModel.ungrouped.key, viewModel.ungrouped);
 
   const selectedGroup = search.group ? (groupsByKey.get(search.group) ?? null) : null;
+
+  const boardModel = buildKanbanBoardModel({
+    viewModel,
+    projects,
+    policyState: policyStore.state,
+    sortBy,
+    query,
+    onlyFlagged,
+    modelFilter,
+  });
+
+  // Unfiltered alert counts so KPI card always shows the full picture even when filtered.
+  const summaryBoardModel =
+    query || onlyFlagged || modelFilter
+      ? buildKanbanBoardModel({
+          viewModel,
+          projects,
+          policyState: policyStore.state,
+          sortBy,
+        })
+      : boardModel;
+
+  const detectedModelSet = new Set<string>();
+  for (const group of viewModel.groups) {
+    for (const m of group.models) detectedModelSet.add(m.model);
+    for (const thread of group.threads) {
+      for (const m of thread.models) detectedModelSet.add(m.model);
+    }
+  }
+  if (viewModel.ungrouped) {
+    for (const m of viewModel.ungrouped.models) detectedModelSet.add(m.model);
+    for (const thread of viewModel.ungrouped.threads) {
+      for (const m of thread.models) detectedModelSet.add(m.model);
+    }
+  }
+  const detectedModels = [...detectedModelSet].sort((a, b) => a.localeCompare(b));
+
+  const selectedProject = search.project
+    ? (boardModel.projects.find((p) => p.key === search.project) ??
+      summaryBoardModel.projects.find((p) => p.key === search.project) ??
+      null)
+    : null;
 
   const q = query.trim().toLowerCase();
   const filteredGroups = viewModel.groups.filter((g) => {
@@ -139,6 +222,8 @@ export function GroupsPage() {
 
   const groupShells = (group: GroupViewItem) =>
     group.threads.flatMap((t) => (t.shell ? [t.shell] : []));
+  const projectShells = (project: KanbanProjectCard) =>
+    project.threads.flatMap((t) => (t.shell ? [t.shell] : []));
 
   const handlePauseGroup = (group: GroupViewItem) => {
     void actions.pauseThreads(group.key, groupShells(group), group.earliestPoolResetAt);
@@ -152,21 +237,61 @@ export function GroupsPage() {
   const handleSettleGroup = (group: GroupViewItem) => {
     void actions.settleThreads(group.key, groupShells(group));
   };
-  const handlePauseThread = (thread: GroupThreadViewItem) => {
+  const handlePauseThread = (thread: GroupThreadViewItem | KanbanThreadCard) => {
     if (!thread.shell) return;
     void actions.pauseThreads(thread.key, [thread.shell]);
   };
-  const handleSnoozeThread = (thread: GroupThreadViewItem, choice: SnoozeDurationChoice) => {
+  const handleSnoozeThread = (
+    thread: GroupThreadViewItem | KanbanThreadCard,
+    choice: SnoozeDurationChoice,
+  ) => {
     if (!thread.shell) return;
     void actions.snoozeThreads(thread.key, [thread.shell], choice);
   };
-  const handleWakeThread = (thread: GroupThreadViewItem) => {
+  const handleWakeThread = (thread: GroupThreadViewItem | KanbanThreadCard) => {
     if (!thread.shell) return;
     void actions.wakeThreads(thread.key, [thread.shell]);
   };
-  const handleSettleThread = (thread: GroupThreadViewItem) => {
+  const handleSettleThread = (thread: GroupThreadViewItem | KanbanThreadCard) => {
     if (!thread.shell) return;
     void actions.settleThreads(thread.key, [thread.shell]);
+  };
+
+  const handlePauseProject = (project: KanbanProjectCard) => {
+    void actions.pauseThreads(
+      `project:${project.key}`,
+      projectShells(project),
+      project.earliestPoolResetAt,
+    );
+  };
+  const handleSnoozeProject = (project: KanbanProjectCard, choice: SnoozeDurationChoice) => {
+    void actions.snoozeThreads(`project:${project.key}`, projectShells(project), choice);
+  };
+  const handleWakeProject = (project: KanbanProjectCard) => {
+    void actions.wakeThreads(`project:${project.key}`, projectShells(project));
+  };
+  const handleSettleProject = (project: KanbanProjectCard) => {
+    void actions.settleThreads(`project:${project.key}`, projectShells(project));
+  };
+
+  const handleOpenThread = (thread: KanbanThreadCard) => {
+    if (!thread.environmentId) return;
+    updateSearch({ project: undefined });
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({
+        environmentId: thread.environmentId as never,
+        threadId: thread.threadId as never,
+      }),
+    });
+  };
+
+  const handleToggleModelFilter = (modelName: string) => {
+    if (modelFilter?.toLowerCase() === modelName.toLowerCase()) {
+      updateSearch({ model: undefined });
+    } else {
+      updateSearch({ model: modelName });
+    }
   };
 
   const totalSpend = formatSpendPair(
@@ -202,6 +327,7 @@ export function GroupsPage() {
       : null;
 
   const flaggedTotal = viewModel.overBudgetCount + viewModel.warnBudgetCount;
+  const hasBoardFilters = Boolean(query.trim() || onlyFlagged || modelFilter);
 
   const statusTabs = [
     { id: "all" as const, label: gt`All` },
@@ -222,112 +348,135 @@ export function GroupsPage() {
     }
   };
 
+  const navTabs: ReadonlyArray<{
+    readonly id: GroupsTabId;
+    readonly label: string;
+    readonly icon: typeof Columns3Icon;
+  }> = [
+    { id: "board", label: msg("Board"), icon: Columns3Icon },
+    { id: "projects", label: msg("Projects"), icon: Table2Icon },
+    { id: "groups", label: msg("Groups"), icon: LayersIcon },
+    { id: "pace", label: msg("Quota Pace"), icon: ActivityIcon },
+  ];
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background">
       <ScrollArea className="h-full min-h-0 flex-1">
-        <WorkspacePageContainer width="expanded" className="gap-5 pb-14">
+        <WorkspacePageContainer width="expanded" className="gap-3 pb-12">
           {/* Command header */}
-          <header className="sticky top-0 z-10 -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/85 px-3 py-2.5 backdrop-blur-md">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex items-center gap-2">
-                <GaugeIcon className="size-4.5 text-primary" aria-hidden />
-                <h1 className="text-base font-semibold tracking-tight text-foreground">
-                  <T>Groups</T>
+          <header className="sticky top-0 z-10 -mx-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/85 px-3 py-2 backdrop-blur-md">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <Columns3Icon className="size-4 text-primary" aria-hidden />
+                <h1 className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
+                  <T>Kanban Board</T>
                 </h1>
               </div>
               {activeSidebarProfileName ? (
-                <Badge size="sm" variant="outline" title={gt`Scoped by active sidebar profile`}>
-                  {activeSidebarProfileName}
-                </Badge>
+                <Tooltip>
+                  <TooltipTrigger render={<Badge size="sm" variant="outline" />}>
+                    {activeSidebarProfileName}
+                  </TooltipTrigger>
+                  <TooltipPopup>{gt`Scoped by active sidebar profile`}</TooltipPopup>
+                </Tooltip>
               ) : null}
               <div
                 role="tablist"
-                aria-label={gt`Groups views`}
+                aria-label={gt`Dashboard views`}
                 className="flex items-center rounded-lg border bg-muted/45 p-0.5 text-xs"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === "groups"}
-                  onClick={() => updateSearch({ tab: "groups" })}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors",
-                    tab === "groups"
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <LayersIcon className="size-3.5" aria-hidden />
-                  <T>Groups</T>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === "pace"}
-                  onClick={() => updateSearch({ tab: "pace" })}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors",
-                    tab === "pace"
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <ActivityIcon className="size-3.5" aria-hidden />
-                  <T>Quota Pace</T>
-                </button>
+                {navTabs.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => updateSearch({ tab: item.id })}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors",
+                        active
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0" aria-hidden />
+                      {messages(item.label)}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Switchable Quota Profile */}
-              <div className="flex items-center gap-1">
-                <Select
-                  value={quotaStore.activeProfile.id}
-                  onValueChange={(v) => v && quotaStore.selectProfile(v)}
-                >
-                  <SelectTrigger size="sm" className="h-7 min-w-32" aria-label={gt`Quota profile`}>
-                    <SlidersHorizontalIcon className="size-3 text-muted-foreground" aria-hidden />
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {quotaStore.state.profiles.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-                <Button
-                  size="icon-xs"
-                  variant="outline"
-                  aria-label={gt`New quota profile`}
-                  title={gt`Create quota profile`}
-                  onClick={() => setNewProfileOpen(true)}
-                >
-                  <PlusIcon />
-                </Button>
-                {quotaStore.activeProfile.id !== DEFAULT_QUOTA_PROFILE_ID ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => setPolicyTarget({ kind: "global" })}
+              >
+                <ShieldAlertIcon />
+                <T>Model Policy</T>
+              </Button>
+
+              {tab === "groups" || tab === "pace" ? (
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={quotaStore.activeProfile.id}
+                    onValueChange={(v) => v && quotaStore.selectProfile(v)}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="h-7 min-w-28"
+                      aria-label={gt`Quota profile`}
+                    >
+                      <SlidersHorizontalIcon className="size-3 text-muted-foreground" aria-hidden />
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {quotaStore.state.profiles.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
                   <Button
                     size="icon-xs"
-                    variant="ghost-destructive"
-                    aria-label={gt`Delete active quota profile`}
-                    title={gt`Delete active quota profile`}
-                    onClick={() => quotaStore.deleteProfile(quotaStore.activeProfile.id)}
+                    variant="outline"
+                    aria-label={gt`New quota profile`}
+                    onClick={() => setNewProfileOpen(true)}
                   >
-                    <Trash2Icon />
+                    <PlusIcon />
                   </Button>
-                ) : null}
-              </div>
+                  {quotaStore.activeProfile.id !== DEFAULT_QUOTA_PROFILE_ID ? (
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-destructive"
+                      aria-label={gt`Delete active quota profile`}
+                      onClick={() => quotaStore.deleteProfile(quotaStore.activeProfile.id)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
 
               {/* Window selector */}
-              <div className="flex items-center rounded-lg border bg-muted/45 p-0.5 text-xs">
+              <div
+                role="group"
+                aria-label={gt`Time window`}
+                className="flex items-center rounded-lg border bg-muted/45 p-0.5 text-xs"
+              >
                 {([1, 7, 30] as const).map((days) => (
                   <button
                     key={days}
                     type="button"
+                    aria-pressed={windowDays === days}
                     onClick={() => updateSearch({ window: days })}
                     className={cn(
-                      "rounded-md px-2 py-1 font-medium tabular-nums transition-colors",
+                      "cursor-pointer rounded-md px-2 py-0.5 font-medium tabular-nums transition-colors",
                       windowDays === days
                         ? "bg-background text-foreground shadow-xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -349,7 +498,7 @@ export function GroupsPage() {
                       onClick={() =>
                         updateSearch({ currency: currencyMode === "idr" ? "usd" : "idr" })
                       }
-                      className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium text-foreground hover:bg-accent/50"
+                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium text-foreground hover:bg-accent/50"
                       aria-label={gt`Toggle display currency`}
                     />
                   }
@@ -360,15 +509,22 @@ export function GroupsPage() {
                 <TooltipPopup>{gt`Toggle display currency`}</TooltipPopup>
               </Tooltip>
 
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={refresh}
-                title={gt`Refresh group metrics`}
-              >
-                <RefreshCwIcon className={cn(isPending && "animate-spin")} />
-                {updatedLabel ? updatedLabel : <T>Refresh</T>}
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-label={gt`Refresh metrics`}
+                      onClick={refresh}
+                    />
+                  }
+                >
+                  <RefreshCwIcon className={cn(isPending && "animate-spin")} />
+                  {updatedLabel ? updatedLabel : <T>Refresh</T>}
+                </TooltipTrigger>
+                <TooltipPopup>{gt`Refresh metrics`}</TooltipPopup>
+              </Tooltip>
             </div>
           </header>
 
@@ -376,11 +532,11 @@ export function GroupsPage() {
           {hasError ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-sm text-destructive-foreground"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-2 text-xs text-destructive-foreground"
             >
               <span className="inline-flex items-center gap-2">
                 <AlertTriangleIcon className="size-4 shrink-0" aria-hidden />
-                {errorMessage ?? <T>Could not load group metrics.</T>}
+                {errorMessage ?? <T>Could not load metrics.</T>}
               </span>
               <Button size="xs" variant="outline" onClick={refresh}>
                 <RotateCcwIcon />
@@ -388,7 +544,7 @@ export function GroupsPage() {
               </Button>
             </div>
           ) : viewModel.partial ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-4 py-2 text-xs text-warning-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-4 py-1.5 text-xs text-warning-foreground">
               <span className="inline-flex items-center gap-2">
                 <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden />
                 <T>
@@ -405,23 +561,133 @@ export function GroupsPage() {
             </div>
           ) : null}
 
-          {/* Asymmetric KPI Decision Band */}
-          <section className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-[1.1fr_1fr_1.25fr_0.9fr]">
-            {/* Tightest Pool Runway */}
-            <div className="flex items-center gap-3.5 rounded-xl border bg-card/90 p-4">
+          {/* Compact 4-card KPI strip so Kanban cards sit above the fold at 1280x800 */}
+          <section className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-[1.2fr_1.2fr_1.05fr_0.95fr]">
+            {/* 1. Waste & Wrong-Model Alerts */}
+            <div
+              className={cn(
+                "flex items-center justify-between gap-2.5 rounded-xl border bg-card/90 px-3.5 py-2.5",
+                summaryBoardModel.wrongModelProjectCount > 0 &&
+                  "border-destructive/40 bg-destructive/[0.04]",
+                summaryBoardModel.wrongModelProjectCount === 0 &&
+                  summaryBoardModel.wasteFlaggedProjectCount > 0 &&
+                  "border-warning/35 bg-warning/[0.03]",
+              )}
+            >
+              <div className="flex min-w-0 flex-col gap-0.5 tabular-nums">
+                <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <T>Waste & Wrong-Model Alerts</T>
+                </span>
+                {summaryBoardModel.wasteFlaggedProjectCount > 0 ? (
+                  <>
+                    <div className="flex items-baseline gap-2">
+                      <span
+                        className={cn(
+                          "text-lg font-semibold leading-tight",
+                          summaryBoardModel.wrongModelProjectCount > 0
+                            ? "text-destructive-foreground"
+                            : "text-warning-foreground",
+                        )}
+                      >
+                        {summaryBoardModel.wrongModelProjectCount}
+                      </span>
+                      <span className="truncate text-2xs text-muted-foreground">
+                        <T>
+                          wrong model ·{" "}
+                          <Plural
+                            n={summaryBoardModel.wrongModelThreadCount}
+                            one={
+                              <>
+                                <Var>{summaryBoardModel.wrongModelThreadCount}</Var> thread
+                              </>
+                            }
+                          >
+                            <Var>{summaryBoardModel.wrongModelThreadCount}</Var> threads
+                          </Plural>
+                        </T>
+                      </span>
+                    </div>
+                    <span className="text-2xs text-muted-foreground">
+                      <T>
+                        <Var>{summaryBoardModel.wasteFlaggedProjectCount}</Var> flagged · Cache{" "}
+                        <Var>{formatCacheHit(summaryBoardModel.overallCacheHitPercent)}</Var>
+                      </T>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                      <CheckCircle2Icon className="size-4 text-success-foreground" aria-hidden />
+                      <T>All models compliant</T>
+                    </div>
+                    <span className="text-2xs text-muted-foreground">
+                      <T>
+                        Cache hit{" "}
+                        <Var>{formatCacheHit(summaryBoardModel.overallCacheHitPercent)}</Var>
+                      </T>
+                    </span>
+                  </>
+                )}
+              </div>
+              <Button
+                size="xs"
+                variant={onlyFlagged ? "default" : "outline"}
+                onClick={() => updateSearch({ flagged: onlyFlagged ? undefined : "1" })}
+              >
+                <AlertTriangleIcon />
+                <T>Flagged only</T>
+              </Button>
+            </div>
+
+            {/* 2. Period Spend */}
+            <div className="flex items-center justify-between gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.06] px-3.5 py-2.5">
+              <div className="flex min-w-0 flex-col gap-0.5 tabular-nums">
+                <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <T>
+                    Period Spend (<Var>{windowDays}</Var>d)
+                  </T>
+                </span>
+                <span className="text-lg font-semibold leading-tight tracking-tight text-foreground">
+                  {totalSpend.primary}
+                </span>
+                <span className="truncate text-2xs text-muted-foreground">
+                  <T>
+                    Sub <Var>{totalSubSpend.primary}</Var> · API <Var>{totalApiSpend.primary}</Var>
+                  </T>
+                </span>
+                <span className="truncate text-3xs text-muted-foreground">
+                  <T>
+                    <Var>
+                      {formatCompactNumber(
+                        viewModel.totals.total.tokens.input +
+                          viewModel.totals.total.tokens.cached +
+                          viewModel.totals.total.tokens.output +
+                          viewModel.totals.total.tokens.reasoning,
+                      )}
+                    </Var>{" "}
+                    tok · <Var>{formatCompactNumber(summaryBoardModel.totalUncachedTokens)}</Var>{" "}
+                    uncached
+                  </T>
+                </span>
+              </div>
+              <MiniRunsSparkbars runs={viewModel.dailyRuns7d} barColorClass="bg-primary" />
+            </div>
+
+            {/* 3. Tightest Pool Runway */}
+            <div className="flex items-center gap-2.5 rounded-xl border bg-card/90 px-3 py-2">
               <PoolRunwayArc
                 remainingPercent={tightest?.remainingPercent ?? null}
                 reservePercent={quotaStore.activeProfile.reservePercent}
                 tone={tightestTone}
               />
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
                   <T>Tightest Pool</T>
                 </span>
-                <span className="truncate text-sm font-semibold text-foreground">
+                <span className="truncate text-xs font-semibold text-foreground">
                   {tightest ? poolShortName(tightest.poolKey, messages) : <T>No pool</T>}
                 </span>
-                <span className="text-xs text-muted-foreground tabular-nums">
+                <span className="truncate text-2xs text-muted-foreground tabular-nums">
                   {tightest ? (
                     formatResetCountdown(tightest.resetsAt, undefined, messages)
                   ) : (
@@ -455,8 +721,8 @@ export function GroupsPage() {
               </div>
             </div>
 
-            {/* Active Fleet Composition */}
-            <div className="flex items-center gap-3.5 rounded-xl border bg-card/90 p-4">
+            {/* 4. Active Fleet */}
+            <div className="flex items-center gap-2.5 rounded-xl border bg-card/90 px-3 py-2">
               <FleetDonutRing
                 running={viewModel.fleet.running}
                 waiting={viewModel.fleet.waiting}
@@ -464,121 +730,268 @@ export function GroupsPage() {
                 settled={viewModel.fleet.settled}
                 idle={viewModel.fleet.idle}
               />
-              <div className="flex min-w-0 flex-1 flex-col gap-1 text-xs tabular-nums">
-                <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-                  <T>Live Threads</T>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-2xs tabular-nums">
+                <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+                  <T>Active Fleet</T>
                 </span>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-0.5">
+                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
                   <span className="text-foreground">
-                    <span className="me-1.5 inline-block size-1.5 rounded-full bg-info" />
+                    <span className="me-1 inline-block size-1.5 rounded-full bg-info" />
                     <T>
-                      <Var>{viewModel.fleet.running}</Var> running
+                      <Var>{viewModel.fleet.running}</Var> run
                     </T>
                   </span>
                   <span className="text-foreground">
-                    <span className="me-1.5 inline-block size-1.5 rounded-full bg-warning" />
+                    <span className="me-1 inline-block size-1.5 rounded-full bg-warning" />
                     <T>
-                      <Var>{viewModel.fleet.waiting}</Var> waiting
+                      <Var>{viewModel.fleet.waiting}</Var> wait
                     </T>
                   </span>
                   <span className="text-muted-foreground">
-                    <span className="me-1.5 inline-block size-1.5 rounded-full bg-muted-foreground" />
+                    <span className="me-1 inline-block size-1.5 rounded-full bg-muted-foreground" />
                     <T>
-                      <Var>{viewModel.fleet.paused}</Var> paused
+                      <Var>{viewModel.fleet.paused}</Var> pause
                     </T>
                   </span>
                   <span className="text-muted-foreground">
-                    <span className="me-1.5 inline-block size-1.5 rounded-full bg-success" />
+                    <span className="me-1 inline-block size-1.5 rounded-full bg-success" />
                     <T>
-                      <Var>{viewModel.fleet.settled}</Var> settled
+                      <Var>{viewModel.fleet.settled}</Var> done
                     </T>
                   </span>
                 </div>
               </div>
             </div>
-
-            {/* Period Spend Anchor */}
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/[0.06] p-4">
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-                  <T>
-                    Spend (<Var>{windowDays}</Var>d)
-                  </T>
-                </span>
-                <span className="text-xl font-semibold tracking-tight text-foreground tabular-nums">
-                  {totalSpend.primary}
-                </span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  <T>
-                    Sub <Var>{totalSubSpend.primary}</Var> · API <Var>{totalApiSpend.primary}</Var>
-                  </T>
-                </span>
-                <span className="text-2xs text-muted-foreground tabular-nums">
-                  <T>
-                    <Var>
-                      {formatCompactNumber(
-                        viewModel.totals.total.tokens.input +
-                          viewModel.totals.total.tokens.cached +
-                          viewModel.totals.total.tokens.output +
-                          viewModel.totals.total.tokens.reasoning,
-                      )}
-                    </Var>{" "}
-                    tokens · <Var>{viewModel.totalWindowRuns}</Var> runs
-                  </T>
-                </span>
-              </div>
-              <MiniRunsSparkbars runs={viewModel.dailyRuns7d} barColorClass="bg-primary" />
-            </div>
-
-            {/* Attention / Budget Strip */}
-            <div className="flex flex-col justify-between gap-2 rounded-xl border bg-card/90 p-4">
-              <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-                <T>Budget Alerts</T>
-              </span>
-              {flaggedTotal > 0 ? (
-                <>
-                  <div className="flex items-baseline gap-2 tabular-nums">
-                    <span className="text-2xl font-semibold text-destructive-foreground">
-                      {viewModel.overBudgetCount}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      <T>
-                        over · <Var>{viewModel.warnBudgetCount}</Var> warn
-                      </T>
-                    </span>
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    className="w-fit"
-                    onClick={() => updateSearch({ tab: "groups", status: "flagged" })}
-                  >
-                    <AlertTriangleIcon />
-                    <T>Show flagged</T>
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                    <CheckCircle2Icon className="size-4 text-success-foreground" aria-hidden />
-                    <T>All within cap</T>
-                  </div>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    <T>
-                      Reserve floor <Var>{quotaStore.activeProfile.reservePercent}</Var>%
-                    </T>
-                  </span>
-                </>
-              )}
-            </div>
           </section>
 
           {/* Loading skeleton */}
           {isPending && viewModel.groups.length === 0 && !viewModel.ungrouped ? (
-            <div className="flex flex-col gap-2.5">
-              {SKELETON_ROW_KEYS.map((id) => (
-                <Skeleton key={id} className="h-18 w-full" />
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+              {SKELETON_CARD_KEYS.map((id) => (
+                <Skeleton key={id} className="h-56 w-full" />
               ))}
+            </div>
+          ) : tab === "board" || tab === "projects" ? (
+            <div className="flex flex-col gap-2.5">
+              {/* Board / Audit toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <InputGroup className="w-56">
+                    <InputGroupAddon align="inline-start">
+                      <SearchIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      size="compact"
+                      aria-label={gt`Search projects, threads, models`}
+                      value={query}
+                      onChange={(e) => updateSearch({ q: e.target.value || undefined })}
+                      placeholder={gt`Search projects, threads, models…`}
+                    />
+                  </InputGroup>
+
+                  {tab === "board" ? (
+                    <div
+                      role="group"
+                      aria-label={gt`Card mode`}
+                      className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={cardMode === "projects"}
+                        onClick={() => updateSearch({ cardMode: "projects" })}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
+                          cardMode === "projects"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <FolderKanbanIcon className="size-3.5" aria-hidden />
+                        <T>Projects</T>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={cardMode === "threads"}
+                        onClick={() => updateSearch({ cardMode: "threads" })}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
+                          cardMode === "threads"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <ListTreeIcon className="size-3.5" aria-hidden />
+                        <T>Threads</T>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <Select
+                    value={sortBy}
+                    onValueChange={(v) => v && updateSearch({ sort: v as KanbanSortKey })}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="h-7 w-auto min-w-36"
+                      aria-label={gt`Sort cards`}
+                    >
+                      <ArrowUpDownIcon className="size-3 text-muted-foreground" aria-hidden />
+                      <SelectValue>
+                        {(val: KanbanSortKey | null) => {
+                          const match = SORT_OPTIONS.find((opt) => opt.value === val);
+                          return match ? messages(match.label) : messages(SORT_OPTIONS[0]!.label);
+                        }}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {SORT_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {messages(opt.label)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+
+                  <Select
+                    value={modelFilter ?? "__all__"}
+                    onValueChange={(v) =>
+                      updateSearch({ model: !v || v === "__all__" ? undefined : v })
+                    }
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="h-7 w-auto min-w-32 max-w-48"
+                      aria-label={gt`Filter by model`}
+                    >
+                      <CpuIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                      <SelectValue>
+                        {(val: string | null) =>
+                          !val || val === "__all__" ? (
+                            gt`All models`
+                          ) : (
+                            <span className="truncate font-mono">{val}</span>
+                          )
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="__all__">{gt`All models`}</SelectItem>
+                      {modelFilter && !detectedModels.includes(modelFilter) ? (
+                        <SelectItem value={modelFilter}>
+                          <span className="font-mono">{modelFilter}</span>
+                        </SelectItem>
+                      ) : null}
+                      {detectedModels.map((model) => (
+                        <SelectItem key={model} value={model}>
+                          <span className="font-mono">{model}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+
+                  <Button
+                    size="xs"
+                    variant={onlyFlagged ? "default" : "outline"}
+                    aria-pressed={onlyFlagged}
+                    onClick={() => updateSearch({ flagged: onlyFlagged ? undefined : "1" })}
+                  >
+                    <AlertTriangleIcon />
+                    <T>Flagged</T>
+                  </Button>
+
+                  {modelFilter ? (
+                    <Badge size="sm" variant="info">
+                      <span className="font-mono">{modelFilter}</span>
+                      <button
+                        type="button"
+                        aria-label={gt`Clear model filter`}
+                        onClick={() => updateSearch({ model: undefined })}
+                        className="cursor-pointer rounded hover:opacity-75"
+                      >
+                        <XIcon className="size-3" aria-hidden />
+                      </button>
+                    </Badge>
+                  ) : null}
+                </div>
+
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {tab === "board" && cardMode === "threads" ? (
+                    <T>
+                      <Plural
+                        n={boardModel.threads.length}
+                        one={
+                          <>
+                            <Var>{boardModel.threads.length}</Var> thread
+                          </>
+                        }
+                      >
+                        <Var>{boardModel.threads.length}</Var> threads
+                      </Plural>
+                    </T>
+                  ) : (
+                    <T>
+                      <Plural
+                        n={boardModel.projects.length}
+                        one={
+                          <>
+                            <Var>{boardModel.projects.length}</Var> project
+                          </>
+                        }
+                      >
+                        <Var>{boardModel.projects.length}</Var> projects
+                      </Plural>
+                    </T>
+                  )}
+                </span>
+              </div>
+
+              {tab === "board" ? (
+                <KanbanBoardView
+                  boardModel={boardModel}
+                  cardMode={cardMode}
+                  currencyMode={currencyMode}
+                  usdToIdrRate={usdToIdrRate}
+                  minCacheHitPercent={policyStore.state.minCacheHitPercent}
+                  modelFilter={modelFilter}
+                  hasActiveFilters={hasBoardFilters}
+                  busyKey={actions.busyKey}
+                  onClearFilters={() =>
+                    updateSearch({ q: undefined, flagged: undefined, model: undefined })
+                  }
+                  onToggleModelFilter={handleToggleModelFilter}
+                  onInspectProject={(p) => updateSearch({ project: p.key })}
+                  onEditPolicy={(p) => setPolicyTarget({ kind: "project", project: p })}
+                  onPauseProject={handlePauseProject}
+                  onSnoozeProject={handleSnoozeProject}
+                  onWakeProject={handleWakeProject}
+                  onSettleProject={handleSettleProject}
+                  onOpenThread={handleOpenThread}
+                  onPauseThread={handlePauseThread}
+                  onSnoozeThread={handleSnoozeThread}
+                  onWakeThread={handleWakeThread}
+                  onSettleThread={handleSettleThread}
+                />
+              ) : (
+                <ProjectAuditView
+                  projects={boardModel.projects}
+                  sortBy={sortBy}
+                  currencyMode={currencyMode}
+                  usdToIdrRate={usdToIdrRate}
+                  minCacheHitPercent={policyStore.state.minCacheHitPercent}
+                  modelFilter={modelFilter}
+                  hasActiveFilters={hasBoardFilters}
+                  busyKey={actions.busyKey}
+                  onChangeSort={(nextSort) => updateSearch({ sort: nextSort })}
+                  onClearFilters={() =>
+                    updateSearch({ q: undefined, flagged: undefined, model: undefined })
+                  }
+                  onToggleModelFilter={handleToggleModelFilter}
+                  onInspectProject={(p) => updateSearch({ project: p.key })}
+                  onEditPolicy={(p) => setPolicyTarget({ kind: "project", project: p })}
+                  onPauseProject={handlePauseProject}
+                  onWakeProject={handleWakeProject}
+                />
+              )}
             </div>
           ) : tab === "pace" ? (
             <QuotaPaceView
@@ -592,7 +1005,7 @@ export function GroupsPage() {
               onPauseGroup={handlePauseGroup}
             />
           ) : (
-            <div className="flex flex-col gap-3.5">
+            <div className="flex flex-col gap-3">
               {/* Search & filter bar */}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -614,7 +1027,7 @@ export function GroupsPage() {
                         type="button"
                         onClick={() => updateSearch({ status: item.id })}
                         className={cn(
-                          "rounded-md px-2.5 py-1 font-medium transition-colors",
+                          "cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors",
                           statusFilter === item.id
                             ? "bg-background text-foreground shadow-xs"
                             : "text-muted-foreground hover:text-foreground",
@@ -678,7 +1091,29 @@ export function GroupsPage() {
             </div>
           )}
 
-          {/* Detail Drawer */}
+          {/* Project Detail Drawer */}
+          <ProjectDetailSheet
+            project={selectedProject}
+            currencyMode={currencyMode}
+            usdToIdrRate={usdToIdrRate}
+            minCacheHitPercent={policyStore.state.minCacheHitPercent}
+            modelFilter={modelFilter}
+            busyKey={actions.busyKey}
+            onClose={() => updateSearch({ project: undefined })}
+            onEditPolicy={(p) => setPolicyTarget({ kind: "project", project: p })}
+            onPauseProject={handlePauseProject}
+            onSnoozeProject={handleSnoozeProject}
+            onWakeProject={handleWakeProject}
+            onSettleProject={handleSettleProject}
+            onOpenThread={handleOpenThread}
+            onPauseThread={handlePauseThread}
+            onSnoozeThread={handleSnoozeThread}
+            onWakeThread={handleWakeThread}
+            onSettleThread={handleSettleThread}
+            onToggleModelFilter={handleToggleModelFilter}
+          />
+
+          {/* Group Detail Drawer */}
           <GroupDetailSheet
             group={selectedGroup}
             currencyMode={currencyMode}
@@ -694,6 +1129,17 @@ export function GroupsPage() {
             onSnoozeThread={handleSnoozeThread}
             onWakeThread={handleWakeThread}
             onSettleThread={handleSettleThread}
+          />
+
+          {/* Model Policy Dialog */}
+          <ProjectModelPolicyDialog
+            target={policyTarget}
+            policyState={policyStore.state}
+            detectedModels={detectedModels}
+            onClose={() => setPolicyTarget(null)}
+            onSaveProjectPolicy={policyStore.setProjectPolicy}
+            onSaveGlobal={policyStore.updateGlobal}
+            onResetDefaults={policyStore.resetDefaults}
           />
 
           {/* Set Quota Dialog */}
