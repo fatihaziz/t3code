@@ -449,6 +449,8 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import {
+  GroupMetricsInput,
+  GroupMetricsReport,
   UsagePricing,
   UsageQuotaHistory,
   UsageQuotaHistoryInput,
@@ -718,6 +720,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetUsageQuotaHistory: "server.getUsageQuotaHistory",
   serverGetThreadSpend: "server.getThreadSpend",
+  serverGetGroupMetrics: "server.getGroupMetrics",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1388,6 +1391,12 @@ const WsServerGetUsageQuotaHistoryRpc = Rpc.make(WS_METHODS.serverGetUsageQuotaH
 const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
   payload: ThreadSpendInput,
   success: ThreadSpend,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+export const WsServerGetGroupMetricsRpc = Rpc.make(WS_METHODS.serverGetGroupMetrics, {
+  payload: GroupMetricsInput,
+  success: GroupMetricsReport,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -2910,6 +2919,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerGetUsageQuotaHistoryRpc,
   WsServerGetThreadSpendRpc,
+  WsServerGetGroupMetricsRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

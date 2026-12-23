@@ -1,0 +1,162 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthDiagnosticsReadScope,
+  type EnvironmentId,
+  type GroupMetricsReport,
+} from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { Atom } from "effect/reactivity";
+import { msg, useMessages } from "gt-react";
+
+import { useClientSettings } from "../../hooks/useSettings";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useSidebarProfiles } from "../../sidebarProfiles";
+import { useQuietThreadShells } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
+import { buildGroupsViewModel, type GroupsDashboardViewModel } from "./groupMetricsViewModel";
+import { useGroupQuotaStore } from "./groupQuotaStore";
+
+const DEFAULT_TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+interface EnvironmentGroupMetricsEntry {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly canReadDiagnostics: boolean;
+  readonly isPending: boolean;
+  readonly failed: boolean;
+  readonly report: GroupMetricsReport | null;
+  readonly updatedAt: number;
+}
+
+const groupMetricsByFilterAtom = Atom.family((filterKey: string) =>
+  Atom.make((get): ReadonlyArray<EnvironmentGroupMetricsEntry> => {
+    const parsed = JSON.parse(filterKey) as { windowDays: number; timeZone: string };
+    const presentations = get(environmentPresentations.presentationsAtom);
+    const entries: EnvironmentGroupMetricsEntry[] = [];
+
+    for (const [environmentId, presentation] of presentations.entries()) {
+      const canRead = readEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
+      if (!canRead) {
+        entries.push({
+          environmentId,
+          label: presentation.entry.target.label,
+          canReadDiagnostics: false,
+          isPending: false,
+          failed: false,
+          report: null,
+          updatedAt: 0,
+        });
+        continue;
+      }
+      const result = get(
+        serverEnvironment.groupMetrics({
+          environmentId,
+          input: { windowDays: parsed.windowDays, timeZone: parsed.timeZone },
+        }),
+      );
+      const report = AsyncResult.getOrElse(result, () => null);
+      const updatedAt =
+        result._tag === "Success"
+          ? result.timestamp
+          : result._tag === "Failure" && result.previousSuccess._tag === "Some"
+            ? result.previousSuccess.value.timestamp
+            : 0;
+      entries.push({
+        environmentId,
+        label: presentation.entry.target.label,
+        canReadDiagnostics: true,
+        isPending: result.waiting,
+        failed: result._tag === "Failure",
+        report,
+        updatedAt,
+      });
+    }
+
+    return entries;
+  }).pipe(Atom.withLabel(`web-groups:metrics:${filterKey}`)),
+);
+
+export interface UseGroupMetricsDataResult {
+  readonly viewModel: GroupsDashboardViewModel;
+  readonly quotaStore: ReturnType<typeof useGroupQuotaStore>;
+  readonly environments: ReadonlyArray<EnvironmentGroupMetricsEntry>;
+  readonly isPending: boolean;
+  readonly hasError: boolean;
+  readonly errorMessage: string | null;
+  readonly lastUpdatedAt: number;
+  readonly activeSidebarProfileName: string | null;
+  readonly usdToIdrRate: number;
+  readonly refresh: () => void;
+}
+
+export function useGroupMetricsData(windowDays: 1 | 7 | 30 = 7): UseGroupMetricsDataResult {
+  const messages = useMessages();
+  const timeZone = DEFAULT_TIME_ZONE;
+  const filterKey = JSON.stringify({ windowDays, timeZone });
+  const environments = useAtomValue(groupMetricsByFilterAtom(filterKey));
+  const shells = useQuietThreadShells(true);
+  const sidebarProfiles = useSidebarProfiles();
+  const quotaStore = useGroupQuotaStore();
+  const usdToIdrRate = useClientSettings((s) => s.usageUsdToIdrRate);
+  const subscriptionPriceOverrides = useClientSettings((s) => s.usageSubscriptionPricesUsd);
+  const nowMinute = useNowMinute();
+  const parsedNowMs = Date.parse(`${nowMinute}:00Z`);
+
+  const activeSidebarProfile = sidebarProfiles.active;
+  const allowedProjectKeys = activeSidebarProfile
+    ? new Set(activeSidebarProfile.projects.map((p) => `${p.environmentId}:${p.projectId}`))
+    : null;
+
+  const reports = environments.flatMap((env) =>
+    env.report ? [{ environmentId: env.environmentId, report: env.report }] : [],
+  );
+
+  const lastUpdatedAt = environments.reduce((max, env) => Math.max(max, env.updatedAt), 0);
+  const viewModel = buildGroupsViewModel({
+    reports,
+    shells,
+    allowedProjectKeys,
+    profile: quotaStore.activeProfile,
+    usdToIdrRate,
+    subscriptionPriceOverrides,
+    nowMs: Number.isFinite(parsedNowMs) ? parsedNowMs : lastUpdatedAt,
+  });
+
+  const isPending = environments.some(
+    (env) => env.canReadDiagnostics && env.isPending && env.report === null,
+  );
+  const firstFailed = environments.some((env) => env.failed);
+  const firstError = firstFailed
+    ? messages(msg("Group metrics could not be read from this environment."))
+    : null;
+
+  const refresh = () => {
+    const input = { windowDays, timeZone };
+    for (const env of environments) {
+      if (
+        env.canReadDiagnostics &&
+        readEnvironmentScope(env.environmentId, AuthDiagnosticsReadScope)
+      ) {
+        appAtomRegistry.refresh(
+          serverEnvironment.groupMetrics({ environmentId: env.environmentId, input }),
+        );
+      }
+    }
+  };
+
+  return {
+    viewModel,
+    quotaStore,
+    environments,
+    isPending,
+    hasError: firstError !== null && reports.length === 0,
+    errorMessage: firstError,
+    lastUpdatedAt,
+    activeSidebarProfileName: sidebarProfiles.active?.name ?? null,
+    usdToIdrRate,
+    refresh,
+  };
+}

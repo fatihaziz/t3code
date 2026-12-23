@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  GaugeIcon,
   RotateCwIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -346,6 +347,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleGroupsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/groups" as never });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -402,6 +408,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem icon={<GaugeIcon />} label={gt`Groups`} onClick={handleGroupsClick} />
         </>
       )}
       <SidebarThreadUndoNotice />

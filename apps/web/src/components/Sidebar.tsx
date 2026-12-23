@@ -121,6 +121,9 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import { SidebarProfileBar, SidebarProfileEditor } from "./sidebar/SidebarProfileBar";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { useGroupQuotaStore } from "../fork/groups/groupQuotaStore";
+import { formatBadgeFromState } from "../fork/groups/groupMetricsViewModel";
 import {
   updateSidebarProfiles,
   useSidebarProfiles,
@@ -1108,6 +1111,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
     reportFailure: false,
   });
+  const interruptTurnForGroup = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const groupQuotaStore = useGroupQuotaStore();
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
       toastManager.add(
@@ -4284,6 +4291,61 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
+                            quotaBadge={(() => {
+                              const nowMs = Date.now();
+                              const allPaused =
+                                outline.members.length > 0 &&
+                                outline.members.every(
+                                  (m) =>
+                                    m.snoozedUntil !== null && Date.parse(m.snoozedUntil) > nowMs,
+                                );
+                              const rule = groupQuotaStore.activeProfile.rules[outline.group.id];
+                              const badge = formatBadgeFromState({
+                                isPaused: allPaused,
+                                evaluation: null,
+                              });
+                              if (badge) return badge;
+                              if (rule) {
+                                return {
+                                  tone: "ok" as const,
+                                  label:
+                                    rule.kind === "weekly_percent"
+                                      ? messages(msg`${{ limit: rule.limit }}% cap`)
+                                      : rule.kind === "period_usd"
+                                        ? `$${rule.limit}`
+                                        : messages(msg("Cap")),
+                                  title: messages(
+                                    msg`Quota rule configured (${{ profile: groupQuotaStore.activeProfile.name }})`,
+                                  ),
+                                };
+                              }
+                              return undefined;
+                            })()}
+                            onInspectGroup={() => {
+                              if (isMobile) setOpenMobile(false);
+                              void router.navigate({
+                                to: "/groups" as never,
+                                search: { group: outline.group.id } as never,
+                              });
+                            }}
+                            onPause={() => {
+                              if (!checkThreadOperations(outline.members, true, messages)) return;
+                              void (async () => {
+                                for (const member of outline.members) {
+                                  if (threadRuntimeIsActive(member.runtime)) {
+                                    await interruptTurnForGroup({
+                                      environmentId: member.environmentId,
+                                      input: { threadId: member.id },
+                                    });
+                                  }
+                                }
+                                await snoozeThreads(outline.members, {
+                                  snoozedUntil: new Date(
+                                    Date.now() + 365 * 24 * 60 * 60 * 1_000,
+                                  ).toISOString(),
+                                });
+                              })();
+                            }}
                             onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
                             onWake={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;

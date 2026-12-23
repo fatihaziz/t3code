@@ -2050,6 +2050,14 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) =>
         Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
     }),
+    groupMetrics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:group-metrics",
+      tag: WS_METHODS.serverGetGroupMetrics,
+      staleTimeMs: 30_000,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
+    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,

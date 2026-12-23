@@ -237,6 +237,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import { readGroupMetrics } from "./usage/groupMetrics.ts";
 import {
   readThreadSpend,
   readUsageQuotaHistoryWithEfficiency,
@@ -4466,6 +4467,15 @@ const layerWsRpc = (
             }),
           [WS_METHODS.serverGetThreadSpend]: (input) =>
             readThreadSpend(input, {
+              sql,
+              usageQuotaHistory,
+              usage,
+              providerRegistry,
+              usageLimitSources,
+              serverSettings,
+            }),
+          [WS_METHODS.serverGetGroupMetrics]: (input) =>
+            readGroupMetrics(input, {
               sql,
               usageQuotaHistory,
               usage,

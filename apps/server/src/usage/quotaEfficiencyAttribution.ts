@@ -219,7 +219,7 @@ function parseLimitSourceScopeKey(
   return { sourceId: rest.slice(0, sep), accountId: rest.slice(sep + 1) };
 }
 
-function providerIdentity(provider: ServerProvider | undefined): IdentityFields | null {
+export function providerIdentity(provider: ServerProvider | undefined): IdentityFields | null {
   if (provider === undefined) return null;
   const identity = normalizeIdentityFields({
     email: provider.auth.email,
@@ -238,7 +238,7 @@ function sourceAccountIdentity(account: UsageLimitSourceAccount): IdentityFields
   return hasAnyIdentity(identity) ? identity : null;
 }
 
-function resolveTargetOwner(input: {
+export function resolveTargetOwner(input: {
   readonly scopeTargetKey: string;
   readonly driver: ProviderDriverKind;
   readonly providersById: ReadonlyMap<ProviderInstanceId, ServerProvider>;
@@ -385,7 +385,7 @@ function resolveTargetOwner(input: {
   };
 }
 
-function collectLiveWindowTargets(
+export function collectLiveWindowTargets(
   providers: ReadonlyArray<ServerProvider>,
   limitSources: ReadonlyArray<UsageLimitSourceSnapshot>,
   settings: ServerSettings,
@@ -482,7 +482,7 @@ function collectLiveWindowTargets(
   return [...byKey.values()];
 }
 
-function hasSharedDirConflict(input: {
+export function hasSharedDirConflict(input: {
   readonly attributedIds: ReadonlyArray<ProviderInstanceId>;
   readonly dirsByInstanceId: ReadonlyMap<ProviderInstanceId, ReadonlyArray<string>>;
   readonly identityByInstanceId: ReadonlyMap<ProviderInstanceId, IdentityFields | null>;
@@ -594,7 +594,7 @@ function compareCycleOrder(a: UsageQuotaCycle, b: UsageQuotaCycle): number {
   return a.id - b.id;
 }
 
-function sourcesMissingForRange(
+export function sourcesMissingForRange(
   attributedIds: ReadonlyArray<ProviderInstanceId>,
   sources: ReadonlyArray<UsageAttributedSource>,
   rangeStartMs: number,
