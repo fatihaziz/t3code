@@ -97,8 +97,11 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
-/** What a docked effort column needs from its picker: the model it serves. */
-export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+/** What a docked effort column needs from its picker: the model it serves and how to close it. */
+export const DockedPickerContext = createContext<{
+  modelLabel: string;
+  onRequestClose?: () => void;
+}>({ modelLabel: "" });
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -551,7 +554,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         touchBackdrop
       >
         {props.effortColumn ? (
-          <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+          <DockedPickerContext
+            value={{ modelLabel: triggerTitle, onRequestClose: () => setIsMenuOpen(false) }}
+          >
             <div className="flex max-h-(--available-height) w-[min(26rem,calc(100vw-2rem))] max-w-(--available-width) flex-col overflow-y-auto">
               {picker}
               <div

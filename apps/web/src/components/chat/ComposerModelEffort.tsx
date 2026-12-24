@@ -213,8 +213,9 @@ function PickerSlider(props: {
   locked?: boolean;
   permission?: boolean;
   descriptionId?: string;
-  onConfirm?: () => void;
+  onConfirm?: (() => void) | undefined;
 }) {
+  const sliderRef = useRef<HTMLInputElement>(null);
   const { stops, index, permission } = props;
   const shown = stops[index];
   if (!stops.length) return null;
@@ -250,6 +251,7 @@ function PickerSlider(props: {
           </span>
         ))}
         <input
+          ref={sliderRef}
           type="range"
           min={0}
           max={stops.length - 1}
@@ -283,10 +285,16 @@ function PickerSlider(props: {
                 }
               }
             }
-            if (event.key === "Enter" || event.key === " ") {
+            if (
+              (event.key === "Enter" || event.key === " ") &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey
+            ) {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
               event.stopPropagation();
-              if (!event.repeat && !event.nativeEvent.isComposing) props.onConfirm?.();
+              if (!event.repeat) props.onConfirm?.();
             }
           }}
         />
@@ -307,7 +315,10 @@ function PickerSlider(props: {
                     stops.length > 6 ? "text-2xs" : "text-xs",
                     index === i && "font-medium text-foreground",
                   )}
-                  onClick={() => props.onChange(i)}
+                  onClick={() => {
+                    props.onChange(i);
+                    sliderRef.current?.focus({ preventScroll: true });
+                  }}
                 />
               }
             >
@@ -399,6 +410,7 @@ type TraitsSelection = ReturnType<typeof useTraitsSelection>;
 function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; locked: boolean }) {
   const gt = useGT();
   const messages = useMessages();
+  const picker = use(DockedPickerContext);
   const { descriptor } = props.control;
   if (descriptor.type === "boolean") {
     return (
@@ -410,6 +422,7 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
         ]}
         index={descriptor.currentValue === true ? 1 : 0}
         onChange={(index) => props.traits.changeBoolean(descriptor.id, index === 1)}
+        onConfirm={picker.onRequestClose}
       />
     );
   }
@@ -431,6 +444,7 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
           const choice = choices[index];
           if (!props.locked && choice) props.traits.changeSelect(descriptor, choice.id);
         }}
+        onConfirm={picker.onRequestClose}
       />
     </>
   );
