@@ -38,6 +38,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
+import { writeReleaseApplyResponse } from "../../app/DesktopReleaseApplyPrompt.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -775,6 +776,18 @@ export const restartApp = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.restartApp")(function* () {
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     yield* lifecycle.relaunch("user requested restart");
+  }),
+});
+
+export const respondReleaseApplyPrompt = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RELEASE_APPLY_RESPONSE_CHANNEL,
+  payload: Schema.Struct({
+    id: Schema.String,
+    confirmed: Schema.Boolean,
+  }),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.respondReleaseApplyPrompt")(function* ({ id, confirmed }) {
+    yield* Effect.sync(() => writeReleaseApplyResponse(id, confirmed));
   }),
 });
 

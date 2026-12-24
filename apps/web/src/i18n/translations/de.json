@@ -6218,6 +6218,7 @@
   "2e8204f5adb9ab51": "T3 Chat verknüpfen",
   "15d0b952ce2b6cf7": "Tunnel verwalten",
   "2851d4a61427a90d": "Du hast keine Tunnel mehr (sie kosten uns Geld).",
+  "292c47359650ddf7": ["Restart T3 Code? Running local tasks may be interrupted.\nStaged update ", ["commit"], " is ready to apply."],
   "923433741e1c10a2": "Verbunden",
   "55deb73d09aefc3a": "Warte auf Genehmigung…",
   "54749e4dbf685fcb": "Verbinde neu…",

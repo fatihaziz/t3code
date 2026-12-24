@@ -10,12 +10,15 @@ import * as Stream from "effect/Stream";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Electron from "electron";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import { RELEASE_APPLY_PROMPT_CHANNEL } from "../ipc/channels.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import { autoStartNineRouter } from "./NineRouter.ts";
+import { startReleaseApplyPromptWatcher } from "./DesktopReleaseApplyPrompt.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -436,6 +439,20 @@ const startup = Effect.gen(function* () {
   yield* logStartupInfo("app ready");
   if (environment.platform === "win32") {
     yield* Effect.forkScoped(Effect.promise(autoStartNineRouter));
+    const stopReleaseApplyWatcher = startReleaseApplyPromptWatcher((prompt) => {
+      const windows = Electron.BrowserWindow?.getAllWindows?.() ?? [];
+      const target =
+        windows.find(
+          (win) =>
+            !win.isDestroyed() &&
+            !win.webContents.isLoadingMainFrame() &&
+            win.webContents.getURL() !== "about:blank",
+        ) ?? windows.find((win) => !win.isDestroyed() && !win.webContents.isLoadingMainFrame());
+      if (!target) return false;
+      target.webContents.send(RELEASE_APPLY_PROMPT_CHANNEL, prompt);
+      return true;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stopReleaseApplyWatcher));
   }
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;

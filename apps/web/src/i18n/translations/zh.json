@@ -5120,6 +5120,7 @@
   "2e8204f5adb9ab51": "关联 T3 Chat",
   "15d0b952ce2b6cf7": "管理隧道",
   "2851d4a61427a90d": "你的隧道已用完（隧道需要我们付费）。",
+  "292c47359650ddf7": ["Restart T3 Code? Running local tasks may be interrupted.\nStaged update ", ["commit"], " is ready to apply."],
   "923433741e1c10a2": "已连接",
   "55deb73d09aefc3a": "等待批准…",
   "54749e4dbf685fcb": "正在重新连接…",

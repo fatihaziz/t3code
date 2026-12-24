@@ -1172,6 +1172,10 @@ export interface DesktopBridge {
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   restartApp?: () => Promise<void>;
+  onReleaseApplyPrompt?: (
+    listener: (prompt: { readonly id: string; readonly commit: string }) => void,
+  ) => () => void;
+  respondReleaseApplyPrompt?: (id: string, confirmed: boolean) => Promise<void>;
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;

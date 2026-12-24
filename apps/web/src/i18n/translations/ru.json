@@ -6466,6 +6466,7 @@
   "2e8204f5adb9ab51": "Привязать T3 Chat",
   "15d0b952ce2b6cf7": "Управлять туннелями",
   "2851d4a61427a90d": "Туннели закончились (они стоят нам денег).",
+  "292c47359650ddf7": ["Restart T3 Code? Running local tasks may be interrupted.\nStaged update ", ["commit"], " is ready to apply."],
   "923433741e1c10a2": "Подключено",
   "55deb73d09aefc3a": "Ожидание подтверждения…",
   "54749e4dbf685fcb": "Переподключение…",
