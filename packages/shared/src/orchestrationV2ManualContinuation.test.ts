@@ -262,6 +262,22 @@ describe("continuation chain and Swarm Lead retry helpers", () => {
     ]);
     expect(isOutageOrRateLimitFailure(silenceTimeout)).toBe(true);
     expect(
+      isOutageOrRateLimitFailure({
+        class: "transport_error",
+        message: "There was a network issue connecting to Antigravity. Retry this turn.",
+        code: "NETWORK_ERROR",
+        retryable: true,
+      }),
+    ).toBe(true);
+    expect(
+      isOutageOrRateLimitFailure({
+        class: "transport_error",
+        message: "Antigravity timed out waiting for a response from the server. Retry this turn.",
+        code: "STREAM_IDLE_TIMEOUT",
+        retryable: true,
+      }),
+    ).toBe(true);
+    expect(
       supportsAutomaticFailureRetry({
         class: "provider_error",
         message: 'The agent did not accept the model "gemini-helium".',

@@ -166,6 +166,12 @@ const STREAM_UNEXPECTED_EOF_ERROR = Buffer.from(
 const STREAM_IDLE_TIMEOUT_ERROR = Buffer.from(
   "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded2(5a73b415-4a99-488e-8134-6f9bbc556d6f-213",
 );
+const TLS_CERT_ERROR = Buffer.from(
+  'agent executor error: generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": tls: failed to verify certificate: x509: certificate signed by unknown authority',
+);
+const OAUTH_TLS_CERT_ERROR = Buffer.from(
+  'agent executor error: generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": Post "https://oauth2.googleapis.com/token": tls: failed to verify certificate: x509: certificate signed by unknown authority',
+);
 const UNKNOWN_INTERNAL_ERROR = errorPayload("unexpected planner state transition");
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
@@ -446,6 +452,35 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
           resumeWith: "continue",
         },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [ERROR_MESSAGE, TLS_CERT_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "transport_error",
+            message:
+              "There was a TLS certificate error connecting to Antigravity. Retry this turn.",
+            code: "NETWORK_ERROR",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, OAUTH_TLS_CERT_ERROR],
+        ]),
+        reusable({
+          class: "transport_error",
+          message: "There was a TLS certificate error connecting to Antigravity. Retry this turn.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        }),
       );
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
       assert.deepEqual(

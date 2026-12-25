@@ -5797,6 +5797,286 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
       }),
   );
+
+  it.effect(
+    "preserves a reusable supportsNativeResume=false session on manual retry and accepts auto-retry after a delivered turn fails",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("retry-preserves-reusable-acp-session");
+        const projectId = ProjectId.make("project:retry-reusable");
+        const now = yield* DateTime.now;
+        const providerThreadId = ProviderThreadId.make("pt:reusable-acp");
+        const providerSessionId = ProviderSessionId.make("ps:reusable-acp");
+        yield* seedProject({
+          projectId,
+          title: "Reusable ACP retry project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("retry-reusable:create"),
+          threadId,
+          projectId,
+          title: "Reusable ACP retry",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("retry-reusable:start"),
+          threadId,
+          messageId: MessageId.make("retry-reusable:msg-1"),
+          text: "Keep working with full context.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const initialProjection = yield* orchestrator.getThreadProjection(threadId);
+        const [source] = initialProjection.runs as [OrchestrationV2Run];
+        const sourceThread = initialProjection.providerThreads[0]!;
+        const driver = sourceThread.driver;
+        // Simulate a delivered turn on a supportsNativeResume=false session whose native thread
+        // remained reusable (status: "idle" with a strong nativeThreadRef) when the turn failed.
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("retry-reusable:session"),
+              type: "provider-session.attached",
+              threadId,
+              driver,
+              occurredAt: now,
+              payload: {
+                id: providerSessionId,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                status: "ready",
+                cwd: process.cwd(),
+                model: modelSelection.model,
+                capabilities: {
+                  ...CodexProviderCapabilities,
+                  turns: { ...CodexProviderCapabilities.turns, supportsNativeResume: false },
+                },
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:thread"),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...sourceThread,
+                id: providerThreadId,
+                providerSessionId,
+                status: "idle",
+                nativeThreadRef: {
+                  driver: sourceThread.driver,
+                  nativeId: "native-conv-keep-context",
+                  strength: "strong",
+                },
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:app-thread"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...initialProjection.thread,
+                activeProviderThreadId: providerThreadId,
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:provider-turn"),
+              type: "provider-turn.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("pturn:retry-reusable:1"),
+                providerThreadId,
+                nodeId: source.rootNodeId!,
+                runAttemptId: source.activeAttemptId!,
+                nativeTurnRef: null,
+                ordinal: source.ordinal,
+                status: "failed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:error"),
+              type: "turn-item.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("retry-reusable:error-item"),
+                type: "error",
+                threadId,
+                runId: source.id,
+                nodeId: source.rootNodeId,
+                providerThreadId,
+                providerTurnId: ProviderTurnId.make("pturn:retry-reusable:1"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Provider error",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "provider_error",
+                  message: "Antigravity stopped this turn because of an error.",
+                  code: null,
+                  retryable: null,
+                },
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:run-failed"),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...source,
+                providerThreadId,
+                status: "failed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+          ],
+        });
+
+        // 1. Automatic retry (restartContinuationOfRunId) must create a new run (not no-run-created)
+        // on the SAME providerThreadId even though the failed provider turn already ended.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:restart-continuation:${source.id}`),
+          threadId,
+          messageId: MessageId.make(`message:restart-continuation:${source.id}`),
+          text: "Retry the interrupted task.",
+          notification: {
+            source: { kind: "system" },
+            outcome: "updated",
+            summary: "Retrying after a retryable error",
+            detail: "Retry the interrupted task.",
+          },
+          attachments: [],
+          modelSelection: source.modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+          restartContinuationOfRunId: source.id,
+        });
+        const afterAuto = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(afterAuto.runs, 2);
+        const autoRetryRun = afterAuto.runs[1]!;
+        assert.equal(autoRetryRun.restartContinuationOfRunId, source.id);
+        assert.equal(autoRetryRun.providerThreadId, providerThreadId);
+        assert.isNull(autoRetryRun.contextHandoffId);
+
+        // 2. If that retry also fails while keeping the native thread reusable, manual retry
+        // must reuse the same providerThreadId instead of forcing a lossy freshRetry handoff.
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("retry-reusable:provider-turn-2"),
+              type: "provider-turn.updated",
+              threadId,
+              runId: autoRetryRun.id,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("pturn:retry-reusable:2"),
+                providerThreadId,
+                nodeId: autoRetryRun.rootNodeId!,
+                runAttemptId: autoRetryRun.activeAttemptId!,
+                nativeTurnRef: null,
+                ordinal: autoRetryRun.ordinal,
+                status: "failed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:error-2"),
+              type: "turn-item.updated",
+              threadId,
+              runId: autoRetryRun.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("retry-reusable:error-item-2"),
+                type: "error",
+                threadId,
+                runId: autoRetryRun.id,
+                nodeId: autoRetryRun.rootNodeId,
+                providerThreadId,
+                providerTurnId: ProviderTurnId.make("pturn:retry-reusable:2"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Provider error",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "provider_error",
+                  message: "Antigravity stopped this turn because of an error.",
+                  code: null,
+                  retryable: null,
+                },
+              },
+            },
+            {
+              id: EventId.make("retry-reusable:run-failed-2"),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...autoRetryRun,
+                providerThreadId,
+                status: "failed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("retry-reusable:manual-retry"),
+          threadId,
+          messageId: MessageId.make("retry-reusable:manual-retry-msg"),
+          manualContinuationOfRunId: autoRetryRun.id,
+          text: "",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const afterManual = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(afterManual.runs, 3);
+        const manualRetryRun = afterManual.runs[2]!;
+        assert.equal(manualRetryRun.manualContinuationOfRunId, autoRetryRun.id);
+        assert.equal(manualRetryRun.providerThreadId, providerThreadId);
+        assert.isNull(manualRetryRun.contextHandoffId);
+      }),
+  );
 });
 
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it) => {

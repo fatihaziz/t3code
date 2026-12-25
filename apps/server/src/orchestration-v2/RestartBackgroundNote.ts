@@ -819,6 +819,21 @@ export function isRestartContinuationSource(
     : source.status === "cancelled";
 }
 
+/** Whether a continuation source already ended its provider turn and is still eligible to continue. */
+export function isSettledContinuationSource(
+  source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+  providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "ordinal" | "runAttemptId" | "status">
+  >,
+  autoFailureRetry: boolean,
+): boolean {
+  return (
+    isRestartNoteSource(source, providerTurns) ||
+    (autoFailureRetry &&
+      latestProviderTurnForAttempt(providerTurns, source.activeAttemptId)?.status === "failed")
+  );
+}
+
 /** Built once per call so long threads are read a bounded number of times, not once per run. */
 function continuationLookup(
   runs: ReadonlyArray<OrchestrationV2Run>,

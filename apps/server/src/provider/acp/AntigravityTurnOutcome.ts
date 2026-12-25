@@ -113,8 +113,10 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 const STREAM_IDLE_TIMEOUT = /\brequest failed: stream idle timeout\b/;
 const NETWORK_ISSUE_BANNER =
   /There was a network issue connecting to the server, please try again\./;
+const TLS_CERTIFICATE_ERROR =
+  /\b(?:tls: failed to verify certificate|x509: certificate [^\n]{1,160}|tls: [^\n]{1,120}(?:handshake|record|bad certificate|unknown authority|internal error))/i;
 const TRANSPORT_ERROR_LINE =
-  /\b(?:stream reading error|request failed: (?:Post|Get) "https?:\/\/[^"\n]{1,512}"): [^\n]{0,256}(?:unexpected EOF|(?<![A-Za-z0-9_])EOF|connection reset by peer|broken pipe|network is unreachable|no such host|TLS handshake timeout|i\/o timeout|context deadline exceeded|connection refused|use of closed network connection)(?![A-Za-z_])/;
+  /\b(?:stream reading error|request failed: (?:Post|Get) "https?:\/\/[^"\n]{1,512}"): [^\n]{0,512}(?:unexpected EOF|(?<![A-Za-z0-9_])EOF|connection reset by peer|broken pipe|network is unreachable|no such host|TLS handshake timeout|tls: failed to verify certificate|x509: certificate|tls: [^\n]{1,80}(?:handshake|bad certificate|unknown authority)|remote error: tls:|http2: client connection lost|server closed idle connection|forcibly closed by the remote host|wsarecv:|wsasend:|dial tcp\b|i\/o timeout|context deadline exceeded|connection refused|use of closed network connection)(?![A-Za-z_])/;
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
@@ -366,12 +368,20 @@ function turnFailure(
   }
   if (apiError === null) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
-    if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
+    const tlsCertificateError = TLS_CERTIFICATE_ERROR.test(text);
+    if (
+      streamIdleTimeout ||
+      tlsCertificateError ||
+      NETWORK_ISSUE_BANNER.test(text) ||
+      TRANSPORT_ERROR_LINE.test(text)
+    ) {
       const failure = makeProviderFailure({
         class: "transport_error",
         message: streamIdleTimeout
           ? "Antigravity timed out waiting for a response from the server. Retry this turn."
-          : "There was a network issue connecting to Antigravity. Retry this turn.",
+          : tlsCertificateError
+            ? "There was a TLS certificate error connecting to Antigravity. Retry this turn."
+            : "There was a network issue connecting to Antigravity. Retry this turn.",
         code: streamIdleTimeout ? "STREAM_IDLE_TIMEOUT" : "NETWORK_ERROR",
         retryable: true,
       });

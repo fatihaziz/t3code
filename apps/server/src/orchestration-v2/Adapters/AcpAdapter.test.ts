@@ -4667,6 +4667,62 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "fails a post-settle background continuation turn when watchPromptOutcome reports a hidden error",
+    () =>
+      Effect.gen(function* () {
+        const tlsFailure = {
+          class: "transport_error" as const,
+          message: "There was a TLS certificate error connecting to Antigravity. Retry this turn.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        };
+        let watchCalls = 0;
+        let reportContinuationFailure = false;
+        const acp = yield* openAcpHarness({
+          continuation: true,
+          flavor: {
+            deferFinalizeForBackgroundWork: true,
+            enablePostSettleContinuation: true,
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                const call = ++watchCalls;
+                return () =>
+                  Effect.succeed(
+                    call >= 2 && reportContinuationFailure
+                      ? { failure: tlsFailure, threadDisposition: "reusable" as const }
+                      : undefined,
+                  );
+              }),
+          },
+          runtime: {
+            onPrompt: (_p, _o, ctrl) =>
+              ctrl.emitSessionUpdate(u.msg("Initial reply.")).pipe(Effect.as(END_TURN)),
+          },
+        });
+        const t1 = yield* acp.thread.startTurn("turn 1");
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* t1.awaitTerminal()).status, "completed");
+
+        // Post-settle wake emits an agent executor error before the continuation turn attaches.
+        reportContinuationFailure = true;
+        yield* acp
+          .controller()
+          .emitSessionUpdate(u.msg("\n⚠ agent executor error: tls: failed to verify certificate"));
+        yield* Effect.yieldNow;
+        assert.lengthOf(acp.offers, 1);
+
+        const t2 = yield* acp.thread.startTurn("Background activity updated", acp.continuation);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("4 seconds");
+        const terminal = yield* t2.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.deepEqual(terminal.failure, tlsFailure);
+        assert.equal(terminal.threadDisposition, "reusable");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       label:

@@ -197,6 +197,7 @@ import {
   isAwaitedWork,
   isRestartContinuationSource,
   isRestartNoteSource,
+  isSettledContinuationSource,
   latestRestartContinuation,
   restartContinuationBlockReason,
   runOutcome,
@@ -8879,8 +8880,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const session = projection.providerSessions.find(
           (entry) => entry.id === previous?.providerSessionId,
         );
+        // Only abandon the existing provider thread when its native session is missing,
+        // broken/closed, or explicitly expired; reusable ACP/Antigravity sessions keep
+        // their conversation and swarm context when retried with MANUAL_RETRY_PROMPT.
+        const previousThreadUnusable =
+          previous === undefined ||
+          previous.nativeThreadRef?.nativeId == null ||
+          (previous.status !== "active" && previous.status !== "idle");
         if (
-          session?.capabilities.turns.supportsNativeResume === false ||
+          (session?.capabilities.turns.supportsNativeResume === false && previousThreadUnusable) ||
           /\bresource not found:|\b(?:session|thread)[ _-](?:not[ _-]found|expired)\b/i.test(
             `${failure.code ?? ""} ${failure.message}`,
           )
@@ -9026,7 +9034,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           source,
           now,
-          isRestartNoteSource(source, projection.providerTurns),
+          isSettledContinuationSource(source, projection.providerTurns, leadRetryEligible),
         ) !== undefined ||
         (yield* stopReachedRun(command, command.threadId, source.id))
       ) {

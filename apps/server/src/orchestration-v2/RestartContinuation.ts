@@ -10,7 +10,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
   MessageId,
   type OrchestrationV2Run,
   type RunId,
@@ -39,7 +38,7 @@ import {
   isAutomaticFailureRetrySource,
   isRestartContinuationSource,
   cancelledBeforeStart,
-  isRestartNoteSource,
+  isSettledContinuationSource,
   neverStarted,
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
@@ -272,10 +271,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection,
       source,
       yield* DateTime.now,
-      isRestartNoteSource(source, projection.providerTurns) ||
-        (autoFailureRetry &&
-          latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId)?.status ===
-            "failed"),
+      isSettledContinuationSource(source, projection.providerTurns, autoFailureRetry),
     );
     if (reason) return yield* skip(reason);
     if (
