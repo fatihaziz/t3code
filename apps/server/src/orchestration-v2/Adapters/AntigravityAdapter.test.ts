@@ -4051,4 +4051,86 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
         assert.deepEqual(rootReadStatuses, ["running", "completed"]);
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "merges host eagerMcpServers with t3-code and fast-tools and appends steering only when active",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const captured: Array<{
+          readonly eagerMcpServers?: ReadonlyArray<string>;
+          readonly sessionSystemPromptAppend?: string;
+        }> = [];
+        const makeFlavor = (configuredEager: ReadonlyArray<string>) =>
+          makeAntigravityAcpAdapterFlavor({
+            instanceId: ProviderInstanceId.make("antigravity-eager-mcp-test"),
+            random,
+            fileSystem,
+            path,
+            host: {
+              paths: {
+                cwd: "/workspace",
+                baseDir: "/base",
+                stateDir: "/state",
+                providerStatusCacheDir: "/cache",
+                attachmentsDir: "/attachments",
+              },
+              settings: {
+                get: Effect.succeed({ eagerMcpServers: configuredEager } as never),
+              },
+            } as unknown as ProviderHost.ProviderHost["Service"],
+            selfInvocation: undefined as never,
+            makeRuntime: (runtimeInput) => {
+              captured.push({
+                ...(runtimeInput.eagerMcpServers === undefined
+                  ? {}
+                  : { eagerMcpServers: runtimeInput.eagerMcpServers }),
+                ...(runtimeInput.sessionSystemPromptAppend === undefined
+                  ? {}
+                  : { sessionSystemPromptAppend: runtimeInput.sessionSystemPromptAppend }),
+              });
+              return Effect.succeed({
+                prompt: () => Effect.succeed(END_TURN),
+                cancel: Effect.void,
+                handleReadTextFile: () => Effect.void,
+                handleSessionUpdate: () => Effect.void,
+                start: () => Effect.succeed({ sessionId: SESSION_ID }),
+              } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"]);
+            },
+            withProcess: (_stop, task) => task,
+            defaultModel: Effect.undefined,
+          });
+
+        const baseFlavor = makeFlavor(["github", "t3-code", "github"]);
+        yield* baseFlavor.makeRuntime({
+          cwd: "/workspace",
+          mcpServers: [{ name: "t3-code", command: "t3", args: [], env: [] }],
+        } as unknown as Parameters<typeof baseFlavor.makeRuntime>[0]);
+        assert.deepEqual(captured[0]?.eagerMcpServers, ["t3-code", "github"]);
+        assert.isFalse(captured[0]?.sessionSystemPromptAppend?.includes("<fast_tools>") ?? false);
+
+        yield* baseFlavor.makeRuntime({
+          cwd: "/workspace",
+          mcpServers: [
+            { name: "t3-code", command: "t3", args: [], env: [] },
+            { name: "fast-tools", command: "blood-fast-mcp", args: [], env: [] },
+          ],
+        } as unknown as Parameters<typeof baseFlavor.makeRuntime>[0]);
+        assert.deepEqual(captured[1]?.eagerMcpServers, ["t3-code", "fast-tools", "github"]);
+        assert.isTrue(captured[1]?.sessionSystemPromptAppend?.includes("<fast_tools>") ?? false);
+        assert.isTrue(
+          captured[1]?.sessionSystemPromptAppend?.includes("mcp_fast-tools_glob") ?? false,
+        );
+
+        const configuredFlavor = makeFlavor(["fast-tools", "github", "fast-tools"]);
+        yield* configuredFlavor.makeRuntime({
+          cwd: "/workspace",
+          mcpServers: [{ name: "t3-code", command: "t3", args: [], env: [] }],
+        } as unknown as Parameters<typeof configuredFlavor.makeRuntime>[0]);
+        assert.deepEqual(captured[2]?.eagerMcpServers, ["t3-code", "fast-tools", "github"]);
+        assert.isTrue(captured[2]?.sessionSystemPromptAppend?.includes("<fast_tools>") ?? false);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });

@@ -28,9 +28,12 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  appendAntigravityFastToolsInstructions,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
+  collectAntigravityMcpServerNames,
   legacyAntigravityFamily,
+  resolveAntigravityEagerMcpServers,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
@@ -225,6 +228,21 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const configuredEagerMcpServers =
+        options.host?.settings === undefined
+          ? []
+          : yield* options.host.settings.get.pipe(
+              Effect.map((settings) => settings.eagerMcpServers),
+              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+            );
+      const eagerMcpServers = resolveAntigravityEagerMcpServers({
+        configuredEager: configuredEagerMcpServers,
+        availableServers: collectAntigravityMcpServerNames(input),
+      });
+      const sessionSystemPromptAppend = appendAntigravityFastToolsInstructions(
+        PULL_REQUEST_LINKING_INSTRUCTIONS,
+        eagerMcpServers,
+      );
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -232,8 +250,8 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
+            sessionSystemPromptAppend,
+            eagerMcpServers,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

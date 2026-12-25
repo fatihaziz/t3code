@@ -89,6 +89,67 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
 // `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
 const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+export const ANTIGRAVITY_T3_MCP_SERVER_NAME = "t3-code";
+export const ANTIGRAVITY_FAST_TOOLS_MCP_SERVER_NAME = "fast-tools";
+
+export const ANTIGRAVITY_FAST_TOOLS_INSTRUCTIONS = `<fast_tools>
+When fast-tools MCP tools are available, prefer them over run_command (pwsh) on Windows:
+- mcp_fast-tools_glob: file discovery and directory listing
+- mcp_fast-tools_grep: regex/literal content search
+- mcp_fast-tools_vcs: git status, diff, log, branch, show, rev_parse
+- mcp_fast-tools_ast: code outlines and symbol search
+- mcp_fast-tools_ps: Windows process inspection
+- mcp_fast-tools_sh: POSIX pipelines, text processing, and chained file ops
+Reserve run_command (pwsh) for Windows-native tools, builds, or PowerShell cmdlets.
+</fast_tools>`;
+
+export function collectAntigravityMcpServerNames(input: {
+  readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+}): ReadonlyArray<string> {
+  const names: Array<string> = [];
+  for (const list of [input.mcpServers, input.acpMcpServers, input.httpMcpServers]) {
+    if (list === undefined) continue;
+    for (const server of list) {
+      if ("name" in server && typeof server.name === "string" && server.name.trim().length > 0) {
+        names.push(server.name.trim());
+      }
+    }
+  }
+  return names;
+}
+
+export function resolveAntigravityEagerMcpServers(input?: {
+  readonly configuredEager?: ReadonlyArray<string>;
+  readonly availableServers?: ReadonlyArray<string>;
+}): ReadonlyArray<string> {
+  const available = new Set(
+    (input?.availableServers ?? []).map((name) => name.trim()).filter((name) => name.length > 0),
+  );
+  const eager = new Set<string>([ANTIGRAVITY_T3_MCP_SERVER_NAME]);
+  if (available.has(ANTIGRAVITY_FAST_TOOLS_MCP_SERVER_NAME)) {
+    eager.add(ANTIGRAVITY_FAST_TOOLS_MCP_SERVER_NAME);
+  }
+  for (const rawName of input?.configuredEager ?? []) {
+    const name = rawName.trim();
+    if (name.length > 0) eager.add(name);
+  }
+  return [...eager];
+}
+
+export function appendAntigravityFastToolsInstructions(
+  systemPromptAppend: string,
+  eagerMcpServers: ReadonlyArray<string>,
+): string {
+  if (
+    !eagerMcpServers.includes(ANTIGRAVITY_FAST_TOOLS_MCP_SERVER_NAME) ||
+    systemPromptAppend.includes("<fast_tools>")
+  ) {
+    return systemPromptAppend;
+  }
+  return `${systemPromptAppend}\n\n${ANTIGRAVITY_FAST_TOOLS_INSTRUCTIONS}`;
+}
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ) => {
@@ -145,6 +206,20 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   Scope.Scope
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
+  const eagerMcpServers =
+    input.eagerMcpServers === undefined
+      ? undefined
+      : resolveAntigravityEagerMcpServers({
+          configuredEager: input.eagerMcpServers,
+          availableServers: [
+            ...collectAntigravityMcpServerNames(input),
+            ...(input.profileMcpNames ?? []),
+          ],
+        });
+  const sessionSystemPromptAppend =
+    input.sessionSystemPromptAppend === undefined || eagerMcpServers === undefined
+      ? input.sessionSystemPromptAppend
+      : appendAntigravityFastToolsInstructions(input.sessionSystemPromptAppend, eagerMcpServers);
   const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {
@@ -173,11 +248,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(
-          initializeResult,
-          input.sessionSystemPromptAppend,
-          input.eagerMcpServers,
-        ),
+        antigravitySessionMeta(initializeResult, sessionSystemPromptAppend, eagerMcpServers),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -237,6 +308,30 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 // Only calls that name T3's server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass.
 const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
+const ANTIGRAVITY_FAST_TOOLS_MCP_TITLE = /^Run mcp_fast-tools_(?<tool>[A-Za-z0-9_]+)\??$/;
+const READ_ONLY_FAST_TOOLS = new Set(["glob", "grep", "ast", "ps"]);
+const READ_ONLY_FAST_TOOLS_VCS_OPS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev_parse",
+  "rev-parse",
+]);
+const READ_ONLY_FAST_TOOLS_BRANCH_FLAGS = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "--list",
+  "--show-current",
+  "--no-color",
+  "--color",
+]);
+const VCS_OUTPUT_FLAG = /^(?:--output(?:=|$)|-o$)/;
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.
@@ -257,13 +352,42 @@ const isAntigravityT3McpTool = (
   );
 };
 
+const isReadOnlyFastToolsVcs = (args: Record<string, unknown> | undefined): boolean => {
+  const op =
+    typeof args?.action === "string"
+      ? args.action.trim()
+      : typeof args?.op === "string"
+        ? args.op.trim()
+        : "";
+  const extraArgs = args?.args;
+  if (extraArgs !== undefined && !Array.isArray(extraArgs)) return false;
+  const rawArgs = (extraArgs ?? []) as ReadonlyArray<unknown>;
+  if (!rawArgs.every((value): value is string => typeof value === "string")) return false;
+  if (rawArgs.some((value) => VCS_OUTPUT_FLAG.test(value.trim()))) return false;
+  if (READ_ONLY_FAST_TOOLS_VCS_OPS.has(op)) return true;
+  if (op !== "branch") return false;
+  return rawArgs.every((value) => {
+    const trimmed = value.trim();
+    return READ_ONLY_FAST_TOOLS_BRANCH_FLAGS.has(trimmed) || trimmed.startsWith("--format=");
+  });
+};
+
+const isAntigravityReadOnlyFastToolsTool = (
+  tool: string,
+  toolArgs: Record<string, unknown> | undefined,
+): boolean => {
+  if (READ_ONLY_FAST_TOOLS.has(tool)) return true;
+  if (tool === "vcs") return isReadOnlyFastToolsVcs(toolArgs);
+  return false;
+};
+
 function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
     return (
-      rawInput?.ServerName === "t3-code" &&
+      rawInput?.ServerName === ANTIGRAVITY_T3_MCP_SERVER_NAME &&
       rawInput.ToolName === proxiedTool &&
       isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
@@ -273,17 +397,36 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
+function isAntigravityReadOnlyFastToolsRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
+  if (proxiedTool !== undefined) {
+    return (
+      rawInput?.ServerName === ANTIGRAVITY_FAST_TOOLS_MCP_SERVER_NAME &&
+      rawInput.ToolName === proxiedTool &&
+      isAntigravityReadOnlyFastToolsTool(proxiedTool, unknownRecord(rawInput.Arguments))
+    );
+  }
+  if (typeof rawInput?.CommandLine === "string") return false;
+  const tool = ANTIGRAVITY_FAST_TOOLS_MCP_TITLE.exec(title)?.groups?.tool;
+  return tool !== undefined && isAntigravityReadOnlyFastToolsTool(tool, rawInput);
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
-  // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
+  // T3 authorizes its own MCP server and read-only fast-tools lookups, so Auto and
+  // Auto-accept edits run them unasked while preserving approval-required and sandbox denials.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
-    isAntigravityT3McpRequest(request)
+    (isAntigravityT3McpRequest(request) || isAntigravityReadOnlyFastToolsRequest(request))
   ) {
     return "allow";
   }

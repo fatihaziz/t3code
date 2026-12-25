@@ -13,6 +13,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
+  ANTIGRAVITY_FAST_TOOLS_INSTRUCTIONS,
+  appendAntigravityFastToolsInstructions,
   applyAntigravityAcpModelSelection,
   antigravityAuthMethodId,
   antigravityPermissionDisposition,
@@ -23,6 +25,7 @@ import {
   buildAntigravityPrompt,
   makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
+  resolveAntigravityEagerMcpServers,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -132,6 +135,52 @@ describe("Antigravity session _meta", () => {
     expect(antigravitySessionMeta(initialize("1.5.30", true), "<x/>", eager)).toEqual({
       antigravity: { systemPrompt: { append: "<x/>" }, eagerMcpServers: ["t3-code"] },
     });
+  });
+
+  it("merges eagerMcpServers with t3-code, fast-tools when present, and user entries deduplicated", () => {
+    expect(resolveAntigravityEagerMcpServers()).toEqual(["t3-code"]);
+    expect(
+      resolveAntigravityEagerMcpServers({
+        availableServers: ["t3-code", "github"],
+        configuredEager: [],
+      }),
+    ).toEqual(["t3-code"]);
+    expect(
+      resolveAntigravityEagerMcpServers({
+        availableServers: ["t3-code", "fast-tools", "github"],
+        configuredEager: [" github ", "t3-code", "", "fast-tools", "github"],
+      }),
+    ).toEqual(["t3-code", "fast-tools", "github"]);
+    expect(
+      resolveAntigravityEagerMcpServers({
+        availableServers: ["t3-code"],
+        configuredEager: ["fast-tools"],
+      }),
+    ).toEqual(["t3-code", "fast-tools"]);
+  });
+
+  it("appends fast-tools steering idempotently only when fast-tools is eager", () => {
+    expect(appendAntigravityFastToolsInstructions("<pull_request_linking/>", ["t3-code"])).toBe(
+      "<pull_request_linking/>",
+    );
+    const appended = appendAntigravityFastToolsInstructions("<pull_request_linking/>", [
+      "t3-code",
+      "fast-tools",
+    ]);
+    expect(appended).toBe(`<pull_request_linking/>\n\n${ANTIGRAVITY_FAST_TOOLS_INSTRUCTIONS}`);
+    for (const tool of [
+      "mcp_fast-tools_glob",
+      "mcp_fast-tools_grep",
+      "mcp_fast-tools_vcs",
+      "mcp_fast-tools_ast",
+      "mcp_fast-tools_ps",
+      "mcp_fast-tools_sh",
+    ]) {
+      expect(appended).toContain(tool);
+    }
+    expect(appendAntigravityFastToolsInstructions(appended, ["t3-code", "fast-tools"])).toBe(
+      appended,
+    );
   });
 });
 
@@ -244,6 +293,99 @@ describe("Antigravity Auto", () => {
       ]) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }
+    },
+  );
+
+  it.each(["auto", "auto-accept-edits"] as const)(
+    "auto-allows only server-qualified read-only fast-tools calls in %s",
+    (runtimeMode) => {
+      const policy = { runtimeMode, cwd: "/workspace" };
+      const request = (
+        title: string,
+        rawInput?: Record<string, unknown>,
+      ): EffectAcpSchema.RequestPermissionRequest => ({
+        sessionId: "session-1",
+        toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      });
+      for (const readOnlyCall of [
+        request("Run mcp_fast-tools_glob?", { cwd: "/workspace" }),
+        request("Run mcp_fast-tools_grep?", { cwd: "/workspace", pattern: "foo" }),
+        request("Run mcp_fast-tools_ast?", { cwd: "/workspace", op: "outline" }),
+        request("Run mcp_fast-tools_ps?"),
+        request("Run mcp_fast-tools_vcs?", { op: "status" }),
+        request("Run mcp_fast-tools_vcs?", { action: "status" }),
+        request("Run mcp_fast-tools_vcs?", { action: "rev-parse", args: ["HEAD"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "diff", args: ["--stat"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "log", args: ["-n", "5"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "show", args: ["HEAD"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "rev_parse", args: ["HEAD"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "branch" }),
+        request("Run mcp_fast-tools_vcs?", { op: "branch", args: ["-a", "--show-current"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "branch", args: ["--format=%(refname:short)"] }),
+        request("MCP Tool glob", { ServerName: "fast-tools", ToolName: "glob" }),
+        request("MCP Tool vcs", {
+          ServerName: "fast-tools",
+          ToolName: "vcs",
+          Arguments: { op: "status" },
+        }),
+      ]) {
+        expect(antigravityPermissionDisposition(policy, readOnlyCall)).toBe("allow");
+        expect(
+          antigravityPermissionDisposition(
+            { ...policy, approvalPolicy: "on-request" },
+            readOnlyCall,
+          ),
+        ).toBe("ask");
+        expect(
+          antigravityPermissionDisposition(
+            { ...policy, sandboxPolicy: { type: "readOnly" } },
+            readOnlyCall,
+          ),
+        ).toBe("deny");
+        expect(
+          antigravityPermissionDisposition(
+            { runtimeMode: "approval-required", cwd: "/workspace" },
+            readOnlyCall,
+          ),
+        ).toBe("ask");
+        expect(
+          antigravityPermissionDisposition(
+            {
+              runtimeMode: "approval-required",
+              cwd: "/workspace",
+              sandboxPolicy: { type: "workspaceWrite" },
+            },
+            readOnlyCall,
+          ),
+        ).toBe("ask");
+      }
+      for (const nonReadOnlyCall of [
+        request("Run mcp_fast-tools_sh?", { command: "rm -rf foo" }),
+        request("MCP Tool sh", {
+          ServerName: "fast-tools",
+          ToolName: "sh",
+          Arguments: { command: "ls" },
+        }),
+        request("Run mcp_fast-tools_vcs?"),
+        request("Run mcp_fast-tools_vcs?", { op: "commit", args: ["-m", "x"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "diff", args: ["--output=out.patch"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "show", args: ["-o", "out.patch"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "branch", args: ["-D", "feature"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "branch", args: ["new-branch"] }),
+        request("Run mcp_fast-tools_vcs?", { op: "status", args: [123] }),
+        request("Running glob"),
+        request("MCP Tool glob", { ServerName: "other", ToolName: "glob" }),
+        request("Run mcp_fast-tools_glob", { CommandLine: "Run mcp_fast-tools_glob" }),
+      ]) {
+        expect(antigravityPermissionDisposition(policy, nonReadOnlyCall)).toBe("ask");
+      }
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "full-access", cwd: "/workspace" },
+          request("Run mcp_fast-tools_sh?", { command: "ls" }),
+        ),
+      ).toBe("allow");
     },
   );
 });
@@ -690,6 +832,58 @@ describe("readAntigravityProfileMcpNames", () => {
           ["t3-code", "other"],
         ]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("promotes profile-loaded fast-tools to eagerMcpServers on agy >= 1.5.26", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const logs = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-fast-tools-" });
+      const requestLog = path.join(logs, "requests.ndjson");
+      const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+      const runtime = yield* makeAntigravityAcpRuntime({
+        cwd: logs,
+        childProcessSpawner,
+        spawn: {
+          command: process.execPath,
+          args: [mockAgentPath],
+          cwd: logs,
+          env: {
+            T3_ACP_ANTIGRAVITY: "1",
+            T3_ACP_AGENT_VERSION: "1.5.30",
+            T3_ACP_REQUEST_LOG_PATH: requestLog,
+          },
+        },
+        mcpServers: [t3],
+        profileMcpNames: ["fast-tools"],
+        eagerMcpServers: ["t3-code"],
+        sessionSystemPromptAppend: "<pull_request_linking/>",
+      });
+      yield* runtime.start();
+      const sessionNew = (yield* fs.readFileString(requestLog))
+        .trim()
+        .split("\n")
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              method?: string;
+              params?: {
+                mcpServers?: ReadonlyArray<{ name: string }>;
+                _meta?: { antigravity?: { eagerMcpServers?: ReadonlyArray<string> } };
+              };
+            },
+        )
+        .find((request) => request.method === "session/new");
+      expect(sessionNew?.params?.mcpServers?.map((server) => server.name)).toEqual(["t3-code"]);
+      expect(sessionNew?.params?._meta?.antigravity?.eagerMcpServers).toEqual([
+        "t3-code",
+        "fast-tools",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("polls profile MCP early before settling to 250ms", () =>
