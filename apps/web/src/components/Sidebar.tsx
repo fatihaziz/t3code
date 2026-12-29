@@ -1239,7 +1239,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchHighlightMoved = useStore(searchHighlight, ({ key }) => key !== null);
   const [lostSearchHighlightKey, setLostSearchHighlightKey] = useState<string | null>(null);
   const clearSearchHighlight = () => searchHighlight.setState({ key: null, scrollIntoView: true });
-  const connectedEnvironmentIds = useConnectedEnvironmentIds().filter(
+  const allConnectedEnvironmentIds = useConnectedEnvironmentIds();
+  const connectedEnvironmentIds = allConnectedEnvironmentIds.filter(
     (id) => !excludedEnvironmentIds.has(id),
   );
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
@@ -2915,7 +2916,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           changes.some(
             ({ thread }) =>
               !readEnvironmentThreadGroupsEnabled(thread.environmentId) ||
-              !operableEnvironments.has(thread.environmentId),
+              !allConnectedEnvironmentIds.includes(thread.environmentId) ||
+              !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
           )
         ) {
           return null;
@@ -3205,8 +3207,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (reparent) {
         if (reparent.targetParentId !== null) {
-          const targetOutline = groupOutlinesByGroup.get(reparent.targetParentId);
-          expandGroup(targetOutline?.section ?? target.section, reparent.targetParentId);
+          expandGroup(target.section, reparent.targetParentId);
         }
         await Promise.all(
           reparent.changes.map(({ thread, group: nextGroup }) =>
