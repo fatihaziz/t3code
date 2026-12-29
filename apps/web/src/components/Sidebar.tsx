@@ -1656,6 +1656,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadAncestorOutlines,
     toggleGroup,
     expandGroup,
+    setGroupsCollapsed,
     orderedThreadKeys,
   } = useSidebarOutlines({
     sections: [
@@ -4687,6 +4688,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
                             onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                            onToggleSubtree={
+                              outline.descendantGroupIds.length > 0
+                                ? () => {
+                                    const shouldExpand =
+                                      outline.collapsed || outline.allDescendantsCollapsed;
+                                    setGroupsCollapsed(
+                                      outline.section,
+                                      shouldExpand
+                                        ? [outline.group.id, ...outline.descendantGroupIds]
+                                        : outline.descendantGroupIds,
+                                      !shouldExpand,
+                                    );
+                                  }
+                                : undefined
+                            }
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {

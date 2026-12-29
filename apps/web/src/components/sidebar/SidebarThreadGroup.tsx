@@ -34,6 +34,8 @@ import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   ClockIcon,
   ChevronDownIcon,
   CircleCheckIcon,
@@ -89,6 +91,8 @@ export interface Outline {
   readonly depth: number;
   readonly parentOutlineId: string | null;
   readonly ancestorGroupIds: readonly string[];
+  readonly descendantGroupIds: readonly string[];
+  readonly allDescendantsCollapsed: boolean;
   readonly members: readonly Thread[];
   readonly directMembers: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
@@ -208,11 +212,18 @@ function sidebarOutlines(
     }
 
     const collapsedByGroup = new Map<string, boolean>();
-    for (const groupId of sectionForest.keys()) {
+    const descendantsByGroup = new Map<string, string[]>();
+    for (const [groupId, node] of sectionForest) {
       collapsedByGroup.set(
         groupId,
         toggled.has(collapseKey(section, groupId)) !== startsCollapsed(section),
       );
+      if (!membersByGroup.has(groupId)) continue;
+      for (const ancestor of node.parents) {
+        const list = descendantsByGroup.get(ancestor.id);
+        if (list) list.push(groupId);
+        else descendantsByGroup.set(ancestor.id, [groupId]);
+      }
     }
 
     const sectionOutlines = new Map<string, Outline>();
@@ -242,6 +253,10 @@ function sidebarOutlines(
       const id = `group:${section}:${groupId}`;
       const memberKeys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const collapsed = collapsedByGroup.get(groupId) ?? false;
+      const descendantGroupIds = descendantsByGroup.get(groupId) ?? [];
+      const allDescendantsCollapsed =
+        descendantGroupIds.length > 0 &&
+        descendantGroupIds.every((descendantId) => collapsedByGroup.get(descendantId) === true);
       const hiddenByAncestor = ancestorGroupIds.some(
         (ancestorId) => collapsedByGroup.get(ancestorId) === true,
       );
@@ -251,6 +266,8 @@ function sidebarOutlines(
         depth: ancestorGroupIds.length,
         parentOutlineId: parentId === null ? null : `group:${section}:${parentId}`,
         ancestorGroupIds,
+        descendantGroupIds,
+        allDescendantsCollapsed,
         members,
         directMembers,
         partial: section === "settled" && (settledCountsByGroup.get(groupId) ?? 0) > members.length,
@@ -322,17 +339,26 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  const setGroupsCollapsed = (
+    section: SidebarSection,
+    groupIds: readonly string[],
+    collapsed: boolean,
+  ) => {
+    if (groupIds.length === 0) return;
+    const keys = [...new Set(groupIds.map((groupId) => collapseKey(section, groupId)))];
+    const wantToggled = collapsed !== startsCollapsed(section);
+    setStored((ids) => {
+      if (wantToggled) {
+        const missing = keys.filter((key) => !ids.includes(key));
+        return missing.length === 0 ? ids : [...ids, ...missing].slice(-MAX_COLLAPSED_GROUPS);
+      }
+      const keySet = new Set(keys);
+      const next = ids.filter((id) => !keySet.has(id));
+      return next.length === ids.length ? ids : next;
+    });
+  };
   const expandGroup = (section: SidebarSection, groupId: string) => {
-    const key = collapseKey(section, groupId);
-    setStored((ids) =>
-      startsCollapsed(section)
-        ? ids.includes(key)
-          ? ids
-          : [...ids, key].slice(-MAX_COLLAPSED_GROUPS)
-        : ids.includes(key)
-          ? ids.filter((id) => id !== key)
-          : ids,
-    );
+    setGroupsCollapsed(section, [groupId], false);
   };
   const { outlines, groupOutlines, groupOutlinesByGroup, threadAncestorOutlines } = sidebarOutlines(
     input.sections,
@@ -352,6 +378,7 @@ export function useSidebarOutlines(input: {
     threadAncestorOutlines,
     toggleGroup,
     expandGroup,
+    setGroupsCollapsed,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter((key) => {
       if (key === routeKey) return true;
@@ -381,6 +408,8 @@ export function SidebarThreadGroup(props: {
   /** For nested headings: whether each ancestor level `0..visualDepth-1` contains the active thread. */
   ancestorActiveRails?: readonly boolean[] | undefined;
   onToggle: () => void;
+  /** Expands or collapses every nested subgroup inside this group. */
+  onToggleSubtree?: (() => void) | undefined;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -394,6 +423,13 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section, depth, ancestorGroupIds } = props.outline;
+  const hasSubtreeToggle = props.onToggleSubtree !== undefined;
+  const willExpandSubtree = collapsed || props.outline.allDescendantsCollapsed;
+  const subtreeToggleLabel = willExpandSubtree
+    ? collapsed
+      ? gt`Expand all`
+      : gt`Expand all subgroups`
+    : gt`Collapse all subgroups`;
   const visualDepth = Math.min(depth, MAX_VISUAL_GROUP_DEPTH);
   const breadcrumb = depth > 0 ? threadGroupBreadcrumb(group) : group.name;
   const settled = section === "settled";
@@ -574,8 +610,14 @@ export function SidebarThreadGroup(props: {
         aria-expanded={!collapsed}
         onClick={props.onToggle}
         className={cn(
-          // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          // The count ends where the rows' status icons end. A touch screen shows the action buttons beside it.
+          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pe-2.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          hasSubtreeToggle
+            ? cn(
+                "any-pointer-coarse:pe-15 not-any-pointer-coarse:group-any-hover/thread-group:pe-14 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-14",
+                menuOpen && "not-any-pointer-coarse:pe-14",
+              )
+            : "any-pointer-coarse:pe-9",
           depth === 0 ? "ps-1.5" : "ps-1",
           props.isNestDropTarget
             ? "bg-primary/10 text-sidebar-foreground ring-1 ring-inset ring-primary/60"
@@ -668,11 +710,28 @@ export function SidebarThreadGroup(props: {
         {/* Sits over the count, which hides while this shows. The open menu takes the hover. */}
         <span
           className={cn(
-            "absolute right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
+            "absolute right-0.5 bottom-0 flex items-center gap-0.5 opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
             depth === 0 ? "top-1" : "top-0",
             menuOpen && "opacity-100",
           )}
         >
+          {props.onToggleSubtree ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  data-sidebar-action-for={id}
+                  data-testid="sidebar-group-toggle-subtree"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={subtreeToggleLabel}
+                  onClick={props.onToggleSubtree}
+                />
+              }
+              label={subtreeToggleLabel}
+            >
+              {willExpandSubtree ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+            </SharedTooltipTrigger>
+          ) : null}
           <MenuTrigger
             render={
               <Button
@@ -732,6 +791,12 @@ export function SidebarThreadGroup(props: {
             <MenuItem disabled={!props.canEdit} onClick={props.onNewSubgroup}>
               <FolderPlusIcon />
               <T>New subgroup…</T>
+            </MenuItem>
+          ) : null}
+          {props.onToggleSubtree ? (
+            <MenuItem onClick={props.onToggleSubtree}>
+              {willExpandSubtree ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+              {subtreeToggleLabel}
             </MenuItem>
           ) : null}
           <MenuSeparator />

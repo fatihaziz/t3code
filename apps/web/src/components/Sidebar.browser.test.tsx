@@ -2453,4 +2453,128 @@ describe("sidebar nested thread groups", () => {
         },
       });
   });
+
+  it("toggles all descendant subgroups with the parent group's expand/collapse all button", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const proj = project("t3code");
+    const rootRef = { id: "trading", name: "TRADING" };
+    const deskGroup = { id: "desk", name: "01 · DESK", parents: [rootRef] };
+    const engineGroup = { id: "engine", name: "02 · ENGINE", parents: [rootRef] };
+
+    const deskThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("desk-1"),
+      title: "XAUUSD Price Action Desk",
+      activeOrderKey: "a",
+      group: deskGroup,
+    });
+    const engineThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("engine-1"),
+      title: "Quant Mux Blood Rewrite",
+      activeOrderKey: "b",
+      group: engineGroup,
+    });
+
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([deskThread, engineThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const groupRow = (groupId: string) =>
+      screen.container.querySelector<HTMLLIElement>(`li[data-group-id="${groupId}"]`);
+    const headingBtn = (groupId: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `li:not([aria-hidden="true"]) > button[data-sidebar-row="group:active:${groupId}"]`,
+      );
+    const toggleSubtreeBtn = (groupId: string) =>
+      groupRow(groupId)?.querySelector<HTMLButtonElement>(
+        '[data-testid="sidebar-group-toggle-subtree"]',
+      ) ?? null;
+
+    await expect.poll(() => toggleSubtreeBtn("trading")).not.toBeNull();
+    // Leaf subgroups without child subgroups do not render a subtree toggle button.
+    expect(toggleSubtreeBtn("desk")).toBeNull();
+    expect(toggleSubtreeBtn("engine")).toBeNull();
+    expect(toggleSubtreeBtn("trading")?.getAttribute("aria-label")).toBe("Collapse all subgroups");
+
+    // Collapse all subgroups while keeping TRADING expanded.
+    await act(async () => {
+      toggleSubtreeBtn("trading")!.click();
+    });
+    await expect.poll(() => headingBtn("trading")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("desk")?.getAttribute("aria-expanded")).toBe("false");
+    await expect.poll(() => headingBtn("engine")?.getAttribute("aria-expanded")).toBe("false");
+    await expect
+      .poll(() => toggleSubtreeBtn("trading")?.getAttribute("aria-label"))
+      .toBe("Expand all subgroups");
+    await expect.element(screen.getByText("XAUUSD Price Action Desk")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Quant Mux Blood Rewrite")).not.toBeInTheDocument();
+
+    // Expand all subgroups back out.
+    await act(async () => {
+      toggleSubtreeBtn("trading")!.click();
+    });
+    await expect.poll(() => headingBtn("desk")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("engine")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(screen.getByText("XAUUSD Price Action Desk")).toBeVisible();
+    await expect.element(screen.getByText("Quant Mux Blood Rewrite")).toBeVisible();
+
+    // Collapse all subgroups, then collapse TRADING itself; clicking Expand all re-opens everything.
+    await act(async () => {
+      toggleSubtreeBtn("trading")!.click();
+    });
+    await expect.poll(() => headingBtn("desk")?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      headingBtn("trading")!.click();
+    });
+    await expect.poll(() => headingBtn("trading")?.getAttribute("aria-expanded")).toBe("false");
+    await expect
+      .poll(() => toggleSubtreeBtn("trading")?.getAttribute("aria-label"))
+      .toBe("Expand all");
+
+    await act(async () => {
+      toggleSubtreeBtn("trading")!.click();
+    });
+    await expect.poll(() => headingBtn("trading")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("desk")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("engine")?.getAttribute("aria-expanded")).toBe("true");
+  });
 });
