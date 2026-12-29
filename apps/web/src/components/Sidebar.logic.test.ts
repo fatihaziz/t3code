@@ -1104,9 +1104,10 @@ describe("Working shelf (beta)", () => {
           expect(upTarget.bounds).toEqual({ before: null, after: "a1" });
         });
 
-        it("reorders sibling subgroups within their parent and blocks moving outside their parent", () => {
+        it("reorders sibling subgroups within their parent and promotes subgroups dragged past their parent", () => {
           const down = resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:childA2")!;
           expect(down).not.toBeNull();
+          expect(down.reparentGroup).toBeUndefined();
           expect(down.activeOrder).toEqual(["a1", "a3", "a2", "b1", "b2", "loose"]);
           expect(down.rows.slice(0, 7)).toEqual([
             "heading:rootA",
@@ -1120,16 +1121,80 @@ describe("Working shelf (beta)", () => {
 
           const up = resolveSidebarDropTarget(nestedList, "heading:childA2", "heading:childA1")!;
           expect(up).not.toBeNull();
+          expect(up.reparentGroup).toBeUndefined();
           expect(up.activeOrder).toEqual(["a1", "a3", "a2", "b1", "b2", "loose"]);
 
-          // Moving a nested subgroup outside its parent is rejected.
-          expect(
-            resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:rootA"),
-          ).toBeNull();
-          expect(
-            resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:rootB"),
-          ).toBeNull();
+          // Dragging a nested subgroup above its parent promotes it to top-level.
+          const unnestUp = resolveSidebarDropTarget(
+            nestedList,
+            "heading:childA1",
+            "heading:rootA",
+          )!;
+          expect(unnestUp).not.toBeNull();
+          expect(unnestUp.reparentGroup).toEqual({ parentId: null });
+
+          // Dragging a nested subgroup past a sibling root group promotes it to top-level.
+          const unnestDown = resolveSidebarDropTarget(
+            nestedList,
+            "heading:childA1",
+            "heading:rootB",
+          )!;
+          expect(unnestDown).not.toBeNull();
+          expect(unnestDown.reparentGroup).toEqual({ parentId: null });
+
+          // Dragging a depth-2 leaf above its immediate parent promotes it one level to rootA.
+          const promoteOneLevel = resolveSidebarDropTarget(
+            nestedList,
+            "heading:leafA1",
+            "heading:childA1",
+          )!;
+          expect(promoteOneLevel).not.toBeNull();
+          expect(promoteOneLevel.reparentGroup).toEqual({ parentId: "rootA" });
+
+          // Groups still cannot cross below loose threads in Active.
           expect(resolveSidebarDropTarget(nestedList, "heading:childA1", "loose")).toBeNull();
+        });
+
+        it("nests a dragged group heading into another group while rejecting self, descendants, and current parent", () => {
+          // Top-level rootB nests into rootA or deep leafA1.
+          const intoRoot = resolveSidebarDropTarget(nestedList, "heading:rootB", "heading:rootA", {
+            nestIntoGroup: "rootA",
+          })!;
+          expect(intoRoot).not.toBeNull();
+          expect(intoRoot.reparentGroup).toEqual({ parentId: "rootA" });
+
+          const intoLeaf = resolveSidebarDropTarget(nestedList, "heading:rootB", "heading:leafA1", {
+            nestIntoGroup: "leafA1",
+          })!;
+          expect(intoLeaf).not.toBeNull();
+          expect(intoLeaf.reparentGroup).toEqual({ parentId: "leafA1" });
+
+          // Self, descendant cycle, and already-direct-parent are rejected.
+          expect(
+            resolveSidebarDropTarget(nestedList, "heading:rootA", "heading:rootA", {
+              nestIntoGroup: "rootA",
+            }),
+          ).toBeNull();
+          expect(
+            resolveSidebarDropTarget(nestedList, "heading:rootA", "heading:leafA1", {
+              nestIntoGroup: "leafA1",
+            }),
+          ).toBeNull();
+          expect(
+            resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:rootA", {
+              nestIntoGroup: "rootA",
+            }),
+          ).toBeNull();
+
+          // A depth-2 leaf can re-nest directly into its grandparent (skipping its current parent).
+          const intoGrandparent = resolveSidebarDropTarget(
+            nestedList,
+            "heading:leafA1",
+            "heading:rootA",
+            { nestIntoGroup: "rootA" },
+          )!;
+          expect(intoGrandparent).not.toBeNull();
+          expect(intoGrandparent.reparentGroup).toEqual({ parentId: "rootA" });
         });
 
         it("drops a thread into a subgroup heading or between a parent thread and subgroup", () => {

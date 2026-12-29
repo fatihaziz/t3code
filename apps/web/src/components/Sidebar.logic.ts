@@ -287,11 +287,16 @@ type SidebarDropTarget = {
   readonly above?: readonly string[];
   /** The row keeps its place and its group, so the drop changes nothing. */
   readonly stays?: true;
+  /**
+   * When a group heading drag changes its parent group: `string` nests it under that parent,
+   * `null` promotes a nested subgroup back to top-level. Undefined when the parent is unchanged.
+   */
+  readonly reparentGroup?: { readonly parentId: string | null };
 };
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group;
-const inGroupSubtree = (item: SidebarListItem | undefined, group: string) =>
+export const inGroupSubtree = (item: SidebarListItem | undefined, group: string) =>
   item !== undefined &&
   item.kind !== "marker" &&
   (item.group === group || (item.ancestors?.includes(group) ?? false));
@@ -310,13 +315,15 @@ const rootGroupOf = (item: SidebarListItem | undefined): string | undefined =>
 
 /**
  * Where a drag over `overId` puts the dragged row. A thread dropped under a heading or between
- * members joins that group; a heading moves its entire subtree within its section (and parent if
- * nested) and never into itself or another group. Active rejects drops across the groups/loose line.
+ * members joins that group; a heading moves its entire subtree within its section, can nest into
+ * another group heading via `options.nestIntoGroup`, or promote out of its parent when dragged
+ * past it. Active rejects drops across the groups/loose line.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  options?: { readonly nestIntoGroup?: string | null },
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -324,6 +331,51 @@ export function resolveSidebarDropTarget(
   const over = items[overIndex];
   if (!active || !over || active.kind === "marker") return null;
   if (over.kind === "marker" && over.marker === "attention-header") return null;
+  const activeAncestors = active.ancestors ?? [];
+  if (active.kind === "group" && options?.nestIntoGroup) {
+    if (active.section !== "pinned" && active.section !== "active") return null;
+    const targetParentId = options.nestIntoGroup;
+    if (targetParentId === active.group || activeAncestors.at(-1) === targetParentId) return null;
+    const targetHeading = items.find(
+      (item) =>
+        item.kind === "group" &&
+        (item.section === "pinned" || item.section === "active") &&
+        item.group === targetParentId,
+    );
+    if (!targetHeading || targetHeading.kind !== "group") return null;
+    if (targetHeading.ancestors?.includes(active.group)) return null;
+    const pinnedOrder: string[] = [];
+    const activeOrder: string[] = [];
+    const pinnedRows: string[] = [];
+    const activeRows: string[] = [];
+    let currentSection: SidebarSection = "pinned";
+    for (const item of items) {
+      if (item.kind === "marker") {
+        if (item.marker === "attention-header") currentSection = "attention";
+        else if (item.marker === "pinned-header") currentSection = "pinned";
+        else if (item.marker === "pinned-divider") currentSection = "active";
+        else if (
+          item.marker === "working-header" ||
+          item.marker === "snoozed-header" ||
+          item.marker === "settled-header"
+        )
+          break;
+        continue;
+      }
+      if (currentSection !== "pinned" && currentSection !== "active") continue;
+      (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
+      if (item.kind === "thread")
+        (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
+    }
+    return {
+      section: active.section,
+      pinnedOrder,
+      activeOrder,
+      rows: active.section === "pinned" ? pinnedRows : activeRows,
+      group: active.group,
+      reparentGroup: { parentId: targetParentId },
+    };
+  }
   let end = activeIndex + 1;
   if (active.kind === "group") {
     while (inGroupSubtree(items[end], active.group)) end += 1;
@@ -334,7 +386,6 @@ export function resolveSidebarDropTarget(
   const down = overIndex > activeIndex;
   let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
   if (!down && over.kind === "marker" && over.marker === "pinned-header") at += 1;
-  const activeAncestors = active.ancestors ?? [];
   const prior = rest[at - 1];
   if (active.kind === "group") {
     const host = itemGroupPath(prior).find((id) => !activeAncestors.includes(id));
@@ -356,9 +407,39 @@ export function resolveSidebarDropTarget(
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
   const before = moved[at - 1];
   const after = moved[at + block.length];
+  let reparentGroup: { readonly parentId: string | null } | undefined;
+  let destinationAncestors: readonly string[] = activeAncestors;
   if (active.kind === "group" && activeAncestors.length > 0) {
     const activeParent = activeAncestors.at(-1)!;
-    if (!inGroupSubtree(before, activeParent)) return null;
+    if (!inGroupSubtree(before, activeParent)) {
+      const sharedAncestor =
+        before !== undefined && before.kind !== "marker" && before.group !== undefined
+          ? itemGroupPath(before).findLast((id) => id !== active.group && inGroupSubtree(after, id))
+          : undefined;
+      const beforeGroupParent =
+        before?.kind === "group" &&
+        before.group !== active.group &&
+        !(before.ancestors?.includes(active.group) ?? false) &&
+        inGroupSubtree(after, before.group)
+          ? before.group
+          : undefined;
+      const nextParent = sharedAncestor ?? beforeGroupParent ?? null;
+      if (nextParent !== activeParent) {
+        reparentGroup = { parentId: nextParent };
+        if (nextParent === null) {
+          destinationAncestors = [];
+        } else {
+          const parentItem = moved.find(
+            (item) =>
+              item.kind === "group" && item.section === section && item.group === nextParent,
+          );
+          destinationAncestors =
+            parentItem?.kind === "group"
+              ? [...(parentItem.ancestors ?? []), nextParent]
+              : [nextParent];
+        }
+      }
+    }
   }
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
@@ -426,7 +507,7 @@ export function resolveSidebarDropTarget(
   };
   const activeUnitAncestors =
     active.kind === "group"
-      ? activeAncestors
+      ? destinationAncestors
       : before?.kind === "group"
         ? (before.ancestors ?? [])
         : [];
@@ -486,7 +567,10 @@ export function resolveSidebarDropTarget(
   return {
     ...(heir === undefined ? {} : { heir }),
     ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
-    ...(at === activeIndex && group === own ? { stays: true as const } : {}),
+    ...(at === activeIndex && group === own && reparentGroup === undefined
+      ? { stays: true as const }
+      : {}),
+    ...(reparentGroup === undefined ? {} : { reparentGroup }),
     section,
     pinnedOrder,
     activeOrder,

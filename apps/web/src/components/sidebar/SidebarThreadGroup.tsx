@@ -322,6 +322,10 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  const expandGroup = (section: SidebarSection, groupId: string) => {
+    const key = collapseKey(section, groupId);
+    setStored((ids) => (ids.includes(key) ? ids.filter((id) => id !== key) : ids));
+  };
   const { outlines, groupOutlines, groupOutlinesByGroup, threadAncestorOutlines } = sidebarOutlines(
     input.sections,
     new Set(stored),
@@ -339,6 +343,7 @@ export function useSidebarOutlines(input: {
     /** By thread key: `[...ancestorOutlines, directOutline]` in root -> leaf order. */
     threadAncestorOutlines,
     toggleGroup,
+    expandGroup,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter((key) => {
       if (key === routeKey) return true;
@@ -361,6 +366,8 @@ export function SidebarThreadGroup(props: {
   contextDrag: boolean;
   /** An ancestor group heading is being dragged, so this subgroup heading moves with it. */
   followsGroupDrag?: boolean | undefined;
+  /** Another group heading is hovering over this heading to nest inside it. */
+  isNestDropTarget?: boolean | undefined;
   /** For nested headings: whether each ancestor level `0..visualDepth-1` continues below this row. */
   ancestorContinuationRails?: readonly boolean[] | undefined;
   /** For nested headings: whether each ancestor level `0..visualDepth-1` contains the active thread. */
@@ -471,6 +478,7 @@ export function SidebarThreadGroup(props: {
       data-group-id={group.id}
       data-group-depth={depth > 0 ? depth : undefined}
       data-group-ancestors={ancestorGroupIds.length > 0 ? ancestorGroupIds.join(",") : undefined}
+      data-nest-drop-target={props.isNestDropTarget ? "true" : undefined}
       // The gap above depth-0 headings is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex shrink-0 list-none items-center",
@@ -561,9 +569,11 @@ export function SidebarThreadGroup(props: {
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           depth === 0 ? "ps-1.5" : "ps-1",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          props.isNestDropTarget
+            ? "bg-primary/10 text-sidebar-foreground ring-1 ring-inset ring-primary/60"
+            : active
+              ? "text-sidebar-foreground"
+              : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
         <ChevronDownIcon
@@ -608,6 +618,11 @@ export function SidebarThreadGroup(props: {
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+          </span>
+        ) : null}
+        {props.isNestDropTarget ? (
+          <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
+            <T>Nest</T>
           </span>
         ) : null}
         <span

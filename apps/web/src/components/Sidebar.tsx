@@ -28,6 +28,7 @@ import {
   useSensors,
   type AutoScrollOptions,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
   type Modifier,
@@ -58,6 +59,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  buildThreadGroupEditChanges,
+  canonicalThreadGroupForest,
+  canReparentThreadGroup,
   pinnedThreadsByGroup,
   threadGroupAllMembers,
   threadGroupDestinations,
@@ -1271,6 +1275,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly targetSection: SidebarSection | null;
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
+    /** When dragging a group heading directly onto another group heading, that target group's id. */
+    readonly nestTargetGroupId: string | null;
     readonly contextDrag: boolean;
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
@@ -1648,6 +1654,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupOutlinesByGroup,
     threadAncestorOutlines,
     toggleGroup,
+    expandGroup,
     orderedThreadKeys,
   } = useSidebarOutlines({
     sections: [
@@ -2620,6 +2627,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
+      nestTargetGroupId: null,
       contextDrag: false,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
@@ -2813,18 +2821,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
-  const handleThreadDragOver = (event: DragOverEvent) => {
+  const readCollisionNestGroup = (
+    collisions: DragOverEvent["collisions"] | DragEndEvent["collisions"],
+  ): string | undefined => {
+    const data = collisions?.[0]?.data;
+    if (data && typeof data === "object" && "nestIntoGroup" in data) {
+      const value = (data as { readonly nestIntoGroup?: unknown }).nestIntoGroup;
+      if (typeof value === "string") return value;
+    }
+    return undefined;
+  };
+  const handleThreadDragOver = (event: DragOverEvent | DragMoveEvent) => {
+    const nestIntoGroup = readCollisionNestGroup(event.collisions);
     const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      ? resolveSidebarDropTarget(
+          sidebarListItems,
+          String(event.active.id),
+          String(event.over.id),
+          nestIntoGroup ? { nestIntoGroup } : undefined,
+        )
       : null;
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
+    const nestTargetGroupId =
+      target?.reparentGroup && nestIntoGroup !== undefined ? nestIntoGroup : null;
     setDragState((current) =>
       current === null ||
       current.activeKey !== String(event.active.id) ||
-      (current.targetSection === targetSection && current.targetGroup === targetGroup)
+      (current.targetSection === targetSection &&
+        current.targetGroup === targetGroup &&
+        current.nestTargetGroupId === nestTargetGroupId)
         ? current
-        : { ...current, targetSection, targetGroup },
+        : { ...current, targetSection, targetGroup, nestTargetGroupId },
     );
   };
 
@@ -2847,30 +2875,91 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
-  const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+  const planDrop = (activeKey: string, overId: string, nestIntoGroup?: string) => {
+    const target = resolveSidebarDropTarget(
+      sidebarListItems,
+      activeKey,
+      overId,
+      nestIntoGroup ? { nestIntoGroup } : undefined,
+    );
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
       const order = pinned ? target.pinnedOrder : target.activeOrder;
       const current = pinned ? pinnedKeys : activeKeys;
-      if (order.every((key, index) => key === current[index])) return null;
+      const orderChanged = !order.every((key, index) => key === current[index]);
+      let reparent:
+        | {
+            readonly targetParentId: string | null;
+            readonly changes: ReturnType<
+              typeof buildThreadGroupEditChanges<EnvironmentThreadShell>
+            >;
+          }
+        | undefined;
+      if (target.reparentGroup !== undefined) {
+        const nonArchived = threads.filter((t) => t.archivedAt === null);
+        const forest = canonicalThreadGroupForest(nonArchived);
+        const targetParentId = target.reparentGroup.parentId;
+        const targetParentGroup =
+          targetParentId === null ? null : (forest.get(targetParentId)?.group ?? null);
+        if (targetParentId !== null && targetParentGroup === null) return null;
+        if (!canReparentThreadGroup(forest, outline.group.id, targetParentId)) return null;
+        const changes = buildThreadGroupEditChanges(nonArchived, outline.group.id, {
+          name: outline.group.name,
+          icon: outline.group.icon,
+          parentGroup: targetParentGroup,
+        });
+        if (
+          changes.length === 0 ||
+          changes.some(
+            ({ thread }) =>
+              !readEnvironmentThreadGroupsEnabled(thread.environmentId) ||
+              !operableEnvironments.has(thread.environmentId),
+          )
+        ) {
+          return null;
+        }
+        reparent = { targetParentId, changes };
+      }
+      if (!orderChanged && reparent === undefined) return null;
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
       const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
+      const thread = members[0] ?? outline.members[0];
+      if (!thread) return null;
+      if (!orderChanged || nestIntoGroup !== undefined) {
+        return {
+          target,
+          thread,
+          source: outline.section,
+          group: undefined,
+          reparent,
+          plan: { kind: "none" } as const,
+        };
+      }
       const assignments = planSidebarGroupMove({
         members: members.map(threadShellKey),
         target,
         keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,
       });
-      const thread = members[0];
-      if (!assignments || !thread) return null;
+      if (!assignments) {
+        if (reparent === undefined) return null;
+        return {
+          target,
+          thread,
+          source: outline.section,
+          group: undefined,
+          reparent,
+          plan: { kind: "none" } as const,
+        };
+      }
       return {
         target,
         thread,
         source: outline.section,
         group: undefined,
+        reparent,
         plan: pinned
           ? ({ kind: "reorder-pinned", order, assignments } as const)
           : ({
@@ -2933,7 +3022,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return null;
     }
-    return { target, thread, source, group, plan };
+    return { target, thread, source, group, reparent: undefined, plan };
   };
   const dndCollisionDetection =
     draggedKey === undefined
@@ -2941,14 +3030,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : createSidebarCollisionDetection((id) => planDrop(draggedKey, id) !== null, {
           items: sidebarListItems,
           activationY: dragActivationY ?? null,
+          canNestIntoGroup: (targetGroupId) => {
+            const targetOutline = groupOutlinesByGroup.get(targetGroupId);
+            return (
+              targetOutline !== undefined &&
+              planDrop(draggedKey, targetOutline.id, targetGroupId) !== null
+            );
+          },
         });
   const handleThreadDragEnd = (event: DragEndEvent) => {
     if (projectFolders !== null) return;
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
-    const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
+    const nestIntoGroup = readCollisionNestGroup(event.collisions);
+    const planned =
+      overId === undefined
+        ? null
+        : planDrop(String(event.active.id), String(overId), nestIntoGroup);
     if (planned === null) return;
-    const { plan, target, thread: activeThread, group } = planned;
+    const { plan, target, thread: activeThread, group, reparent } = planned;
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
@@ -2963,10 +3063,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : [];
     if (
       !checkThreadOperations(
-        [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
-          return thread ? [thread] : [];
-        }),
+        [
+          ...[activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
+            const thread = threadByKey.get(key);
+            return thread ? [thread] : [];
+          }),
+          ...(reparent?.changes.map(({ thread }) => thread) ?? []),
+        ],
         undefined,
         messages,
       )
@@ -2997,7 +3100,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
       ...(group ? { group } : {}),
     };
-    setOptimisticDrop(drop);
+    if (plan.kind !== "none" || group !== undefined) {
+      setOptimisticDrop(drop);
+    }
     void (async () => {
       const run = async (
         operation: Promise<AtomCommandResult<unknown, unknown>>,
@@ -3096,6 +3201,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             },
           }),
           gt`Failed to update the thread group`,
+        );
+      }
+      if (reparent) {
+        if (reparent.targetParentId !== null) {
+          const targetOutline = groupOutlinesByGroup.get(reparent.targetParentId);
+          expandGroup(targetOutline?.section ?? target.section, reparent.targetParentId);
+        }
+        await Promise.all(
+          reparent.changes.map(({ thread, group: nextGroup }) =>
+            run(
+              setThreadGroup({
+                environmentId: thread.environmentId,
+                input: {
+                  threadId: thread.id,
+                  group: nextGroup,
+                  expectedGroup: thread.group ?? null,
+                },
+              }),
+              gt`Failed to move the thread group`,
+            ),
+          ),
         );
       }
     })();
@@ -4220,13 +4346,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               collisionDetection={dndCollisionDetection}
               modifiers={dndModifiers}
               onDragStart={handleThreadDragStart}
+              onDragMove={handleThreadDragOver}
               onDragOver={handleThreadDragOver}
               onDragEnd={handleThreadDragEnd}
             >
               <SidebarSortableContext
                 items={sidebarListItems}
                 dragging={dragState !== null}
-                enabled={!isContextDrag}
+                enabled={!isContextDrag && dragState?.nestTargetGroupId === null}
                 settledOrder={draggedSettledOrder}
                 settledExpanded={settledShelfExpanded}
                 settledVisibleCount={settledVisibleCount}
@@ -4544,6 +4671,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               draggedOutline !== undefined &&
                               outline.ancestorGroupIds.includes(draggedOutline.group.id)
                             }
+                            isNestDropTarget={dragState?.nestTargetGroupId === outline.group.id}
                             ancestorContinuationRails={rails.continuation}
                             ancestorActiveRails={rails.active}
                             draggable={

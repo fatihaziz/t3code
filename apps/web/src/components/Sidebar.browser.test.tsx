@@ -47,7 +47,11 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -2305,5 +2309,148 @@ describe("sidebar nested thread groups", () => {
       'li[data-group-id="lvl-6"]',
     )!;
     expect(deepHeadingLi.style.paddingInlineStart).toBe(cappedHeadingLi.style.paddingInlineStart);
+  });
+
+  it("nests a dragged group heading onto another group heading via drag and drop", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const proj = project("t3code");
+    const emergencyGroup = { id: "emergency-money", name: "Fatih Emergency Money" };
+    const funnelGroup = { id: "funneling", name: "Funneling" };
+    const parentThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("parent-thread"),
+      title: "Emergency budget",
+      group: emergencyGroup,
+      activeOrderKey: "a0",
+    });
+    const funnelThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("lead-thread"),
+      title: "LEAD",
+      group: funnelGroup,
+      activeOrderKey: "a1",
+    });
+
+    const commandCalls: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly input: Record<string, unknown>;
+    }> = [];
+    vi.mocked(useOrchestrationCommand).mockImplementation(
+      () =>
+        (async (arg: {
+          readonly environmentId: EnvironmentId;
+          readonly input: Record<string, unknown>;
+        }) => {
+          commandCalls.push(arg);
+          return AsyncResult.success(undefined);
+        }) as never,
+    );
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([parentThread, funnelThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const parentHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="emergency-money"]',
+    )!;
+    const funnelHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="funneling"]',
+    )!;
+    await expect.element(page.elementLocator(parentHeading)).toBeVisible();
+    await expect.element(page.elementLocator(funnelHeading)).toBeVisible();
+
+    const startRect = funnelHeading.getBoundingClientRect();
+    const targetRect = parentHeading.getBoundingClientRect();
+    const pointer = (type: string, x: number, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: x,
+        clientY: y,
+      });
+
+    const startX = startRect.left + startRect.width / 2;
+    const startY = startRect.top + startRect.height / 2;
+    const targetY = targetRect.top + targetRect.height / 2;
+
+    await act(() => {
+      funnelHeading.dispatchEvent(pointer("pointerdown", startX, startY, 1));
+      // Move past dnd-kit activation distance first so DndContext activates the drag.
+      document.dispatchEvent(pointer("pointermove", startX, startY - 10, 1));
+    });
+    await act(() => {
+      document.dispatchEvent(pointer("pointermove", startX, targetY, 1));
+    });
+
+    await expect
+      .element(page.elementLocator(parentHeading))
+      .toHaveAttribute("data-nest-drop-target", "true");
+    expect(parentHeading.textContent).toContain("Nest");
+
+    await act(() => {
+      document.dispatchEvent(pointer("pointerup", startX, targetY, 0));
+    });
+
+    await expect
+      .poll(() =>
+        commandCalls.find(
+          (call) =>
+            call.input.threadId === funnelThread.id &&
+            typeof call.input.group === "object" &&
+            call.input.group !== null,
+        ),
+      )
+      .toEqual({
+        environmentId: proj.environmentId,
+        input: {
+          threadId: funnelThread.id,
+          group: {
+            id: "funneling",
+            name: "Funneling",
+            parents: [{ id: "emergency-money", name: "Fatih Emergency Money" }],
+          },
+          expectedGroup: funnelGroup,
+        },
+      });
   });
 });
