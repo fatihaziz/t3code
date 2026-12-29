@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Unbundled Node loads the extension as text in dev and tests.
 import * as NodeFS from "node:fs";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -105,6 +106,7 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 export const piMcpConfig = {
   URL_ENV: T3_MCP_URL_ENV,
   TOKEN_ENV: T3_MCP_BEARER_ENV,
+  TOOL_EXPOSURE_HEADER: MCP_TOOL_EXPOSURE_HEADER,
   RUNTIME_MODE_ENV: T3_PI_RUNTIME_MODE_ENV,
   EXTENSION_PATH_ENV: T3_PI_MCP_EXTENSION_PATH_ENV,
   BROWSER_TOOLS_ENV: T3_MCP_BROWSER_TOOLS_ENV,

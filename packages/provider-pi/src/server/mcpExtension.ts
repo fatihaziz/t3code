@@ -250,7 +250,7 @@ function isMcpToolError(result: unknown): boolean {
   );
 }
 
-function createMcpClient(endpoint: string, token: string) {
+function createMcpClient(endpoint: string, token: string, toolExposure?: "deferred-proxy") {
   let nextId = 1;
   let sessionId: string | undefined;
 
@@ -264,6 +264,7 @@ function createMcpClient(endpoint: string, token: string) {
       // header; initialize itself does not require it.
       "mcp-protocol-version": PROTOCOL,
     };
+    if (toolExposure !== undefined) next[piMcpConfig.TOOL_EXPOSURE_HEADER] = toolExposure;
     if (sessionId !== undefined) next["mcp-session-id"] = sessionId;
     return next;
   };
@@ -660,7 +661,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   const endpoint = env(piMcpConfig.URL_ENV);
   const token = env(piMcpConfig.TOKEN_ENV);
+  const noMcp = Array.isArray(process.argv) && process.argv.includes("--no-mcp");
   if (endpoint === undefined || token === undefined) {
+    if (noMcp) return;
     pi.on("session_start", async (_event, ctx) => {
       ctx.ui.notify(
         "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
@@ -673,7 +676,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Tool exposure arrived with registerMcpServer in Pi 0.99. Keep the HTTP
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
-  const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
+  const directTools = new Set([
+    "orchestrator_capabilities",
+    "delegate_task",
+    "task_status",
+    "workflow_phase",
+  ]);
   const ALIAS_PREFIX = "mcp__t3_code__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
@@ -688,7 +696,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     (isDeferred(name) || active.includes("mcp__t3-code__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
-  const client = createMcpClient(endpoint, token);
+  // Legacy Pi builds (<0.99, without registerMcpServer) cannot defer tool schemas
+  // client-side; request server-side deferred-proxy so only core T3 tools + tool_search/tool_call
+  // enter the prompt instead of the full ~70 KB catalog.
+  const client = createMcpClient(endpoint, token, supportsExposure ? undefined : "deferred-proxy");
   let started: Promise<void> | undefined;
 
   const registerTools = () => {
@@ -701,7 +712,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = `${prefix}${name}`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        if (tool.annotations?.readOnlyHint === true || name === "workflow_phase")
+          readOnlyMcpTools.add(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
         const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({

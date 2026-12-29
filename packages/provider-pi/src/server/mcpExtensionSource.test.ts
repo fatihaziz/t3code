@@ -1140,4 +1140,21 @@ describe("Pi skill references", () => {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }
   });
+
+  it("requests deferred-proxy MCP tool exposure on legacy Pi and stays quiet under --no-mcp", async () => {
+    const legacy = await loadMcpBridge({ modern: false });
+    assert.isAbove(legacy.transports.length, 0);
+    for (const transport of legacy.transports) {
+      assert.equal(transport.toolExposure, "deferred-proxy");
+    }
+
+    const modern = await loadMcpBridge({ modern: true });
+    assert.isAbove(modern.transports.length, 0);
+    for (const transport of modern.transports) {
+      assert.isUndefined(transport.toolExposure);
+    }
+
+    const noMcpHandlers = await loadHooks([], ["pi", "--no-mcp"]);
+    assert.isUndefined(noMcpHandlers.get("session_start"));
+  });
 });

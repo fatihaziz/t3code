@@ -86,6 +86,7 @@ export async function loadMcpBridge(
   const transports: Array<{
     readonly url: string;
     readonly authorization: string;
+    readonly toolExposure: string | undefined;
     readonly signal: AbortSignal | undefined;
   }> = [];
   const servers: Array<{ readonly name: string; readonly config: Record<string, unknown> }> = [];
@@ -130,6 +131,7 @@ export async function loadMcpBridge(
       transports.push({
         url,
         authorization: transport.headers.authorization!,
+        toolExposure: transport.headers["t3-tool-exposure"],
         signal: transport.signal,
       });
       const request = JSON.parse(transport.body) as {

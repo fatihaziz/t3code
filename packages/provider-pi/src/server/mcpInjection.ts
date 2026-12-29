@@ -269,13 +269,14 @@ export function buildPiRpcLaunch(input: {
   readonly env: NodeJS.ProcessEnv;
 } {
   const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
-  const hasT3Mcp = hasT3Extension && input.mcpSession !== undefined;
   const extensionSafeArgs =
     input.disableExtensions === true
       ? withoutExplicitExtensions(input.launchArgs)
       : input.launchArgs;
   const launchArgs =
     input.disableTools === true ? withoutToolSelectionArgs(extensionSafeArgs) : extensionSafeArgs;
+  const hasT3Mcp =
+    hasT3Extension && input.mcpSession !== undefined && !launchArgs.includes("--no-mcp");
   const args = [
     "--mode",
     "rpc",
