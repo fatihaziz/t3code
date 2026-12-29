@@ -11412,6 +11412,8 @@
   "ec7b0cdfbad3781b": "最近搜索",
   "864ca44018ff0359": "清除搜索记录",
   "fb3e47fd490abb12": "清除会话搜索",
+  "ddfd4f17133ccb0b": "Expand all groups",
+  "5dfd863132be98bb": "Collapse all groups",
   "dc86c8aff6df73a3": ["在当前项目中新建会话：Shift+点击（", ["shortcut"], "）"],
   "632c589328065f7f": "在当前项目中新建会话：Shift+单击",
   "0470729a34dd357e": ["这台机器内存不足，此智能体占用了 ", ["usage"], "。停止它可以帮助其余智能体。"],

@@ -1654,9 +1654,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupOutlines,
     groupOutlinesByGroup,
     threadAncestorOutlines,
+    hasVisibleExpandedGroup,
     toggleGroup,
     expandGroup,
     setGroupsCollapsed,
+    setAllGroupsCollapsed,
     orderedThreadKeys,
   } = useSidebarOutlines({
     sections: [
@@ -4136,6 +4138,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
+              }
+              groupCollapseToggle={
+                groupOutlines.size > 0
+                  ? {
+                      allCollapsed: !hasVisibleExpandedGroup,
+                      disabled: isSearchingThreads,
+                      onToggle: () => setAllGroupsCollapsed(hasVisibleExpandedGroup),
+                    }
+                  : undefined
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0 || (restricted && scopeGroups.length === 0)}

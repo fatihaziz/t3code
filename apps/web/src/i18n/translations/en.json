@@ -11403,6 +11403,8 @@
   "ec7b0cdfbad3781b": "Recent searches",
   "864ca44018ff0359": "Clear search history",
   "fb3e47fd490abb12": "Clear thread search",
+  "ddfd4f17133ccb0b": "Expand all groups",
+  "5dfd863132be98bb": "Collapse all groups",
   "dc86c8aff6df73a3": ["New thread in current project: Shift+click (", ["shortcut"], ")"],
   "632c589328065f7f": "New thread in current project: Shift+click",
   "0470729a34dd357e": ["Using ", ["usage"], " while this machine is low on memory. Stopping it helps the rest."],

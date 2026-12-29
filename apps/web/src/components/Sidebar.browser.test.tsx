@@ -2577,4 +2577,110 @@ describe("sidebar nested thread groups", () => {
     await expect.poll(() => headingBtn("desk")?.getAttribute("aria-expanded")).toBe("true");
     await expect.poll(() => headingBtn("engine")?.getAttribute("aria-expanded")).toBe("true");
   });
+
+  it("collapses and expands all sidebar groups from the header toggle button", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const proj = project("t3code");
+    const subA = { id: "sub-a", name: "Sub A", parents: [{ id: "grp-a", name: "Group A" }] };
+    const groupB = { id: "grp-b", name: "Group B" };
+
+    const tSubA = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("t-sub-a"),
+      title: "Nested Task Alpha",
+      activeOrderKey: "a",
+      group: subA,
+    });
+    const tB = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("t-b"),
+      title: "Top Task Beta",
+      activeOrderKey: "b",
+      group: groupB,
+    });
+
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([tSubA, tB]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const toggleAllBtn = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-testid="sidebar-toggle-all-groups"]',
+      );
+    const headingBtn = (groupId: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `li:not([aria-hidden="true"]) > button[data-sidebar-row="group:active:${groupId}"]`,
+      );
+
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Collapse all groups");
+    await expect.element(screen.getByText("Nested Task Alpha")).toBeVisible();
+    await expect.element(screen.getByText("Top Task Beta")).toBeVisible();
+
+    // Collapse all groups (including nested subgroups) in one click.
+    await act(async () => {
+      toggleAllBtn()!.click();
+    });
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Expand all groups");
+    await expect.poll(() => headingBtn("grp-a")?.getAttribute("aria-expanded")).toBe("false");
+    await expect.poll(() => headingBtn("grp-b")?.getAttribute("aria-expanded")).toBe("false");
+    await expect.element(screen.getByText("Nested Task Alpha")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Top Task Beta")).not.toBeInTheDocument();
+
+    // Expand all groups (including nested subgroups) back out in one click.
+    await act(async () => {
+      toggleAllBtn()!.click();
+    });
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Collapse all groups");
+    await expect.poll(() => headingBtn("grp-a")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("sub-a")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("grp-b")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(screen.getByText("Nested Task Alpha")).toBeVisible();
+    await expect.element(screen.getByText("Top Task Beta")).toBeVisible();
+
+    // Manually collapsing both top-level groups also flips the header button to Expand all groups
+    // even though sub-a itself was not individually toggled.
+    await act(async () => {
+      headingBtn("grp-a")!.click();
+      headingBtn("grp-b")!.click();
+    });
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Expand all groups");
+  });
 });

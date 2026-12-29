@@ -367,6 +367,37 @@ export function useSidebarOutlines(input: {
     input.settledThreads,
     input.loadedThreads,
   );
+  const hasVisibleExpandedGroup = [...groupOutlines.values()].some(
+    (outline) => !outline.hiddenByAncestor && !outline.collapsed,
+  );
+  const setAllGroupsCollapsed = (collapsed: boolean) => {
+    if (groupOutlines.size === 0) return;
+    const toAdd = new Set<string>();
+    const toRemove = new Set<string>();
+    for (const outline of groupOutlines.values()) {
+      const key = collapseKey(outline.section, outline.group.id);
+      if (collapsed !== startsCollapsed(outline.section)) {
+        toAdd.add(key);
+      } else {
+        toRemove.add(key);
+      }
+    }
+    setStored((ids) => {
+      let next = ids;
+      if (toRemove.size > 0) {
+        const filtered = ids.filter((id) => !toRemove.has(id));
+        if (filtered.length !== ids.length) next = filtered;
+      }
+      if (toAdd.size > 0) {
+        const existing = new Set(next);
+        const missing = [...toAdd].filter((key) => !existing.has(key));
+        if (missing.length > 0) {
+          next = [...next, ...missing].slice(-MAX_COLLAPSED_GROUPS);
+        }
+      }
+      return next;
+    });
+  };
   return {
     /** By thread key (direct group outline). */
     outlines,
@@ -376,9 +407,11 @@ export function useSidebarOutlines(input: {
     groupOutlinesByGroup,
     /** By thread key: `[...ancestorOutlines, directOutline]` in root -> leaf order. */
     threadAncestorOutlines,
+    hasVisibleExpandedGroup,
     toggleGroup,
     expandGroup,
     setGroupsCollapsed,
+    setAllGroupsCollapsed,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter((key) => {
       if (key === routeKey) return true;
