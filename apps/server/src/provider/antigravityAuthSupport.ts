@@ -184,14 +184,31 @@ export class AntigravityHelperResourceError extends Schema.TaggedError<Antigravi
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
+const TRANSIENT_AUTH_TRANSPORT_RE =
+  /\b(?:dial tcp|no such host|network is unreachable|unreachable network|wsasend(?:to)?|wsarecv|i\/o timeout|context deadline exceeded|timed out|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|connection reset|connection refused|unexpected EOF|tls:|x509:|502|503|504)\b/iu;
+
+function acpRequestErrorDetailsText(error: AcpErrors.AcpRequestError): string {
+  const data = error.data;
+  const details =
+    typeof data === "object" &&
+    data !== null &&
+    typeof (data as Record<string, unknown>).details === "string"
+      ? ((data as Record<string, unknown>).details as string)
+      : "";
+  return `${error.errorMessage} ${details}`;
+}
 
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
-  return (
-    (isAcpRequestError(error) &&
-      (error.code === -32000 ||
-        (error.code === -32603 && error.errorMessage.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX)))) ||
-    (isAcpTransportError(error) && error.detail === ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE)
-  );
+  if (isAcpRequestError(error)) {
+    if (TRANSIENT_AUTH_TRANSPORT_RE.test(acpRequestErrorDetailsText(error))) {
+      return false;
+    }
+    return (
+      error.code === -32000 ||
+      (error.code === -32603 && error.errorMessage.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX))
+    );
+  }
+  return isAcpTransportError(error) && error.detail === ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE;
 }
 
 export interface AntigravityInstanceDirectories {

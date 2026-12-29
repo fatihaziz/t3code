@@ -67,6 +67,18 @@ const NON_RETRYABLE_PROVIDER_CODES = new Set([
 const NON_RETRYABLE_PROVIDER_MESSAGE =
   /\b(?:The agent did not accept the model|Sign in with ChatGPT|The provider needs you to sign in|no space left on device|database or disk is full|SQLITE_FULL|SQLITE_IOERR|invalid_encrypted_content|subscription_sharing_unsupported_capability|BINVALID_ARGUMENT|access_denied)\b|\b(?:HTTP|status)["']?\s*[:=]?\s*(?:400|401|403|404|422)\b|\bunexpected status (?:400|401|403|404|422)\b/iu;
 
+const TRANSIENT_AUTH_TRANSPORT_MESSAGE =
+  /\b(?:dial tcp|no such host|network is unreachable|unreachable network|wsasend(?:to)?|wsarecv|i\/o timeout|context deadline exceeded|timed out|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|connection reset|connection refused|unexpected EOF|tls:|x509:|502|503|504)\b/iu;
+
+const SIGN_IN_REQUIRED_GUIDANCE =
+  "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.";
+
+function isTransientAcpAuthTransportError(record: Record<string, unknown>): boolean {
+  const errorMessage = stringField(record, "errorMessage") ?? "";
+  const details = stringField(record.data, "details") ?? "";
+  return TRANSIENT_AUTH_TRANSPORT_MESSAGE.test(`${errorMessage} ${details}`);
+}
+
 function isPermanentProviderCause(cause: unknown): {
   readonly permanent: boolean;
   readonly authRequired: boolean;
@@ -96,7 +108,9 @@ function isPermanentProviderCause(cause: unknown): {
         case "WorktreeSetupScriptFailedError":
           return { permanent: true, authRequired: false };
         case "AcpRequestError":
-          if (record.code === -32000) return { permanent: true, authRequired: true };
+          if (record.code === -32000 && !isTransientAcpAuthTransportError(record)) {
+            return { permanent: true, authRequired: true };
+          }
           if (record.code === -32002) return { permanent: true, authRequired: false };
           break;
         case "AcpProcessExitedError":
@@ -228,6 +242,7 @@ function curatedCauseMessages(cause: unknown): {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
+  let requiresSignIn = false;
   const categoryMessage = () => {
     if (category === undefined) return undefined;
     return reason
@@ -372,12 +387,22 @@ function curatedCauseMessages(cause: unknown): {
               };
             }
           }
-          if (request.code !== -32000) break;
+          if (request.code !== -32000 || isTransientAcpAuthTransportError(request)) break;
           return {
-            known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+            known: SIGN_IN_REQUIRED_GUIDANCE,
             category: categoryMessage(),
           };
+        }
+        case "AcpTransportError": {
+          const detail = stringField(cause, "detail");
+          if (detail !== undefined && detail.endsWith("timed out waiting for RPC response")) {
+            return {
+              known:
+                "The provider timed out while opening the session. Check your connection and retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          break;
         }
         case "ContextHandoffDeliveryUncertainError":
           return {
@@ -400,13 +425,22 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof tag === "string" && Object.hasOwn(PROVIDER_FAILURE_CATEGORIES, tag)) {
         category = PROVIDER_FAILURE_CATEGORIES[tag];
         reason = undefined;
+        if (
+          tag === "ProviderAdapterOpenSessionError" &&
+          (cause as Record<string, unknown>).requiresSignIn === true
+        ) {
+          requiresSignIn = true;
+        }
       }
       cause = (cause as Record<string, unknown>).cause;
     } catch {
       break;
     }
   }
-  return { known: undefined, category: categoryMessage() };
+  return {
+    known: requiresSignIn ? SIGN_IN_REQUIRED_GUIDANCE : undefined,
+    category: categoryMessage(),
+  };
 }
 
 // Only the structured status; stderr and the spawner cause can carry provider output.
@@ -429,7 +463,7 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
 
 function stringField(
   value: unknown,
-  key: "message" | "errorMessage" | "code" | "details" | "resetAt",
+  key: "message" | "errorMessage" | "code" | "detail" | "details" | "resetAt",
 ): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {

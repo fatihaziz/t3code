@@ -401,4 +401,42 @@ it("marks permanent causes, codes, and 4xx/storage messages as non-retryable whi
     }).retryable,
     false,
   );
+  // Transient network/timeout errors during ACP authenticate stay retryable and show actionable text.
+  const offlineAuth = makeProviderFailure({
+    cause: {
+      _tag: "ProviderAdapterOpenSessionError",
+      cause: {
+        _tag: "AcpRequestError",
+        code: -32000,
+        errorMessage: "dial tcp: lookup oauth2.googleapis.com: no such host",
+      },
+    },
+  });
+  assert.notEqual(offlineAuth.class, "permission_error");
+  assert.notEqual(offlineAuth.retryable, false);
+
+  const authTimeout = makeProviderFailure({
+    cause: {
+      _tag: "ProviderAdapterOpenSessionError",
+      cause: {
+        _tag: "AcpTransportError",
+        detail: "authenticate timed out waiting for RPC response",
+      },
+    },
+  });
+  assert.include(authTimeout.message, "timed out while opening the session");
+  assert.notEqual(authTimeout.retryable, false);
+
+  const openRequiresSignIn = makeProviderFailure({
+    cause: {
+      _tag: "ProviderAdapterOpenSessionError",
+      requiresSignIn: true,
+      cause: {
+        _tag: "AcpRequestError",
+        code: -32603,
+        errorMessage: "No browser is available here",
+      },
+    },
+  });
+  assert.include(openRequiresSignIn.message, "The provider needs you to sign in");
 });

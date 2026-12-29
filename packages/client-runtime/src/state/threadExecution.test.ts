@@ -172,7 +172,12 @@ describe("thread execution presentation", () => {
       ],
     } as unknown as typeof v2Projection;
     expect(deriveResumableRunId(expired, deriveThreadRuntime(expired))).toBe(failed.id);
-    for (const failureClass of ["provider_error", "transport_error", "unknown"] as const) {
+    for (const failureClass of [
+      "provider_error",
+      "transport_error",
+      "permission_error",
+      "unknown",
+    ] as const) {
       const retryable = {
         ...projection,
         turnItems: [{ ...item, failure: { ...item.failure, class: failureClass, code: "other" } }],

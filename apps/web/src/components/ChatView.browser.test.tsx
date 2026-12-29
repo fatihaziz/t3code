@@ -2448,6 +2448,66 @@ it("retries a usage-limit failure on a newly selected provider", async () => {
   );
 });
 
+it("offers Retry on a Provider session failed to open permission_error run", async () => {
+  const { thread, runId } = failedUsageLimitThread();
+  const failedRun = thread.runs![0]!;
+  const lastItem = thread.items.at(-1);
+  if (lastItem?.type !== "error") throw new Error("Expected error item");
+  const openErrorItem = {
+    ...lastItem,
+    title: "Provider session failed to open",
+    failure: {
+      class: "permission_error" as const,
+      message: "Failed to open antigravity provider session provider-session:test.",
+      code: null,
+      retryable: false,
+    },
+  };
+  const openFailedThread: FakeThread = {
+    ...thread,
+    runs: [{ ...failedRun, startedAt: null }],
+    items: [...thread.items.slice(0, -1), openErrorItem],
+  };
+  using _environment = installFakeEnvironment([openFailedThread], {
+    acceptCommands: true,
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+    },
+    providers: [CODEX_PROVIDER, makeAntigravityModelsProvider()],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${openFailedThread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(page.getByText("Provider session failed to open")).toBeVisible();
+  const bannerRetry = page.getByRole("alert").getByRole("button", { name: "Retry", exact: true });
+  const inlineRetry = page
+    .getByLabelText("Activity")
+    .getByRole("button", { name: "Retry", exact: true });
+  await expect.element(bannerRetry).toBeVisible();
+  await expect.element(inlineRetry).toBeVisible();
+  await inlineRetry.click();
+
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() =>
+    expect(sends()).toEqual([
+      expect.objectContaining({
+        threadId: openFailedThread.id,
+        manualContinuationOfRunId: runId,
+        dispatchMode: { type: "start_immediately" },
+      }),
+    ]),
+  );
+});
+
 it.each([
   { action: "Accept" as const, formal: false },
   { action: "Accept as Orchestrator" as const, formal: true },

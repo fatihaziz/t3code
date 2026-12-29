@@ -255,6 +255,23 @@ describe("Antigravity sign-in errors", () => {
         }),
       ),
     ).toBe(true);
+    expect(
+      isAntigravitySignInRequiredError(
+        new AcpErrors.AcpRequestError({
+          code: -32000,
+          method: "authenticate",
+          errorMessage:
+            "Post https://oauth2.googleapis.com/token: dial tcp: network is unreachable",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isAntigravitySignInRequiredError(
+        AcpErrors.AcpRequestError.internalError(
+          "No browser is available here: wsasendto: A socket operation was attempted to an unreachable network.",
+        ),
+      ),
+    ).toBe(false);
   });
 });
 

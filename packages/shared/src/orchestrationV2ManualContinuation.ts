@@ -108,6 +108,7 @@ export function supportsManualFailureRetry(
     (failure.class === "usage_limit" ||
       failure.class === "provider_error" ||
       failure.class === "transport_error" ||
+      failure.class === "permission_error" ||
       failure.class === "unknown")
   );
 }
@@ -146,7 +147,7 @@ const OUTAGE_OR_RATE_LIMIT_CODES = new Set([
 ]);
 
 const OUTAGE_OR_RATE_LIMIT_MESSAGE_RE =
-  /\b(?:ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|error sending request|idle timeout|timed out|TLS|SSL|certificate|Could not renew|SQLITE_BUSY|sent nothing for \d+ minutes?|429|502|503|504|529|Too Many Requests|Service Unavailable|Bad Gateway|Gateway Timeout)\b/iu;
+  /\b(?:ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|error sending request|idle timeout|timed out|TLS|SSL|certificate|Could not renew|SQLITE_BUSY|sent nothing for \d+ minutes?|Failed to open \S+ provider session|The provider session could not be opened|429|502|503|504|529|Too Many Requests|Service Unavailable|Bad Gateway|Gateway Timeout)\b/iu;
 
 /**
  * True for transient outages (DNS, offline/timeouts, 429/5xx, silence timeouts, SQLITE_BUSY,

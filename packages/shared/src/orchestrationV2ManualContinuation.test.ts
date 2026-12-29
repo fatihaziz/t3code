@@ -16,6 +16,7 @@ import {
   rootContinuationRun,
   supportsAutomaticFailureRetry,
   supportsAutomaticLeadFailureRetry,
+  supportsManualFailureRetry,
   unsentContinuationSource,
   unsentManualContinuationSource,
 } from "./orchestrationV2ManualContinuation.ts";
@@ -289,6 +290,22 @@ describe("continuation chain and Swarm Lead retry helpers", () => {
         class: "provider_error",
         message: "Internal error: Provider request failed",
         code: "-32603",
+        retryable: null,
+      }),
+    ).toBe(true);
+    expect(
+      supportsManualFailureRetry({
+        class: "permission_error",
+        message: "Failed to open antigravity provider session provider-session:1.",
+        code: null,
+        retryable: false,
+      }),
+    ).toBe(true);
+    expect(
+      isOutageOrRateLimitFailure({
+        class: "provider_error",
+        message: "Failed to open antigravity provider session provider-session:1.",
+        code: null,
         retryable: null,
       }),
     ).toBe(true);
