@@ -143,7 +143,7 @@ export interface HeadingSummary {
 }
 
 /** Aggregates live workload counts and the highest-urgency row status across a group's members. */
-function resolveHeadingSummary(
+export function resolveHeadingSummary(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
 ): HeadingSummary {
@@ -601,49 +601,57 @@ export function SidebarThreadGroup(props: {
   const countPills: Array<{
     readonly key: string;
     readonly label: string;
-    readonly className: string;
+    readonly dotClassName: string;
+    readonly pillClassName: string;
   }> = [];
   if (isMissionCard) {
     if (counts.attention > 0) {
       countPills.push({
         key: "attention",
         label: gt`${{ count: counts.attention }} needs you`,
-        className: "text-warning-foreground",
+        dotClassName: "bg-warning",
+        pillClassName: "bg-warning/18 text-warning-foreground ring-1 ring-inset ring-warning/35",
       });
     }
     if (counts.failed > 0) {
       countPills.push({
         key: "failed",
         label: gt`${{ count: counts.failed }} failed`,
-        className: "text-destructive-foreground",
+        dotClassName: "bg-destructive",
+        pillClassName:
+          "bg-destructive/18 text-destructive-foreground ring-1 ring-inset ring-destructive/35",
       });
     }
     if (counts.limited > 0) {
       countPills.push({
         key: "limited",
         label: gt`${{ count: counts.limited }} limited`,
-        className: "text-warning-foreground",
+        dotClassName: "bg-warning",
+        pillClassName: "bg-warning/15 text-warning-foreground ring-1 ring-inset ring-warning/30",
       });
     }
     if (counts.working > 0) {
       countPills.push({
         key: "working",
         label: gt`${{ count: counts.working }} working`,
-        className: "text-info-foreground",
+        dotClassName: "bg-info",
+        pillClassName: "bg-info/18 text-info-foreground ring-1 ring-inset ring-info/35",
       });
     }
     if (counts.subagents > 0) {
       countPills.push({
         key: "subagents",
         label: counts.subagents === 1 ? gt`1 agent` : gt`${{ count: counts.subagents }} agents`,
-        className: "text-info-foreground",
+        dotClassName: "bg-info/80",
+        pillClassName: "bg-info/12 text-info-foreground ring-1 ring-inset ring-info/25",
       });
     }
     if (counts.unreadDone > 0) {
       countPills.push({
         key: "unread",
         label: gt`${{ count: counts.unreadDone }} unread`,
-        className: "text-success-foreground",
+        dotClassName: "bg-success",
+        pillClassName: "bg-success/18 text-success-foreground ring-1 ring-inset ring-success/35",
       });
     }
   }
@@ -845,6 +853,34 @@ export function SidebarThreadGroup(props: {
               {props.burnPie ? (
                 <BurnPie {...props.burnPie} size={props.burnPie.size ?? 14} />
               ) : null}
+              {counts.attention > 0 || counts.failed > 0 || counts.working > 0 ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "flex shrink-0 items-center gap-1 text-3xs font-semibold tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+                    menuOpen && "not-any-pointer-coarse:opacity-0",
+                  )}
+                >
+                  {counts.attention > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-warning/20 px-1.5 py-px text-warning-foreground ring-1 ring-inset ring-warning/40">
+                      <span className="size-1.5 rounded-full bg-warning" />
+                      {counts.attention}
+                    </span>
+                  ) : null}
+                  {counts.failed > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-destructive/20 px-1.5 py-px text-destructive-foreground ring-1 ring-inset ring-destructive/40">
+                      <span className="size-1.5 rounded-full bg-destructive" />
+                      {counts.failed}
+                    </span>
+                  ) : null}
+                  {counts.working > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-info/20 px-1.5 py-px text-info-foreground ring-1 ring-inset ring-info/40">
+                      <span className="size-1.5 rounded-full bg-info" />
+                      {counts.working}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
               {sharedWake ? (
                 <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
                   <ClockIcon className="size-3" />
@@ -867,24 +903,24 @@ export function SidebarThreadGroup(props: {
             </span>
             <span
               data-testid="sidebar-group-mission-counts"
-              className="flex min-w-0 items-center gap-1 overflow-hidden ps-4.5 text-2xs font-normal whitespace-nowrap text-secondary-label tabular-nums"
+              className="flex min-w-0 flex-wrap items-center gap-1 ps-4.5 pt-0.5 text-2xs font-normal text-secondary-label tabular-nums"
             >
-              {countPills.map((pill, index) => (
-                <span key={pill.key} className="flex shrink-0 items-center gap-1">
-                  {index > 0 ? (
-                    <span aria-hidden className="opacity-45">
-                      ·
-                    </span>
-                  ) : null}
-                  <span className={pill.className}>{pill.label}</span>
+              {countPills.map((pill) => (
+                <span
+                  key={pill.key}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-medium leading-tight",
+                    pill.pillClassName,
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn("size-1.5 shrink-0 rounded-full", pill.dotClassName)}
+                  />
+                  <span>{pill.label}</span>
                 </span>
               ))}
-              {countPills.length > 0 ? (
-                <span aria-hidden className="shrink-0 opacity-45">
-                  ·
-                </span>
-              ) : null}
-              <span className="shrink-0 truncate">
+              <span className="shrink-0 truncate text-secondary-label/80">
                 {counts.total === 1
                   ? gt`${{ count: totalLabel }} thread`
                   : gt`${{ count: totalLabel }} threads`}

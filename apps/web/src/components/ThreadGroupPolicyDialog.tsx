@@ -383,24 +383,27 @@ export function ThreadGroupPolicyDialog({
 
         <DialogPanel>
           <div className="space-y-5">
-            {/* 2B Full Override toggle */}
+            {/* 2B Inherit / Full Override toggle (inherit ON by default) */}
             <div className="flex items-start justify-between gap-4 rounded-lg border border-border/70 bg-muted/25 p-3">
               <div className="space-y-0.5">
-                <Label htmlFor="group-policy-override">
-                  {mode === "override"
-                    ? gt`Full override (ignore parent rules)`
-                    : gt`Inherit parent rules`}
-                </Label>
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="group-policy-inherit">{gt`Inherit parent rules`}</Label>
+                  {mode === "override" ? (
+                    <Badge variant="warning" size="sm">
+                      {gt`Override`}
+                    </Badge>
+                  ) : null}
+                </div>
                 <p className="text-xs text-muted-foreground">
-                  {mode === "override"
-                    ? gt`Ancestor rules, effort ceilings, and defaults do not apply to this group.`
-                    : gt`Closer group rules win per model while keeping ancestor restrictions.`}
+                  {mode === "inherit"
+                    ? gt`Inherits parent model rules, effort ceiling, and defaults. Closer rules win per model.`
+                    : gt`Full override active: ancestor rules, effort ceilings, and defaults do not apply to this group.`}
                 </p>
               </div>
               <Switch
-                id="group-policy-override"
-                checked={mode === "override"}
-                onCheckedChange={(checked) => setMode(checked ? "override" : "inherit")}
+                id="group-policy-inherit"
+                checked={mode === "inherit"}
+                onCheckedChange={(checked) => setMode(checked ? "inherit" : "override")}
               />
             </div>
 
@@ -436,8 +439,13 @@ export function ThreadGroupPolicyDialog({
                     settingLabel={gt`Group default model`}
                     {...(defaultModelSelection
                       ? {}
-                      : { triggerLabel: gt`No default model (keep current)` })}
-                    triggerClassName="max-w-full flex-1"
+                      : {
+                          triggerLabel:
+                            mode === "inherit" && effectivePolicy.defaultModelSelection
+                              ? gt`Inherit parent (${{ model: effectivePolicy.defaultModelSelection.model }})`
+                              : gt`Inherit from parent / global default`,
+                        })}
+                    triggerClassName="max-w-none w-full flex-1 justify-between rounded-md border border-border/80 bg-background/60 px-2.5 text-sm hover:bg-accent/40"
                     getModelPolicyBadge={getModelPolicyBadge}
                     onCycleModelPolicy={handleCycleModelPolicy}
                     onInstanceModelChange={(instanceId, model) =>

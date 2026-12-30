@@ -198,7 +198,6 @@ import {
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import {
-  buildBurnPieTooltip,
   type CatchResetGroupRef,
   CatchResetHud,
   useCatchResetSummary,
@@ -305,6 +304,7 @@ import { ThreadGroupPolicyDialog } from "./ThreadGroupPolicyDialog";
 import {
   outlineGroupId,
   outlineSection,
+  resolveHeadingSummary,
   SidebarThreadGroup,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
@@ -1716,6 +1716,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   }
   const catchResetGroups = [...catchResetGroupMap.values()];
+  const sidebarWorkloadCounts =
+    groupOutlines.size > 0
+      ? resolveHeadingSummary([...pinnedThreads, ...activeThreads], {}).counts
+      : null;
   const resolveGroupPolicyBadge = (groupId: string): "auto" | "policy" | null => {
     for (const config of serverConfigMap.values()) {
       const policy = config.settings.threadGroupPolicies?.[groupId];
@@ -4234,6 +4238,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               catchResetSettings={catchResetSettings}
               snapshot={catchResetSnapshot}
             />
+            {sidebarWorkloadCounts &&
+            (sidebarWorkloadCounts.attention > 0 ||
+              sidebarWorkloadCounts.working > 0 ||
+              sidebarWorkloadCounts.failed > 0 ||
+              sidebarWorkloadCounts.limited > 0 ||
+              sidebarWorkloadCounts.subagents > 0) ? (
+              <div
+                data-testid="sidebar-workload-summary"
+                className="mt-1 flex flex-wrap items-center gap-1 px-2 text-2xs font-medium tabular-nums"
+              >
+                {sidebarWorkloadCounts.attention > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/18 px-2 py-0.5 text-warning-foreground ring-1 ring-inset ring-warning/35">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                    {gt`${{ count: sidebarWorkloadCounts.attention }} needs you`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.working > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-info/18 px-2 py-0.5 text-info-foreground ring-1 ring-inset ring-info/35">
+                    <span aria-hidden className="size-1.5 rounded-full bg-info" />
+                    {gt`${{ count: sidebarWorkloadCounts.working }} working`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.failed > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive/18 px-2 py-0.5 text-destructive-foreground ring-1 ring-inset ring-destructive/35">
+                    <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
+                    {gt`${{ count: sidebarWorkloadCounts.failed }} failed`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.limited > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning-foreground ring-1 ring-inset ring-warning/30">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                    {gt`${{ count: sidebarWorkloadCounts.limited }} limited`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.subagents > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-info/12 px-2 py-0.5 text-info-foreground ring-1 ring-inset ring-info/25">
+                    {sidebarWorkloadCounts.subagents === 1
+                      ? gt`1 agent`
+                      : gt`${{ count: sidebarWorkloadCounts.subagents }} agents`}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
@@ -4735,18 +4782,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             outline={outline}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
                             policyBadge={resolveGroupPolicyBadge(outline.group.id)}
-                            burnPie={
-                              outline.depth === 0 && catchResetSnapshot.binding
-                                ? {
-                                    remainingPct: catchResetSnapshot.binding.budget.remainingPct,
-                                    predictedRemainAtResetPct:
-                                      catchResetSnapshot.binding.budget.predictedRemainAtResetPct,
-                                    floorPct: catchResetSnapshot.binding.budget.floorPct,
-                                    size: 14,
-                                    title: buildBurnPieTooltip(catchResetSnapshot.binding),
-                                  }
-                                : undefined
-                            }
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
