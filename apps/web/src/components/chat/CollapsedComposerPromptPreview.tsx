@@ -9,6 +9,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
   ImageIcon,
+  LayersIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
   MonitorIcon,
@@ -43,6 +44,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "preview-annotation": () => <MousePointerClickIcon />,
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
+  "thread-group": () => <LayersIcon />,
   environment: () => <MonitorIcon />,
 };
 
@@ -110,7 +112,7 @@ function renderSegments(
         return entry ? (
           <ContextChipShell
             key={key}
-            kind={entry.kind}
+            kind={entry.kind === "thread-group" ? "thread" : entry.kind}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={
               entry.kind === "file" && voiceMessageDuration(entry.record) !== null
