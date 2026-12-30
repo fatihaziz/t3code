@@ -30,6 +30,7 @@ import {
   SwarmTeam,
   ElementContextDetails,
   ThreadContextRecord,
+  ThreadGroupContextRecord,
   EnvironmentContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -118,6 +119,7 @@ import {
   reviewCommentContextReference,
   terminalContextReference,
   threadContextReference,
+  threadGroupContextReference,
   environmentContextReference,
 } from "./lib/composerContextRecords";
 import { create } from "zustand";
@@ -140,6 +142,7 @@ const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
+const isThreadGroupContextRecord = Schema.is(ThreadGroupContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
@@ -431,11 +434,13 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   previewAnnotations: Schema.optionalKey(Schema.Array(PreviewAnnotationPayloadSchema)),
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
+  threadGroupContexts: Schema.optionalKey(Schema.Array(ThreadGroupContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
+  routingMode: Schema.optionalKey(Schema.Literals(["auto", "manual"])),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -558,6 +563,7 @@ export interface ComposerThreadDraftState {
   previewAnnotations: PreviewAnnotationPayload[];
   reviewComments: ReviewCommentContext[];
   threadContexts: ThreadContextRecord[];
+  threadGroupContexts: ThreadGroupContextRecord[];
   environmentContexts: EnvironmentContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
@@ -565,6 +571,7 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  routingMode?: "auto" | "manual";
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -590,6 +597,7 @@ export function composerDraftHasMessageContent(
     draft.previewAnnotations.length > 0 ||
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
+    draft.threadGroupContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
     draft.replyTo !== null
   );
@@ -788,6 +796,10 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     runtimeMode: RuntimeMode | null | undefined,
   ) => void;
+  setRoutingMode: (
+    threadRef: ComposerThreadTarget,
+    routingMode: "auto" | "manual" | null | undefined,
+  ) => void;
   setInteractionMode: (
     threadRef: ComposerThreadTarget,
     interactionMode: ProviderInteractionMode | null | undefined,
@@ -884,6 +896,16 @@ interface ComposerDraftStoreState {
   setThreadContexts: (
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<ThreadContextRecord>,
+  ) => void;
+  /** Mentions thread groups (and nested subgroups) as context. */
+  addThreadGroupContexts: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<ThreadGroupContextRecord>,
+    options?: ComposerContextAddOptions,
+  ) => void;
+  setThreadGroupContexts: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<ThreadGroupContextRecord>,
   ) => void;
   /** Mentions machines as context; already-mentioned machines are skipped. */
   addEnvironmentContexts: (
@@ -1016,6 +1038,7 @@ const EMPTY_TERMINAL_CONTEXTS: TerminalContextDraft[] = [];
 const EMPTY_PREVIEW_ANNOTATIONS: PreviewAnnotationPayload[] = [];
 const EMPTY_REVIEW_COMMENTS: ReviewCommentContext[] = [];
 const EMPTY_THREAD_CONTEXTS: ThreadContextRecord[] = [];
+const EMPTY_THREAD_GROUP_CONTEXTS: ThreadGroupContextRecord[] = [];
 const EMPTY_ENVIRONMENT_CONTEXTS: EnvironmentContextRecord[] = [];
 Object.freeze(EMPTY_IMAGES);
 Object.freeze(EMPTY_FILES);
@@ -1024,6 +1047,7 @@ Object.freeze(EMPTY_PERSISTED_ATTACHMENTS);
 Object.freeze(EMPTY_PREVIEW_ANNOTATIONS);
 Object.freeze(EMPTY_REVIEW_COMMENTS);
 Object.freeze(EMPTY_THREAD_CONTEXTS);
+Object.freeze(EMPTY_THREAD_GROUP_CONTEXTS);
 Object.freeze(EMPTY_ENVIRONMENT_CONTEXTS);
 const EMPTY_MODEL_SELECTION_BY_PROVIDER: Partial<Record<ProviderDriverKind, ModelSelection>> =
   Object.freeze({});
@@ -1043,6 +1067,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   previewAnnotations: EMPTY_PREVIEW_ANNOTATIONS,
   reviewComments: EMPTY_REVIEW_COMMENTS,
   threadContexts: EMPTY_THREAD_CONTEXTS,
+  threadGroupContexts: EMPTY_THREAD_GROUP_CONTEXTS,
   environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
@@ -1062,6 +1087,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     previewAnnotations: EMPTY_PREVIEW_ANNOTATIONS,
     reviewComments: EMPTY_REVIEW_COMMENTS,
     threadContexts: EMPTY_THREAD_CONTEXTS,
+    threadGroupContexts: EMPTY_THREAD_GROUP_CONTEXTS,
     environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
     replyTo: null,
     team: null,
@@ -1077,6 +1103,7 @@ function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
+  routingMode: _routingMode,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
@@ -1177,11 +1204,13 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.previewAnnotations.length === 0 &&
     draft.reviewComments.length === 0 &&
     draft.threadContexts.length === 0 &&
+    draft.threadGroupContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
     draft.replyTo === null &&
     draft.team == null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
+    draft.routingMode === undefined &&
     draft.runtimeMode === null &&
     draft.interactionMode === null
   );
@@ -2343,6 +2372,9 @@ function normalizePersistedDraftsByThreadId(
     const threadContexts = Array.isArray(draftCandidate.threadContexts)
       ? draftCandidate.threadContexts.filter(isThreadContextRecord)
       : [];
+    const threadGroupContexts = Array.isArray(draftCandidate.threadGroupContexts)
+      ? draftCandidate.threadGroupContexts.filter(isThreadGroupContextRecord)
+      : [];
     const environmentContexts = Array.isArray(draftCandidate.environmentContexts)
       ? draftCandidate.environmentContexts.filter(isEnvironmentContextRecord)
       : [];
@@ -2464,10 +2496,13 @@ function normalizePersistedDraftsByThreadId(
       previewAnnotations.length === 0 &&
       reviewComments.length === 0 &&
       threadContexts.length === 0 &&
+      threadGroupContexts.length === 0 &&
       environmentContexts.length === 0 &&
       replyTo === null &&
       team === null &&
       !hasModelData &&
+      draftCandidate.routingMode !== "auto" &&
+      draftCandidate.routingMode !== "manual" &&
       !runtimeMode &&
       !interactionMode
     ) {
@@ -2493,6 +2528,7 @@ function normalizePersistedDraftsByThreadId(
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
+      ...(threadGroupContexts.length > 0 ? { threadGroupContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
       ...(team ? { team: team as Types.DeepMutable<SwarmTeam> } : {}),
@@ -2502,6 +2538,9 @@ function normalizePersistedDraftsByThreadId(
             activeProvider,
             ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
+        : {}),
+      ...(draftCandidate.routingMode === "auto" || draftCandidate.routingMode === "manual"
+        ? { routingMode: draftCandidate.routingMode }
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
@@ -2520,6 +2559,7 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.previewAnnotations?.length ?? 0) > 0 ||
     (draft.reviewComments?.length ?? 0) > 0 ||
     (draft.threadContexts?.length ?? 0) > 0 ||
+    (draft.threadGroupContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
     draft.replyTo !== undefined ||
     draft.team !== undefined
@@ -2635,10 +2675,12 @@ export function partializeComposerDraftStoreState(
       draft.previewAnnotations.length === 0 &&
       draft.reviewComments.length === 0 &&
       draft.threadContexts.length === 0 &&
+      draft.threadGroupContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
       draft.replyTo === null &&
       draft.team == null &&
       !hasModelData &&
+      draft.routingMode === undefined &&
       draft.runtimeMode === null &&
       draft.interactionMode === null
     ) {
@@ -2693,9 +2735,17 @@ export function partializeComposerDraftStoreState(
       ...(draft.threadContexts.length > 0
         ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
         : {}),
+      ...(draft.threadGroupContexts.length > 0
+        ? {
+            threadGroupContexts: draft.threadGroupContexts.map(
+              (record) => ({ ...record }) as Types.DeepMutable<ThreadGroupContextRecord>,
+            ),
+          }
+        : {}),
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
         : {}),
+      ...(draft.routingMode !== undefined ? { routingMode: draft.routingMode } : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as Types.DeepMutable<ResponseContextRecord> }
         : {}),
@@ -2721,12 +2771,30 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, group, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
       // The turn is dispatched only after its uploads finish, so a reload restores an unsent draft.
       ...(state.sendingDraftsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
+      ...(group != null
+        ? {
+            group: {
+              id: group.id,
+              name: group.name,
+              ...(group.icon ? { icon: { ...group.icon } } : {}),
+              ...(group.parents
+                ? {
+                    parents: group.parents.map((parent) => ({
+                      id: parent.id,
+                      name: parent.name,
+                      ...(parent.icon ? { icon: { ...parent.icon } } : {}),
+                    })),
+                  }
+                : {}),
+            },
+          }
+        : {}),
     };
   }
   return {
@@ -2990,6 +3058,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
+      ...(persistedDraft.threadGroupContexts ?? []).map(threadGroupContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
       ...files.map(fileContextReference),
     ]),
@@ -3008,12 +3077,16 @@ function toHydratedThreadDraft(
       persistedDraft.previewAnnotations?.map((annotation) => ({ ...annotation })) ?? [],
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
+    threadGroupContexts: persistedDraft.threadGroupContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
     team: persistedDraft.team ?? null,
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+    ...(persistedDraft.routingMode !== undefined
+      ? { routingMode: persistedDraft.routingMode }
+      : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
   };
@@ -3810,6 +3883,25 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   }
                 : {}),
             };
+          });
+        },
+        setRoutingMode: (threadRef, routingMode) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) return;
+          const nextRoutingMode =
+            routingMode === "auto" || routingMode === "manual" ? routingMode : undefined;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (!existing && nextRoutingMode === undefined) return state;
+            const base = existing ?? createEmptyThreadDraft();
+            if (base.routingMode === nextRoutingMode) return state;
+            const nextDraft: ComposerThreadDraftState = { ...base };
+            if (nextRoutingMode === undefined) delete nextDraft.routingMode;
+            else nextDraft.routingMode = nextRoutingMode;
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
+            else nextDraftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
         setRuntimeMode: (threadRef, runtimeMode) => {
@@ -4670,6 +4762,73 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        addThreadGroupContexts: (threadRef, records, options) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const existingIds = new Set(
+            (get().draftsByThreadKey[threadKey]?.threadGroupContexts ?? []).map(
+              (record) => record.contextId,
+            ),
+          );
+          const incoming = records.filter((record) => {
+            if (existingIds.has(record.contextId)) return false;
+            existingIds.add(record.contextId);
+            return true;
+          });
+          if (incoming.length === 0) return;
+          const references = incoming.map(threadGroupContextReference);
+          const placedAtCaret =
+            options?.appendReference !== false &&
+            options?.insertAtCaret !== false &&
+            (contextInsertionHandlers.get(threadKey)?.(references) ?? false);
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const known = new Set(existing.threadGroupContexts.map((record) => record.contextId));
+            const accepted = incoming.filter((record) => !known.has(record.contextId));
+            if (accepted.length === 0) return state;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...existing,
+                  prompt:
+                    placedAtCaret || options?.appendReference === false
+                      ? existing.prompt
+                      : ensureInlineContextReferences(
+                          existing.prompt,
+                          accepted.map(threadGroupContextReference),
+                        ),
+                  threadGroupContexts: [...existing.threadGroupContexts, ...accepted],
+                },
+              },
+            };
+          });
+        },
+        setThreadGroupContexts: (threadRef, records) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const threadGroupContexts = records
+            .filter(isThreadGroupContextRecord)
+            .map((record) => ({ ...record }));
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const retainedIds = new Set(threadGroupContexts.map((record) => record.contextId));
+            let prompt = existing.prompt;
+            for (const previous of existing.threadGroupContexts) {
+              if (retainedIds.has(previous.contextId)) continue;
+              prompt = removeInlineContextReference(prompt, previous.contextId).prompt;
+            }
+            prompt = ensureInlineContextReferences(
+              prompt,
+              threadGroupContexts.map(threadGroupContextReference),
+            );
+            const nextDraft = { ...existing, prompt, threadGroupContexts };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
+            else nextDraftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
         addEnvironmentContexts: (threadRef, records, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
@@ -4900,6 +5059,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.terminalContexts.map(terminalContextReference),
                 ...current.reviewComments.map(reviewCommentContextReference),
                 ...current.threadContexts.map(threadContextReference),
+                ...current.threadGroupContexts.map(threadGroupContextReference),
                 ...current.environmentContexts.map(environmentContextReference),
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
               ]),

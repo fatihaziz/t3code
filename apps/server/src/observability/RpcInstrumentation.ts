@@ -299,6 +299,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetUsageQuotaHistory]: "server",
   [WS_METHODS.serverGetUsageOutputSpeed]: "server",
   [WS_METHODS.serverGetThreadSpend]: "server",
+  [WS_METHODS.serverGetGroupSpend]: "server",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",

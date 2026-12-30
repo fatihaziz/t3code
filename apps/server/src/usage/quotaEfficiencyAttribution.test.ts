@@ -45,6 +45,7 @@ import * as UsageService from "./UsageService.ts";
 import * as UsageQuotaHistoryService from "./UsageQuotaHistoryService.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import {
+  readGroupSpend,
   readThreadSpend,
   readUsageQuotaHistoryWithEfficiency,
 } from "./quotaEfficiencyAttribution.ts";
@@ -3508,6 +3509,183 @@ describe("readThreadSpend instanceOwnedOnly regression gate", () => {
         const session = result.windowEfficiencies?.find((w) => w.windowId === "session");
         assert.strictEqual(session?.tokenEfficiency.kind, "estimate");
         assert.strictEqual(session?.comparison?.kind, "comparison");
+      }),
+  );
+
+  it.effect(
+    "readGroupSpend reuses a single getHistory and queryTokenAttribution scan across multiple groups",
+    () =>
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe("2026-10-08T12:00:00.000Z");
+        const nowMs = DateTime.toEpochMillis(now);
+        const startIso = DateTime.formatIso(DateTime.subtract(now, { hours: 2 }));
+        const endIso = DateTime.formatIso(DateTime.subtract(now, { hours: 1 }));
+        const instanceId = ProviderInstanceId.make("codex-group-test");
+        const sessionsByThread = new Map<string, Array<Record<string, unknown>>>([
+          [
+            "thread-a",
+            [
+              {
+                threadId: "thread-a",
+                instanceId,
+                nativeId: "sess-a",
+                startedAt: startIso,
+                completedAt: null,
+              },
+            ],
+          ],
+          [
+            "thread-b",
+            [
+              {
+                threadId: "thread-b",
+                instanceId,
+                nativeId: "sess-b",
+                startedAt: startIso,
+                completedAt: null,
+              },
+            ],
+          ],
+        ]);
+        const fakeSql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+          const text = strings.join("?");
+          if (text.includes("json_each")) {
+            const ids = JSON.parse(String(values[0])) as string[];
+            return Effect.succeed(ids.flatMap((id) => sessionsByThread.get(id) ?? []));
+          }
+          const singleId = String(values[0]);
+          return Effect.succeed(sessionsByThread.get(singleId) ?? []);
+        }) as unknown as SqlClient.SqlClient;
+
+        let historyCalls = 0;
+        let attributionCalls = 0;
+        const provider = makeProvider({
+          instanceId: "codex-group-test",
+          driver: "codex",
+          checkedAt: endIso,
+          email: "group@example.com",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              windowDurationMins: 10_080,
+              usedPercent: 20,
+              resetsAt: DateTime.formatIso(DateTime.add(now, { days: 5 })),
+            },
+          ],
+        });
+
+        const deps = {
+          sql: fakeSql,
+          providerRegistry: { getProviders: Effect.succeed([provider]) },
+          usageLimitSources: { current: Effect.succeed([]) },
+          serverSettings: {
+            getSettings: Effect.succeed({
+              providerInstances: {
+                [instanceId]: { driver: "codex", usageAccess: "allowed", enabled: true },
+              },
+              usageLimitSources: {},
+              usagePriceOverrides: {},
+              usageModelAliases: {},
+            }),
+          } as unknown as Parameters<typeof readGroupSpend>[1]["serverSettings"],
+          usageQuotaHistory: {
+            getHistory: () =>
+              Effect.sync(() => {
+                historyCalls += 1;
+                return {
+                  trackingSince: startIso,
+                  scopes: [
+                    {
+                      scopeTargetKey: `provider:${instanceId}`,
+                      epochId: "epoch-1",
+                      driver: "codex",
+                      identityFingerprint: null,
+                    },
+                  ],
+                  cycles: [],
+                  comparisonUsage: [],
+                  snapshots: [
+                    {
+                      scopeTargetKey: `provider:${instanceId}`,
+                      accountScopeKey: "epoch-1",
+                      driver: "codex",
+                      windowId: "weekly",
+                      windowKind: "weekly",
+                      windowDurationMins: 10_080,
+                      cycleId: "cycle-1",
+                      observedAt: startIso,
+                      usedPercent: 10,
+                    },
+                    {
+                      scopeTargetKey: `provider:${instanceId}`,
+                      accountScopeKey: "epoch-1",
+                      driver: "codex",
+                      windowId: "weekly",
+                      windowKind: "weekly",
+                      windowDurationMins: 10_080,
+                      cycleId: "cycle-1",
+                      observedAt: endIso,
+                      usedPercent: 20,
+                    },
+                  ],
+                };
+              }),
+          } as unknown as Parameters<typeof readGroupSpend>[1]["usageQuotaHistory"],
+          usage: {
+            queryTokenAttribution: () =>
+              Effect.sync(() => {
+                attributionCalls += 1;
+                return {
+                  records: [
+                    {
+                      sessionId: "sess-a",
+                      provider: "codex" as const,
+                      timestampMs: nowMs - 90 * 60_000,
+                      model: "gpt-5",
+                      tokens: 100,
+                      instanceIds: [instanceId],
+                      sourceDir: "/tmp/codex-a",
+                    },
+                    {
+                      sessionId: "sess-b",
+                      provider: "codex" as const,
+                      timestampMs: nowMs - 90 * 60_000,
+                      model: "gpt-5",
+                      tokens: 300,
+                      instanceIds: [instanceId],
+                      sourceDir: "/tmp/codex-a",
+                    },
+                  ],
+                  sources: [],
+                  dirsByInstanceId: new Map([[instanceId, ["/tmp/codex-a"]]]),
+                };
+              }),
+          } as unknown as Parameters<typeof readGroupSpend>[1]["usage"],
+        };
+
+        yield* TestClock.setTime(nowMs);
+        const batch = yield* readGroupSpend(
+          {
+            groups: [
+              { groupId: "g1" as never, threadIds: ["thread-a" as never] },
+              { groupId: "g2" as never, threadIds: ["thread-b" as never] },
+              { groupId: "g-empty" as never, threadIds: [] },
+            ],
+            timeZone: "UTC",
+          },
+          deps,
+        );
+        assert.strictEqual(historyCalls, 1);
+        assert.strictEqual(attributionCalls, 1);
+        assert.strictEqual(batch.entries.length, 3);
+        const g1 = batch.entries.find((e) => e.groupId === "g1");
+        const g2 = batch.entries.find((e) => e.groupId === "g2");
+        const gEmpty = batch.entries.find((e) => e.groupId === "g-empty");
+        assert.strictEqual(g1?.spend.total.shares[0]?.percent, 2.5);
+        assert.strictEqual(g2?.spend.total.shares[0]?.percent, 7.5);
+        assert.strictEqual(gEmpty?.spend.total.shares.length, 0);
       }),
   );
 });

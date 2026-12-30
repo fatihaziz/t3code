@@ -51,7 +51,7 @@ const FACTOR: Record<UsageLimitsView["future"], number> = {
 const isScoped = ({ id }: LimitPoolWindow) => id.startsWith("seven_day_");
 
 /** The provider's limit of the wanted length, or the closest it has. */
-function mainWindow(pool: LimitPool, wanted: UsageLimitsView["window"]) {
+export function mainWindow(pool: LimitPool, wanted: UsageLimitsView["window"]) {
   const windows = displayLimitWindows(pool);
   const order =
     wanted === "session"
@@ -65,7 +65,7 @@ function mainWindow(pool: LimitPool, wanted: UsageLimitsView["window"]) {
   return undefined;
 }
 
-function forecastWindow(
+export function forecastWindow(
   { kind, members }: LimitPoolWindow,
   usage: readonly UsageSpan[],
   historyOf: ReturnType<typeof useLimitHistory>,

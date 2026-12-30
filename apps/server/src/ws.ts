@@ -262,6 +262,7 @@ import {
 } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import {
+  readGroupSpend,
   readThreadSpend,
   readUsageQuotaHistoryWithEfficiency,
 } from "./usage/quotaEfficiencyAttribution.ts";
@@ -4515,6 +4516,15 @@ const layerWsRpc = (
             readUsageOutputSpeed(input, { sql, serverSettings }),
           [WS_METHODS.serverGetThreadSpend]: (input) =>
             readThreadSpend(input, {
+              sql,
+              usageQuotaHistory,
+              usage,
+              providerRegistry,
+              usageLimitSources,
+              serverSettings,
+            }),
+          [WS_METHODS.serverGetGroupSpend]: (input) =>
+            readGroupSpend(input, {
               sql,
               usageQuotaHistory,
               usage,

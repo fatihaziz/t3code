@@ -26,8 +26,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
-import { ModelListRow } from "./ModelListRow";
+import { AlertTriangleIcon, ChevronRightIcon } from "lucide-react";
+import { ModelListRow, type ModelPolicyBadge } from "./ModelListRow";
 import type { PromptUltrathink } from "./TraitsPicker";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
@@ -67,7 +67,8 @@ import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Badge } from "../ui/badge";
 import {
   isProviderInstancePickerReady,
@@ -368,6 +369,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+  getModelPolicyBadge?: (instanceId: ProviderInstanceId, model: string) => ModelPolicyBadge | null;
+  onCycleModelPolicy?: (instanceId: ProviderInstanceId, model: string) => void;
   onInstanceModelChange: (
     instanceId: ProviderInstanceId,
     model: string,
@@ -394,12 +397,23 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelOptionsByInstance,
     instanceEntries,
     getModelDisabledReason,
+    getModelPolicyBadge,
+    onCycleModelPolicy,
     onInstanceModelChange,
     onToggleModel,
     onRequestClose,
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [pendingWarnSelection, setPendingWarnSelection] = useState<{
+    instanceId: ProviderInstanceId;
+    model: string;
+    displayName: string;
+    reason: string;
+    additive: boolean;
+    commit: boolean;
+    effort?: ProviderOptionSelection;
+  } | null>(null);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
@@ -540,6 +554,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     });
   };
 
+  const commitModelSelect = (
+    resolvedModel: string,
+    instanceId: ProviderInstanceId,
+    additive: boolean,
+    commit: boolean,
+    effort?: ProviderOptionSelection,
+  ) => {
+    if (additive && onToggleModel) {
+      onToggleModel(instanceId, resolvedModel);
+    } else {
+      if (effort) onInstanceModelChange(instanceId, resolvedModel, true, effort);
+      else onInstanceModelChange(instanceId, resolvedModel, commit);
+    }
+  };
+
   const handleModelSelect = (
     modelSlug: string,
     instanceId: ProviderInstanceId,
@@ -560,12 +589,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel || (effort && resolvedModel !== modelSlug)) return null;
-    if (additive && onToggleModel) {
-      onToggleModel(instanceId, resolvedModel);
-    } else {
-      if (effort) onInstanceModelChange(instanceId, resolvedModel, true, effort);
-      else onInstanceModelChange(instanceId, resolvedModel, commit);
+    if (!onCycleModelPolicy) {
+      const policyBadge = getModelPolicyBadge?.(instanceId, resolvedModel);
+      if (policyBadge?.state === "warn") {
+        const option = options.find((candidate) => candidate.slug === resolvedModel);
+        setPendingWarnSelection({
+          instanceId,
+          model: resolvedModel,
+          displayName: option ? option.name : resolvedModel,
+          reason: policyBadge.reason ?? gt`Soft-warned by group policy`,
+          additive,
+          commit,
+          ...(effort ? { effort } : {}),
+        });
+        return null;
+      }
     }
+    setPendingWarnSelection(null);
+    commitModelSelect(resolvedModel, instanceId, additive, commit, effort);
     return resolvedModel;
   };
 
@@ -1136,6 +1177,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (pendingWarnSelection) {
+                    setPendingWarnSelection(null);
+                    return;
+                  }
                   onRequestClose?.();
                   return;
                 }
@@ -1268,6 +1313,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const policyBadge = getModelPolicyBadge?.(model.instanceId, model.slug) ?? null;
                 const effort =
                   props.docked && !disabledReason && !model.isUnavailable
                     ? entryByInstanceId
@@ -1307,6 +1353,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     notice={model.notice}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
+                    policyBadge={policyBadge}
+                    onCycleModelPolicy={onCycleModelPolicy}
                     {...(effort &&
                     !(
                       effort.type === "select" &&
@@ -1339,6 +1387,54 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {pendingWarnSelection ? (
+              <div
+                role="alert"
+                data-model-policy-warn-bar="true"
+                className="flex shrink-0 items-center justify-between gap-2 border-t border-warning/35 bg-warning/10 px-3 py-1.5 text-xs text-foreground"
+              >
+                <SharedTooltipTrigger
+                  label={pendingWarnSelection.reason}
+                  render={<span className="flex min-w-0 items-center gap-1.5 truncate" />}
+                >
+                  <AlertTriangleIcon
+                    className="size-3.5 shrink-0 text-warning"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{gt`Soft-warned by group policy`}</span>
+                </SharedTooltipTrigger>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="warning-outline"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      const pending = pendingWarnSelection;
+                      setPendingWarnSelection(null);
+                      commitModelSelect(
+                        pending.model,
+                        pending.instanceId,
+                        pending.additive,
+                        pending.commit,
+                        pending.effort,
+                      );
+                    }}
+                  >
+                    {gt`Use anyway`}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setPendingWarnSelection(null)}
+                  >
+                    {gt`Cancel`}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>

@@ -5,6 +5,7 @@ import {
   IsoDateTime,
   NonBlankString,
   NonNegativeInt,
+  ThreadGroupId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -540,6 +541,29 @@ export const ThreadSpend = Schema.Struct({
   sevenDays: ThreadSpendPeriod,
 });
 export type ThreadSpend = typeof ThreadSpend.Type;
+
+export const GroupSpendGroupInput = Schema.Struct({
+  groupId: ThreadGroupId,
+  threadIds: Schema.Array(ThreadId),
+});
+export type GroupSpendGroupInput = typeof GroupSpendGroupInput.Type;
+
+export const GroupSpendInput = Schema.Struct({
+  groups: Schema.Array(GroupSpendGroupInput),
+  timeZone: TrimmedNonEmptyString,
+});
+export type GroupSpendInput = typeof GroupSpendInput.Type;
+
+export const GroupSpendEntry = Schema.Struct({
+  groupId: ThreadGroupId,
+  spend: ThreadSpend,
+});
+export type GroupSpendEntry = typeof GroupSpendEntry.Type;
+
+export const GroupSpendResult = Schema.Struct({
+  entries: Schema.Array(GroupSpendEntry),
+});
+export type GroupSpendResult = typeof GroupSpendResult.Type;
 
 export const UsageOutputSpeedInput = Schema.Struct({
   sinceTime: IsoDateTime,

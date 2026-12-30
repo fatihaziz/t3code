@@ -3,9 +3,10 @@ import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
-import { CircleAlertIcon, ListChecksIcon } from "lucide-react";
+import { CircleAlertIcon, ListChecksIcon, RouteIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import type { ModelPolicyBadge } from "./ModelListRow";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -88,6 +89,9 @@ export function ComposerControlsBar(props: {
   onReturnToComposer: () => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  getModelPolicyBadge?: (instanceId: ProviderInstanceId, model: string) => ModelPolicyBadge | null;
+  autoRoutingEnabled?: boolean;
+  onAutoRoutingToggle?: () => void;
 }) {
   const {
     environmentId,
@@ -263,6 +267,7 @@ export function ComposerControlsBar(props: {
       onOpenChange={onModelPickerOpenChange}
       onReturnToComposer={props.onReturnToComposer}
       getModelDisabledReason={getModelDisabledReason}
+      {...(props.getModelPolicyBadge ? { getModelPolicyBadge: props.getModelPolicyBadge } : {})}
       onOpenProviderSetup={onOpenProviderSetup}
       {...(onAddProvider ? { onAddProvider } : {})}
     />
@@ -285,6 +290,30 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {props.onAutoRoutingToggle ? (
+        <ComposerControl
+          type="button"
+          size={controlSize}
+          aria-pressed={props.autoRoutingEnabled === true}
+          aria-label={
+            props.autoRoutingEnabled
+              ? gt`Auto model routing is on. Click to pin manually.`
+              : gt`Auto model routing is off. Click to enable dynamic routing.`
+          }
+          data-composer-auto-routing-toggle="true"
+          disabled={providerCatalogPending || isSendBusy}
+          onClick={props.onAutoRoutingToggle}
+          className={cn(
+            "shrink-0 gap-1 whitespace-nowrap",
+            props.autoRoutingEnabled
+              ? "border border-primary/30 bg-primary/12 text-primary hover:bg-primary/18"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <RouteIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span data-composer-control-label>{gt`auto`}</span>
+        </ComposerControl>
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

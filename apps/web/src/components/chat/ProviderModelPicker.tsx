@@ -20,6 +20,7 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import type { ModelPolicyBadge } from "./ModelListRow";
 import type { PromptUltrathink } from "./TraitsPicker";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
@@ -130,6 +131,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+  getModelPolicyBadge?: (instanceId: ProviderInstanceId, model: string) => ModelPolicyBadge | null;
+  onCycleModelPolicy?: (instanceId: ProviderInstanceId, model: string) => void;
   onInstanceModelChange: (
     instanceId: ProviderInstanceId,
     model: string,
@@ -356,6 +359,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ? gt`Model picker is disabled`
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
+      {...(props.getModelPolicyBadge ? { getModelPolicyBadge: props.getModelPolicyBadge } : {})}
+      {...(props.onCycleModelPolicy ? { onCycleModelPolicy: props.onCycleModelPolicy } : {})}
       onInstanceModelChange={handleInstanceModelChange}
       {...(docked
         ? {

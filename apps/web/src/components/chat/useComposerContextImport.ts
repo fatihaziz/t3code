@@ -155,6 +155,9 @@ export function useComposerContextImport(input: {
     (store) => store.addPreviewAnnotation,
   );
   const addComposerDraftThreadContexts = useComposerDraftStore((store) => store.addThreadContexts);
+  const addComposerDraftThreadGroupContexts = useComposerDraftStore(
+    (store) => store.addThreadGroupContexts,
+  );
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
   );
@@ -539,6 +542,14 @@ export function useComposerContextImport(input: {
             appendReference: false,
           });
           rewritten.set(record.contextId, imported.contextId);
+          break;
+        }
+        case "thread-group": {
+          if (record.environmentId !== environmentId) break;
+          addComposerDraftThreadGroupContexts(composerDraftTarget, [record], {
+            appendReference: false,
+          });
+          rewritten.set(record.contextId, record.contextId);
           break;
         }
         case "environment": {

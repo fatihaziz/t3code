@@ -8,7 +8,10 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   linkOriginIsFenced,
+  normalizeThreadGroup,
+  threadGroupHasCycle,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
@@ -587,6 +590,14 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      if (input.group !== undefined && threadGroupHasCycle(input.group)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Thread group ancestry cannot contain cycles.",
+        });
+      }
+      const explicitGroup: ThreadGroup | undefined =
+        input.group === undefined ? undefined : normalizeThreadGroup(input.group);
       const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
@@ -601,6 +612,7 @@ const launchesThread = McpToolAccess.startsThreads(
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+        ...(explicitGroup === undefined ? {} : { group: explicitGroup }),
         workspaceStrategy: strategy ?? { type: "root" },
         // A blank message is no message: clients that fill every optional field send "".
         ...(!input.message?.trim() && attachments.length === 0
@@ -655,8 +667,8 @@ const launchesThread = McpToolAccess.startsThreads(
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
-      // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
+      // shows as resumed. Explicit `group` was already written atomically on thread.create.
+      if (caller !== undefined && !replaying && !result.resumed && explicitGroup === undefined)
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
@@ -708,6 +720,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         )
           return launched;
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
+        if (input.group !== undefined) {
+          yield* forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
+            threadId: launched.threadId,
+            action: "group",
+            group: normalizeThreadGroup(input.group),
+          });
+          return launched;
+        }
         yield* SpawnGroup.groupSpawnedThread(
           scope,
           threads,

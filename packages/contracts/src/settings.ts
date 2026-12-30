@@ -22,6 +22,7 @@ import {
   IsoDateTime,
   OmittedWhenNull,
   ProjectId,
+  ThreadGroupId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -87,6 +88,43 @@ import {
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
 const DEFAULT_TIMESTAMP_FORMAT: TimestampFormat = "locale";
+
+export const ThreadGroupModelPolicyState = Schema.Literals(["allow", "warn", "block"]);
+export type ThreadGroupModelPolicyState = typeof ThreadGroupModelPolicyState.Type;
+
+export const ThreadGroupEffortCeiling = Schema.Literals(["low", "medium", "high", "max"]);
+export type ThreadGroupEffortCeiling = typeof ThreadGroupEffortCeiling.Type;
+
+export const ThreadGroupPolicyMode = Schema.Literals(["inherit", "override"]);
+export type ThreadGroupPolicyMode = typeof ThreadGroupPolicyMode.Type;
+
+export const ThreadGroupPolicySchema = Schema.Struct({
+  mode: ThreadGroupPolicyMode.pipe(Schema.withDecodingDefault(Effect.succeed("inherit" as const))),
+  modelRules: Schema.Record(Schema.String, ThreadGroupModelPolicyState).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  effortCeiling: Schema.NullOr(ThreadGroupEffortCeiling).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  autoRoutingDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+});
+export type ThreadGroupPolicy = typeof ThreadGroupPolicySchema.Type;
+
+export const DEFAULT_USAGE_CATCH_RESET_WEEKDAYS: ReadonlyArray<number> = [1, 2, 3, 4, 5];
+
+export const UsageCatchResetSettingsSchema = Schema.Struct({
+  activeWeekdays: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).pipe(
+    Schema.withDecodingDefault(Effect.succeed([...DEFAULT_USAGE_CATCH_RESET_WEEKDAYS])),
+  ),
+  reservePercent: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(5)),
+  ),
+  timeZone: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+});
+export type UsageCatchResetSettings = typeof UsageCatchResetSettingsSchema.Type;
 
 export const DiffLayout = Schema.Literals(["stacked", "split"]);
 export type DiffLayout = typeof DiffLayout.Type;
@@ -1926,6 +1964,16 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Per-group model, effort, and auto-routing policies keyed by ThreadGroupId. */
+  threadGroupPolicies: Schema.Record(ThreadGroupId, ThreadGroupPolicySchema).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  /** Workday-weighted catch-reset quota pacing settings. */
+  usageCatchResetSettings: UsageCatchResetSettingsSchema.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed(Schema.decodeSync(UsageCatchResetSettingsSchema)({})),
+    ),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -1962,6 +2010,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "cloudSpeechCredentials",
   "observability",
   "sourceControlWritingStyle",
+  "usageCatchResetSettings",
 ]);
 
 const LEGACY_PROJECT_OVERRIDE_KEYS = [
@@ -2661,6 +2710,21 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName, server: McpServerProjectOverride }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  /** Merge per group id; `null` removes the group's stored policy. */
+  threadGroupPolicies: Schema.optionalKey(
+    Schema.Record(ThreadGroupId, Schema.NullOr(ThreadGroupPolicySchema)),
+  ),
+  usageCatchResetSettings: Schema.optionalKey(
+    Schema.Struct({
+      activeWeekdays: Schema.optionalKey(
+        Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
+      ),
+      reservePercent: Schema.optionalKey(
+        Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+      ),
+      timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

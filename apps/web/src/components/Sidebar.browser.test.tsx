@@ -2683,4 +2683,117 @@ describe("sidebar nested thread groups", () => {
     });
     await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Expand all groups");
   });
+
+  it("renders two-line Mission Card live counts on depth-0 groups and active/total on nested subgroups", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+    });
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const proj = project("t3code");
+    const rootGroup = { id: "mission-root", name: "Launch" };
+    const subGroup = {
+      id: "mission-sub",
+      name: "UI",
+      parents: [{ id: "mission-root", name: "Launch" }],
+    };
+    const workingThread: EnvironmentThreadShell = {
+      ...makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("mission-working"),
+        projectId: proj.id,
+        title: "Working task",
+        group: subGroup,
+        runningSubagentCount: 2,
+      }),
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-mission-working"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-01-01T00:05:00.000Z",
+      },
+    };
+    const inputThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("mission-input"),
+      projectId: proj.id,
+      title: "Input task",
+      group: rootGroup,
+      hasPendingUserInput: true,
+    });
+    const idleThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("mission-idle"),
+      projectId: proj.id,
+      title: "Idle task",
+      group: subGroup,
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([workingThread, inputThread, idleThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const rootHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="mission-root"]',
+    )!;
+    const subHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="mission-sub"]',
+    )!;
+
+    await expect
+      .poll(
+        () =>
+          rootHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent,
+      )
+      .toContain("1 needs you");
+    const countsText =
+      rootHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent ?? "";
+    expect(countsText).toContain("1 working");
+    expect(countsText).toContain("2 agents");
+    expect(countsText).toContain("3 threads");
+    expect(subHeading.textContent).toContain("1/2");
+
+    // Collapsing the Mission Card must keep live counts visible rather than hiding behind a spinner.
+    const rootBtn = rootHeading.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="group:active:mission-root"]',
+    )!;
+    await act(async () => {
+      rootBtn.click();
+    });
+    await expect.poll(() => rootBtn.getAttribute("aria-expanded")).toBe("false");
+    const collapsedCounts =
+      rootHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent ?? "";
+    expect(collapsedCounts).toContain("1 needs you");
+    expect(collapsedCounts).toContain("1 working");
+    expect(collapsedCounts).toContain("2 agents");
+    expect(collapsedCounts).toContain("3 threads");
+  });
 });

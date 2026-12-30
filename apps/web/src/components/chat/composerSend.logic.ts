@@ -1,5 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
+import type {
+  ThreadContextRecord,
+  ThreadGroupContextRecord,
+} from "@t3tools/contracts/composerContext";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -24,6 +27,7 @@ export function composerDraftContentChanged(
     before.previewAnnotations !== after.previewAnnotations ||
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
+    before.threadGroupContexts !== after.threadGroupContexts ||
     before.environmentContexts !== after.environmentContexts ||
     before.replyTo !== after.replyTo
   );
@@ -37,6 +41,16 @@ export function referencedThreadContexts(draft: {
   if (draft.threadContexts.length === 0) return [];
   const referenced = new Set(collectInlineContextIds(draft.prompt));
   return draft.threadContexts.filter((record) => referenced.has(record.contextId));
+}
+
+/** Attached thread groups the prompt still links to; replacing linked text leaves stale records. */
+export function referencedThreadGroupContexts(draft: {
+  readonly prompt: string;
+  readonly threadGroupContexts: ReadonlyArray<ThreadGroupContextRecord>;
+}): ReadonlyArray<ThreadGroupContextRecord> {
+  if (draft.threadGroupContexts.length === 0) return [];
+  const referenced = new Set(collectInlineContextIds(draft.prompt));
+  return draft.threadGroupContexts.filter((record) => referenced.has(record.contextId));
 }
 
 interface ThreadReaders {

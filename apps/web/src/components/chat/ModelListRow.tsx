@@ -3,7 +3,26 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { T, useGT } from "gt-react";
 import { memo, useState } from "react";
-import { CheckIcon, StarIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckIcon, StarIcon } from "lucide-react";
+
+export interface ModelPolicyBadge {
+  readonly state: "allow" | "warn" | "block";
+  readonly reason?: string;
+}
+
+const POLICY_BADGE_LABELS: Readonly<Record<ModelPolicyBadge["state"], string>> = {
+  allow: "Allow",
+  warn: "Warn",
+  block: "Block",
+};
+
+const POLICY_PILL_CLASSES: Readonly<Record<ModelPolicyBadge["state"], string>> = {
+  allow:
+    "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300",
+  warn: "border-warning/40 bg-warning/15 text-warning-foreground hover:bg-warning/25",
+  block:
+    "border-destructive/40 bg-destructive/15 text-destructive-foreground hover:bg-destructive/25",
+};
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
 import { Button } from "../ui/button";
@@ -99,6 +118,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   notice?: string | undefined;
   jumpLabel?: string | null;
   disabledReason?: string | null;
+  policyBadge?: ModelPolicyBadge | null;
+  onCycleModelPolicy?: ((instanceId: ProviderInstanceId, slug: string) => void) | undefined;
   quickEffort?: {
     descriptor: ProviderOptionDescriptor;
     onPick: (effort: ProviderOptionSelection) => void;
@@ -170,6 +191,21 @@ export const ModelListRow = memo(function ModelListRow(props: {
               <T context="badge on a model that cannot be selected">Unavailable</T>
             </Badge>
           ) : null}
+          {!props.onCycleModelPolicy && props.policyBadge?.state === "warn" ? (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  data-model-policy-badge="warn"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded border border-warning/40 bg-warning/15 px-1 py-px text-3xs font-semibold uppercase leading-none tracking-wide text-warning-foreground"
+                >
+                  <AlertTriangleIcon className="size-2.5 shrink-0" aria-hidden="true" />
+                  {gt({ context: "soft-warned model policy badge" })`Warn`}
+                </span>
+              }
+              label={props.policyBadge.reason ?? gt`Soft-warned by group policy`}
+              align="center"
+            />
+          ) : null}
         </div>
         {props.showSubProvider && props.subProvider ? (
           <div dir="auto" className="truncate text-xs leading-snug text-muted-foreground/70">
@@ -188,6 +224,39 @@ export const ModelListRow = memo(function ModelListRow(props: {
 
       {props.quickEffort ? <QuickEffort {...props.quickEffort} /> : null}
       <div className="flex shrink-0 items-center gap-1.5">
+        {props.onCycleModelPolicy ? (
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                tabIndex={-1}
+                data-model-policy-cycle={props.policyBadge?.state ?? "allow"}
+                aria-label={gt`Model policy: ${{ state: POLICY_BADGE_LABELS[props.policyBadge?.state ?? "allow"] }}. Click to cycle.`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onCycleModelPolicy?.(props.instanceId, props.slug);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") event.stopPropagation();
+                }}
+                className={cn(
+                  "pointer-events-auto inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium leading-none transition-colors",
+                  POLICY_PILL_CLASSES[props.policyBadge?.state ?? "allow"],
+                )}
+              >
+                {(props.policyBadge?.state ?? "allow") === "warn" ? (
+                  <AlertTriangleIcon className="size-2.5 shrink-0" aria-hidden="true" />
+                ) : null}
+                {POLICY_BADGE_LABELS[props.policyBadge?.state ?? "allow"]}
+              </button>
+            }
+            label={
+              props.policyBadge?.reason ?? gt`Click to cycle policy (Allow -> Soft Warn -> Block)`
+            }
+            align="center"
+          />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button

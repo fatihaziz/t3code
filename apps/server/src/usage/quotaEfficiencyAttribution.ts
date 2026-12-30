@@ -9,6 +9,9 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   UsageReadError,
+  type GroupSpendEntry,
+  type GroupSpendInput,
+  type GroupSpendResult,
   type QuotaModelWindowEfficiency,
   type QuotaTokenEfficiency,
   type QuotaTokenEfficiencyComparison,
@@ -683,38 +686,22 @@ function lowerBound(records: readonly QuotaTokenRecordInput[], time: number) {
   return lo;
 }
 
-export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadSpend")(function* (
-  input: ThreadSpendInput,
-  deps: QuotaEfficiencyAttributionDeps & { readonly sql: SqlClient.SqlClient },
-): Effect.fn.Return<ThreadSpend, UsageReadError> {
-  const nowMs = yield* Clock.currentTimeMillis;
-  // A child thread can outlive the delegation. Only include its work during this assignment.
-  const sessions = yield* deps.sql<SpendSession>`
-    SELECT p.provider_instance_id AS instanceId,
-           json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS nativeId,
-           t.created_at AS startedAt, NULL AS completedAt
-      FROM orchestration_v2_projection_threads t
-      JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = t.thread_id
-     WHERE t.thread_id = ${input.threadId}
-    UNION ALL
-    SELECT coalesce(p.provider_instance_id, s.provider_instance_id),
-           CASE WHEN s.started_at IS NOT NULL THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END,
-           coalesce(s.started_at, s.updated_at), s.completed_at
-      FROM orchestration_v2_projection_subagents s
-      LEFT JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = s.child_thread_id
-     WHERE s.thread_id = ${input.threadId}
-  `.pipe(
-    Effect.mapError(
-      (cause) =>
-        new UsageReadError({
-          reason: "scanFailed",
-          detail: "Thread usage could not be read.",
-          cause,
-        }),
-    ),
-  );
-  const empty = () => estimateThreadSpend(nowMs, input.timeZone, sessions, [], []);
-  if (!sessions.some((s) => s.nativeId)) return empty();
+const encodeThreadIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+const resolveSpendMetersAndAttribution = Effect.fn(
+  "quotaEfficiencyAttribution.resolveSpendMetersAndAttribution",
+)(function* (
+  sessions: readonly SpendSession[],
+  nowMs: number,
+  deps: QuotaEfficiencyAttributionDeps,
+): Effect.fn.Return<
+  {
+    readonly meters: readonly SpendMeter[];
+    readonly records: AttributionRecordsType;
+  } | null,
+  UsageReadError
+> {
+  if (!sessions.some((s) => s.nativeId)) return null;
   const [providers, limitSources, settings] = yield* Effect.all([
     deps.providerRegistry.getProviders,
     deps.usageLimitSources.current,
@@ -758,7 +745,7 @@ export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadS
       return [{ target, kind, owner, provider: owner.usageProvider }];
     },
   );
-  if (!candidates.length) return empty();
+  if (!candidates.length) return null;
   const started = sessions.reduce((min, s) => Math.min(min, Date.parse(s.startedAt)), nowMs);
   const history = yield* deps.usageQuotaHistory.getHistory({
     sinceTime: DateTime.formatIso(DateTime.makeUnsafe(started - 31 * 86_400_000)),
@@ -813,7 +800,7 @@ export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadS
         resolveSubscriptionMonthlyPriceUsd({ provider, plan: owner.plan })?.monthlyUsd ?? null,
     });
   }
-  if (!meters.length) return empty();
+  if (!meters.length) return null;
   const attribution = yield* deps.usage.queryTokenAttribution({
     minWindowStartMs: scanStart,
     maxWindowEndMs: nowMs + 1,
@@ -840,7 +827,118 @@ export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadS
     );
     return [{ ...meter, partial }];
   });
-  return estimateThreadSpend(nowMs, input.timeZone, sessions, eligible, attribution.records);
+  return { meters: eligible, records: attribution.records };
+});
+
+type AttributionRecordsType = Parameters<typeof estimateThreadSpend>[4];
+
+export const readThreadSpend = Effect.fn("quotaEfficiencyAttribution.readThreadSpend")(function* (
+  input: ThreadSpendInput,
+  deps: QuotaEfficiencyAttributionDeps & { readonly sql: SqlClient.SqlClient },
+): Effect.fn.Return<ThreadSpend, UsageReadError> {
+  const nowMs = yield* Clock.currentTimeMillis;
+  // A child thread can outlive the delegation. Only include its work during this assignment.
+  const sessions = yield* deps.sql<SpendSession>`
+    SELECT p.provider_instance_id AS instanceId,
+           json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS nativeId,
+           t.created_at AS startedAt, NULL AS completedAt
+      FROM orchestration_v2_projection_threads t
+      JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = t.thread_id
+     WHERE t.thread_id = ${input.threadId}
+    UNION ALL
+    SELECT coalesce(p.provider_instance_id, s.provider_instance_id),
+           CASE WHEN s.started_at IS NOT NULL THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END,
+           coalesce(s.started_at, s.updated_at), s.completed_at
+      FROM orchestration_v2_projection_subagents s
+      LEFT JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = s.child_thread_id
+     WHERE s.thread_id = ${input.threadId}
+  `.pipe(
+    Effect.mapError(
+      (cause) =>
+        new UsageReadError({
+          reason: "scanFailed",
+          detail: "Thread usage could not be read.",
+          cause,
+        }),
+    ),
+  );
+  const resolved = yield* resolveSpendMetersAndAttribution(sessions, nowMs, deps);
+  if (resolved === null) {
+    return estimateThreadSpend(nowMs, input.timeZone, sessions, [], []);
+  }
+  return estimateThreadSpend(nowMs, input.timeZone, sessions, resolved.meters, resolved.records);
+});
+
+/**
+ * Batched group spend attribution reusing a single `usageQuotaHistory.getHistory`
+ * and single `usage.queryTokenAttribution` scan across all requested groups.
+ */
+export const readGroupSpend = Effect.fn("quotaEfficiencyAttribution.readGroupSpend")(function* (
+  input: GroupSpendInput,
+  deps: QuotaEfficiencyAttributionDeps & { readonly sql: SqlClient.SqlClient },
+): Effect.fn.Return<GroupSpendResult, UsageReadError> {
+  if (input.groups.length === 0) return { entries: [] };
+  const nowMs = yield* Clock.currentTimeMillis;
+  const allThreadIds = [...new Set(input.groups.flatMap((group) => group.threadIds))];
+  if (allThreadIds.length === 0) {
+    return {
+      entries: input.groups.map((group): GroupSpendEntry => ({
+        groupId: group.groupId,
+        spend: estimateThreadSpend(nowMs, input.timeZone, [], [], []),
+      })),
+    };
+  }
+  const encodedIds = encodeThreadIds(allThreadIds);
+  const rows = yield* deps.sql<SpendSession & { readonly threadId: string }>`
+    SELECT t.thread_id AS threadId,
+           p.provider_instance_id AS instanceId,
+           json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS nativeId,
+           t.created_at AS startedAt, NULL AS completedAt
+      FROM orchestration_v2_projection_threads t
+      JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = t.thread_id
+     WHERE t.thread_id IN (SELECT value FROM json_each(${encodedIds}))
+    UNION ALL
+    SELECT s.thread_id AS threadId,
+           coalesce(p.provider_instance_id, s.provider_instance_id),
+           CASE WHEN s.started_at IS NOT NULL THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END,
+           coalesce(s.started_at, s.updated_at), s.completed_at
+      FROM orchestration_v2_projection_subagents s
+      LEFT JOIN orchestration_v2_projection_provider_threads p ON p.thread_id = s.child_thread_id
+     WHERE s.thread_id IN (SELECT value FROM json_each(${encodedIds}))
+  `.pipe(
+    Effect.mapError(
+      (cause) =>
+        new UsageReadError({
+          reason: "scanFailed",
+          detail: "Group usage could not be read.",
+          cause,
+        }),
+    ),
+  );
+  const sessionsByThread = new Map<string, SpendSession[]>();
+  for (const { threadId, ...session } of rows) {
+    const bucket = sessionsByThread.get(threadId) ?? [];
+    bucket.push(session);
+    sessionsByThread.set(threadId, bucket);
+  }
+  const resolved = yield* resolveSpendMetersAndAttribution(rows, nowMs, deps);
+  const meters = resolved?.meters ?? [];
+  const records = resolved?.records ?? [];
+  const entries = input.groups.map((group): GroupSpendEntry => {
+    const seenIds = new Set<string>();
+    const groupSessions: SpendSession[] = [];
+    for (const threadId of group.threadIds) {
+      if (seenIds.has(threadId)) continue;
+      seenIds.add(threadId);
+      const list = sessionsByThread.get(threadId);
+      if (list) groupSessions.push(...list);
+    }
+    return {
+      groupId: group.groupId,
+      spend: estimateThreadSpend(nowMs, input.timeZone, groupSessions, meters, records),
+    };
+  });
+  return { entries };
 });
 
 export const readUsageQuotaHistoryWithEfficiency = Effect.fn(

@@ -2142,6 +2142,14 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) =>
         Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
     }),
+    groupSpend: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:group-spend",
+      tag: WS_METHODS.serverGetGroupSpend,
+      staleTimeMs: 30_000,
+      idleTtlMs: 60_000,
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) => get(localDay) + get(quotaTrigger(environmentId))),
+    }),
     /** A finished year, so a saved answer is never read again. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",

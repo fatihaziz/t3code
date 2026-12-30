@@ -193,9 +193,16 @@ import {
   useDelegatedUnderParent,
   useProjects,
   useServerConfigEnvironmentIds,
+  useServerConfigs,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
+import {
+  buildBurnPieTooltip,
+  type CatchResetGroupRef,
+  CatchResetHud,
+  useCatchResetSummary,
+} from "../fork/usage/CatchResetHud";
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -294,6 +301,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
+import { ThreadGroupPolicyDialog } from "./ThreadGroupPolicyDialog";
 import {
   outlineGroupId,
   outlineSection,
@@ -1097,6 +1105,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const messages = useMessages();
   const profiles = useSidebarProfiles();
   const [editingProfile, setEditingProfile] = useState<SidebarProfile | "new" | null>(null);
+  const [editingGroupPolicy, setEditingGroupPolicy] = useState<{
+    group: ThreadGroup;
+    environmentId: EnvironmentId;
+  } | null>(null);
   const excludedEnvironmentIds = new Set(
     useUiStateStore((store) => store.sidebarExcludedEnvironmentIds),
   );
@@ -1674,6 +1686,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreads,
     loadedThreads: threads,
   });
+  const serverConfigMap = useServerConfigs();
+  const catchResetSettings =
+    primaryEnvironmentId !== null
+      ? serverConfigMap.get(primaryEnvironmentId)?.settings.usageCatchResetSettings
+      : undefined;
+  const catchResetSnapshot = useCatchResetSummary(catchResetSettings);
+  const catchResetGroupMap = new Map<string, CatchResetGroupRef>();
+  for (const outline of groupOutlines.values()) {
+    if (outline.depth !== 0) continue;
+    const existing = catchResetGroupMap.get(outline.group.id);
+    const memberIds = outline.members.map((member) => member.id);
+    if (!existing) {
+      catchResetGroupMap.set(outline.group.id, {
+        groupId: outline.group.id,
+        name: outline.group.name,
+        threadIds: memberIds,
+      });
+    } else {
+      const seen = new Set(existing.threadIds);
+      const merged = [...existing.threadIds];
+      for (const id of memberIds) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          merged.push(id);
+        }
+      }
+      catchResetGroupMap.set(outline.group.id, { ...existing, threadIds: merged });
+    }
+  }
+  const catchResetGroups = [...catchResetGroupMap.values()];
+  const resolveGroupPolicyBadge = (groupId: string): "auto" | "policy" | null => {
+    for (const config of serverConfigMap.values()) {
+      const policy = config.settings.threadGroupPolicies?.[groupId];
+      if (!policy) continue;
+      if (policy.autoRoutingDefault) return "auto";
+      if (
+        policy.mode === "override" ||
+        policy.effortCeiling !== null ||
+        policy.defaultModelSelection !== null ||
+        Object.keys(policy.modelRules).length > 0
+      ) {
+        return "policy";
+      }
+    }
+    return null;
+  };
   // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
   // the editor would take focus when the row returns.
   if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
@@ -4169,6 +4227,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            <CatchResetHud
+              environmentId={primaryEnvironmentId}
+              environmentIds={serverConfigs.size > 0 ? serverConfigs : null}
+              groups={catchResetGroups}
+              catchResetSettings={catchResetSettings}
+              snapshot={catchResetSnapshot}
+            />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
@@ -4669,6 +4734,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             key={outline.id}
                             outline={outline}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
+                            policyBadge={resolveGroupPolicyBadge(outline.group.id)}
+                            burnPie={
+                              outline.depth === 0 && catchResetSnapshot.binding
+                                ? {
+                                    remainingPct: catchResetSnapshot.binding.budget.remainingPct,
+                                    predictedRemainAtResetPct:
+                                      catchResetSnapshot.binding.budget.predictedRemainAtResetPct,
+                                    floorPct: catchResetSnapshot.binding.budget.floorPct,
+                                    size: 14,
+                                    title: buildBurnPieTooltip(catchResetSnapshot.binding),
+                                  }
+                                : undefined
+                            }
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
@@ -4760,6 +4838,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   group: outline.group,
                                   threads: members,
                                 });
+                            }}
+                            onEditPolicy={(group) => {
+                              const targetEnv =
+                                outline.members[0]?.environmentId ?? primaryEnvironmentId;
+                              if (targetEnv !== null) {
+                                setEditingGroupPolicy({ group, environmentId: targetEnv });
+                              }
                             }}
                           />,
                         );
@@ -5020,6 +5105,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           environments={environmentLabelById}
           onChange={changeProfile}
           onClose={() => setEditingProfile(null)}
+        />
+      )}
+      {editingGroupPolicy !== null && (
+        <ThreadGroupPolicyDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setEditingGroupPolicy(null);
+          }}
+          group={editingGroupPolicy.group}
+          environmentId={editingGroupPolicy.environmentId}
+          threads={threads}
         />
       )}
       <SidebarChromeFooter isElectron={isElectron} />

@@ -636,6 +636,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: draftAfterHold.previewAnnotations,
           reviewComments: draftAfterHold.reviewComments,
           threadContexts: draftAfterHold.threadContexts,
+          threadGroupContexts: draftAfterHold.threadGroupContexts,
           environmentContexts: draftAfterHold.environmentContexts,
         };
       }
@@ -719,6 +720,7 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length +
           sendCtx.reviewComments.length +
           sendCtx.threadContexts.length +
+          sendCtx.threadGroupContexts.length +
           sendCtx.environmentContexts.length,
       });
       // An answer's text and attachments live in the question's draft, apart from this one.
@@ -731,6 +733,7 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length > 0 ||
           sendCtx.reviewComments.length > 0 ||
           sendCtx.threadContexts.length > 0 ||
+          sendCtx.threadGroupContexts.length > 0 ||
           sendCtx.environmentContexts.length > 0)
       ) {
         toastManager.add(
@@ -903,6 +906,7 @@ export function useComposerSend(input: ComposerSendInput) {
       previewAnnotations: sendContextPreviewAnnotations,
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
+      threadGroupContexts: composerThreadGroupContexts,
       environmentContexts: composerEnvironmentContexts,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
@@ -1026,6 +1030,7 @@ export function useComposerSend(input: ComposerSendInput) {
         composerPreviewAnnotations.length +
         composerReviewComments.length +
         composerThreadContexts.length +
+        composerThreadGroupContexts.length +
         composerEnvironmentContexts.length,
     });
     const feedbackCommand =
@@ -1036,6 +1041,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
+      composerThreadGroupContexts.length === 0 &&
       composerEnvironmentContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
@@ -1098,6 +1104,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
+      composerThreadGroupContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
@@ -1159,6 +1166,7 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
     } = sendSnapshot;
+    const composerThreadGroupContextsSnapshot = [...composerThreadGroupContexts];
     // Expand only the outgoing text. A failed send restores the typed command and its chips.
     const commandToSend = localCommand && parseComposerTaskCommand(sendSnapshot.draftText);
     const messageTextForSend =
@@ -1304,6 +1312,7 @@ export function useComposerSend(input: ComposerSendInput) {
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
+        threadGroupContexts: composerThreadGroupContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({

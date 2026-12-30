@@ -147,6 +147,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetUsageQuotaHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetUsageOutputSpeed]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetThreadSpend]: AuthDiagnosticsReadScope,
+  [WS_METHODS.serverGetGroupSpend]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetWrappedHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,

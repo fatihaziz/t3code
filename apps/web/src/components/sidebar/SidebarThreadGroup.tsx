@@ -2,6 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   canonicalThreadGroupForest,
+  type CanonicalThreadGroup,
   threadGroupBreadcrumb,
   threadGroupPinnable,
   threadGroupPullRequestCount,
@@ -44,10 +45,12 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  SlidersHorizontalIcon,
   SquarePenIcon,
   Undo2Icon,
   UngroupIcon,
 } from "lucide-react";
+import { BurnPie, type BurnPieProps } from "../../fork/usage/BurnPie";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
@@ -118,14 +121,43 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
 };
 const UNREAD_DONE_RANK = 6;
 
-/** The status of the member whose row status is most urgent, or null when none has one. */
-function resolveHeadingStatus(
+export interface HeadingCounts {
+  readonly working: number;
+  readonly subagents: number;
+  readonly attention: number;
+  readonly failed: number;
+  readonly limited: number;
+  readonly unreadDone: number;
+  readonly total: number;
+  readonly active: number;
+}
+
+export interface HeadingSummary {
+  readonly urgent: {
+    readonly status: ThreadListStatus;
+    readonly unread: boolean;
+    readonly goal: boolean;
+    readonly rank: number;
+  } | null;
+  readonly counts: HeadingCounts;
+}
+
+/** Aggregates live workload counts and the highest-urgency row status across a group's members. */
+function resolveHeadingSummary(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
-) {
-  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
+): HeadingSummary {
+  let urgent: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
     null;
+  let working = 0;
+  let subagents = 0;
+  let attention = 0;
+  let failed = 0;
+  let limited = 0;
+  let unreadDone = 0;
+
   for (const thread of members) {
+    subagents += Math.max(0, thread.runningSubagentCount ?? 0);
     const lastVisitedAt = resolveThreadLastVisitedAt(
       thread.lastVisitedAt,
       localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
@@ -133,13 +165,59 @@ function resolveHeadingStatus(
     const row = { ...thread, lastVisitedAt };
     const status = resolveThreadListRowStatus(row);
     const unread = status === "ready" && hasUnseenCompletion(row);
+
+    if (
+      status === "input" ||
+      status === "approval" ||
+      status === "action" ||
+      status === "request"
+    ) {
+      attention += 1;
+    } else if (status === "preparing" || status === "working" || status === "waiting") {
+      working += 1;
+    } else if (status === "limited") {
+      limited += 1;
+    } else if (status === "failed") {
+      failed += 1;
+    } else if (unread) {
+      unreadDone += 1;
+    }
+
     const rank =
       status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
-    if (rank !== undefined && (best === null || rank < best.rank)) {
-      best = { status, unread, goal: thread.goal?.status === "active", rank };
+    if (rank !== undefined && (urgent === null || rank < urgent.rank)) {
+      urgent = { status, unread, goal: thread.goal?.status === "active", rank };
     }
   }
-  return best;
+
+  return {
+    urgent,
+    counts: {
+      working,
+      subagents,
+      attention,
+      failed,
+      limited,
+      unreadDone,
+      total: members.length,
+      active: working + attention + failed + limited,
+    },
+  };
+}
+
+function outlineToCanonicalGroup(outline: Outline): CanonicalThreadGroup {
+  const parents = outline.group.parents ?? [];
+  return {
+    group: outline.group,
+    id: outline.group.id,
+    name: outline.group.name,
+    icon: outline.group.icon,
+    parentId: outline.ancestorGroupIds.at(-1) ?? null,
+    parents,
+    depth: outline.depth,
+    childIds: outline.descendantGroupIds,
+    breadcrumb: threadGroupBreadcrumb(outline.group),
+  };
 }
 
 /** The group of a heading's row id. Undefined for a thread row. */
@@ -452,6 +530,9 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
   onNewSubgroup?: (() => void) | undefined;
+  onEditPolicy?: ((group: CanonicalThreadGroup) => void) | undefined;
+  burnPie?: BurnPieProps | undefined;
+  policyBadge?: "auto" | "policy" | null | undefined;
   tint: ProjectIconColor | undefined;
 }) {
   const gt = useGT();
@@ -510,15 +591,62 @@ export function SidebarThreadGroup(props: {
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
   const sharedWake = props.outline.sharedWakeAt;
-  const localLastVisitedAtById = useUiStateStore((state) =>
-    collapsed ? state.threadLastVisitedAtById : null,
-  );
-  const headingStatus = localLastVisitedAtById
-    ? resolveHeadingStatus(members, localLastVisitedAtById)
-    : null;
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const { urgent: headingStatus, counts } = resolveHeadingSummary(members, localLastVisitedAtById);
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
+  const totalLabel = `${counts.total}${props.outline.partial ? "+" : ""}`;
+  const isMissionCard = depth === 0;
+  const countPills: Array<{
+    readonly key: string;
+    readonly label: string;
+    readonly className: string;
+  }> = [];
+  if (isMissionCard) {
+    if (counts.attention > 0) {
+      countPills.push({
+        key: "attention",
+        label: gt`${{ count: counts.attention }} needs you`,
+        className: "text-warning-foreground",
+      });
+    }
+    if (counts.failed > 0) {
+      countPills.push({
+        key: "failed",
+        label: gt`${{ count: counts.failed }} failed`,
+        className: "text-destructive-foreground",
+      });
+    }
+    if (counts.limited > 0) {
+      countPills.push({
+        key: "limited",
+        label: gt`${{ count: counts.limited }} limited`,
+        className: "text-warning-foreground",
+      });
+    }
+    if (counts.working > 0) {
+      countPills.push({
+        key: "working",
+        label: gt`${{ count: counts.working }} working`,
+        className: "text-info-foreground",
+      });
+    }
+    if (counts.subagents > 0) {
+      countPills.push({
+        key: "subagents",
+        label: counts.subagents === 1 ? gt`1 agent` : gt`${{ count: counts.subagents }} agents`,
+        className: "text-info-foreground",
+      });
+    }
+    if (counts.unreadDone > 0) {
+      countPills.push({
+        key: "unread",
+        label: gt`${{ count: counts.unreadDone }} unread`,
+        className: "text-success-foreground",
+      });
+    }
+  }
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -558,13 +686,13 @@ export function SidebarThreadGroup(props: {
       data-nest-drop-target={props.isNestDropTarget ? "true" : undefined}
       // The gap above depth-0 headings is padding: the drag preview sums row heights and ignores margins.
       className={cn(
-        "group/thread-group relative flex shrink-0 list-none items-center",
-        depth === 0 ? "h-9 pt-1" : "h-8",
+        "group/thread-group relative flex shrink-0 list-none",
+        isMissionCard ? "items-stretch pt-1 pb-0.5" : "h-8 items-center",
         props.tint &&
           cn(
             "isolate before:absolute before:inset-x-0 before:bottom-0 before:-z-10",
-            depth === 0 ? "before:top-1 before:rounded-t-md" : "before:-top-px",
-            collapsed && depth === 0 && "before:rounded-b-md",
+            isMissionCard ? "before:top-1 before:bottom-0.5 before:rounded-t-md" : "before:-top-px",
+            collapsed && isMissionCard && "before:rounded-b-md",
             projectIconTintClassName(props.tint),
           ),
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
@@ -644,14 +772,17 @@ export function SidebarThreadGroup(props: {
         onClick={props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the action buttons beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pe-2.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          hasSubtreeToggle
-            ? cn(
-                "any-pointer-coarse:pe-15 not-any-pointer-coarse:group-any-hover/thread-group:pe-14 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-14",
-                menuOpen && "not-any-pointer-coarse:pe-14",
-              )
-            : "any-pointer-coarse:pe-9",
-          depth === 0 ? "ps-1.5" : "ps-1",
+          "min-w-0 flex-1 cursor-pointer rounded-md pe-2.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          isMissionCard
+            ? "flex flex-col justify-center gap-0.5 py-1.5 ps-1.5"
+            : "flex h-full items-center gap-2 ps-1 text-sm font-medium",
+          !isMissionCard &&
+            (hasSubtreeToggle
+              ? cn(
+                  "any-pointer-coarse:pe-15 not-any-pointer-coarse:group-any-hover/thread-group:pe-14 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-14",
+                  menuOpen && "not-any-pointer-coarse:pe-14",
+                )
+              : "any-pointer-coarse:pe-9"),
           props.isNestDropTarget
             ? "bg-primary/10 text-sidebar-foreground ring-1 ring-inset ring-primary/60"
             : active
@@ -659,76 +790,183 @@ export function SidebarThreadGroup(props: {
               : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
-        />
-        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
-        <SharedTooltipTrigger
-          render={
+        {isMissionCard ? (
+          <>
             <span
-              ref={(name) => {
-                if (name === null) return;
-                return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
-                );
-              }}
-              className="min-w-0 flex-1 truncate"
-              dir={textDirection(group.name)}
-            />
-          }
-          label={breadcrumb}
-          align="start"
-          disabled={(depth === 0 && cutOffName !== group.name) || isDragging || menuOpen}
-        >
-          {group.name}
-        </SharedTooltipTrigger>
-        {depth > MAX_VISUAL_GROUP_DEPTH ? (
-          <span
-            data-testid="sidebar-group-depth-pill"
-            className="shrink-0 rounded-sm bg-sidebar-row-hover px-1 py-px text-2xs font-normal text-secondary-label tabular-nums"
-          >
-            {`L${depth}`}
-          </span>
-        ) : null}
-        {sharedWake ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
-            <ClockIcon className="size-3" />
-            <SnoozeWakeLabel snoozedUntil={sharedWake} />
-          </span>
-        ) : null}
-        {pullRequestCount > 0 ? (
-          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
-            <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
-            <span aria-hidden>{pullRequestLabel}</span>
-            <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
-          </span>
-        ) : null}
-        {props.isNestDropTarget ? (
-          <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
-            <T>Nest</T>
-          </span>
-        ) : null}
-        <span
-          className={cn(
-            "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
-            menuOpen && "not-any-pointer-coarse:opacity-0",
-          )}
-        >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 text-sm font-medium",
+                hasSubtreeToggle
+                  ? cn(
+                      "any-pointer-coarse:pe-15 not-any-pointer-coarse:group-any-hover/thread-group:pe-14 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-14",
+                      menuOpen && "not-any-pointer-coarse:pe-14",
+                    )
+                  : "any-pointer-coarse:pe-9 not-any-pointer-coarse:group-any-hover/thread-group:pe-7 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-7",
+                menuOpen && !hasSubtreeToggle && "not-any-pointer-coarse:pe-7",
+              )}
+            >
+              <ChevronDownIcon
+                className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
               />
-              <span className="sr-only">{status.label}</span>
-            </>
-          ) : (
-            <>
-              {members.length}
-              {props.outline.partial ? "+" : null}
-            </>
-          )}
-        </span>
+              {group.icon ? (
+                <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" />
+              ) : null}
+              <SharedTooltipTrigger
+                render={
+                  <span
+                    ref={(name) => {
+                      if (name === null) return;
+                      return observeResize(name, () =>
+                        setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                      );
+                    }}
+                    className="min-w-0 flex-1 truncate"
+                    dir={textDirection(group.name)}
+                  />
+                }
+                label={breadcrumb}
+                align="start"
+                disabled={cutOffName !== group.name || isDragging || menuOpen}
+              >
+                {group.name}
+              </SharedTooltipTrigger>
+              {props.policyBadge ? (
+                <span
+                  data-testid="sidebar-group-policy-badge"
+                  className={cn(
+                    "shrink-0 rounded px-1 py-px text-3xs font-medium uppercase tracking-wide",
+                    props.policyBadge === "auto"
+                      ? "bg-success/15 text-success-foreground"
+                      : "bg-foreground/10 text-secondary-label",
+                  )}
+                >
+                  {props.policyBadge === "auto" ? gt`auto` : gt`policy`}
+                </span>
+              ) : null}
+              {props.burnPie ? (
+                <BurnPie {...props.burnPie} size={props.burnPie.size ?? 14} />
+              ) : null}
+              {sharedWake ? (
+                <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+                  <ClockIcon className="size-3" />
+                  <SnoozeWakeLabel snoozedUntil={sharedWake} />
+                </span>
+              ) : null}
+              {pullRequestCount > 0 ? (
+                <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+                  <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+                  <span aria-hidden>{pullRequestLabel}</span>
+                  <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+                </span>
+              ) : null}
+              {props.isNestDropTarget ? (
+                <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
+                  <T>Nest</T>
+                </span>
+              ) : null}
+              {status ? <span className="sr-only">{status.label}</span> : null}
+            </span>
+            <span
+              data-testid="sidebar-group-mission-counts"
+              className="flex min-w-0 items-center gap-1 overflow-hidden ps-4.5 text-2xs font-normal whitespace-nowrap text-secondary-label tabular-nums"
+            >
+              {countPills.map((pill, index) => (
+                <span key={pill.key} className="flex shrink-0 items-center gap-1">
+                  {index > 0 ? (
+                    <span aria-hidden className="opacity-45">
+                      ·
+                    </span>
+                  ) : null}
+                  <span className={pill.className}>{pill.label}</span>
+                </span>
+              ))}
+              {countPills.length > 0 ? (
+                <span aria-hidden className="shrink-0 opacity-45">
+                  ·
+                </span>
+              ) : null}
+              <span className="shrink-0 truncate">
+                {counts.total === 1
+                  ? gt`${{ count: totalLabel }} thread`
+                  : gt`${{ count: totalLabel }} threads`}
+              </span>
+            </span>
+          </>
+        ) : (
+          <>
+            <ChevronDownIcon
+              className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+            />
+            {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+            <SharedTooltipTrigger
+              render={
+                <span
+                  ref={(name) => {
+                    if (name === null) return;
+                    return observeResize(name, () =>
+                      setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                    );
+                  }}
+                  className="min-w-0 flex-1 truncate"
+                  dir={textDirection(group.name)}
+                />
+              }
+              label={breadcrumb}
+              align="start"
+              disabled={isDragging || menuOpen}
+            >
+              {group.name}
+            </SharedTooltipTrigger>
+            {depth > MAX_VISUAL_GROUP_DEPTH ? (
+              <span
+                data-testid="sidebar-group-depth-pill"
+                className="shrink-0 rounded-sm bg-sidebar-row-hover px-1 py-px text-2xs font-normal text-secondary-label tabular-nums"
+              >
+                {`L${depth}`}
+              </span>
+            ) : null}
+            {sharedWake ? (
+              <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+                <ClockIcon className="size-3" />
+                <SnoozeWakeLabel snoozedUntil={sharedWake} />
+              </span>
+            ) : null}
+            {pullRequestCount > 0 ? (
+              <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+                <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+                <span aria-hidden>{pullRequestLabel}</span>
+                <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+              </span>
+            ) : null}
+            {props.isNestDropTarget ? (
+              <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
+                <T>Nest</T>
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                "flex min-w-3 items-center justify-end gap-1 text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+                menuOpen && "not-any-pointer-coarse:opacity-0",
+              )}
+            >
+              {status && counts.active > 0 ? (
+                <>
+                  <TopStatusIcon
+                    icon={status.icon}
+                    className={
+                      status.icon === "waiting" ? "text-info-foreground" : status.className
+                    }
+                  />
+                  <span>
+                    {counts.active}/{totalLabel}
+                  </span>
+                  <span className="sr-only">{status.label}</span>
+                </>
+              ) : (
+                totalLabel
+              )}
+            </span>
+          </>
+        )}
       </button>
       <Menu
         open={menuOpen}
@@ -743,8 +981,8 @@ export function SidebarThreadGroup(props: {
         {/* Sits over the count, which hides while this shows. The open menu takes the hover. */}
         <span
           className={cn(
-            "absolute right-0.5 bottom-0 flex items-center gap-0.5 opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
-            depth === 0 ? "top-1" : "top-0",
+            "absolute right-0.5 flex items-center gap-0.5 opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
+            isMissionCard ? "top-2" : "inset-y-0",
             menuOpen && "opacity-100",
           )}
         >
@@ -890,6 +1128,15 @@ export function SidebarThreadGroup(props: {
             </MenuSub>
           )}
           <MenuSeparator />
+          {props.onEditPolicy ? (
+            <MenuItem
+              disabled={!props.canEdit}
+              onClick={() => props.onEditPolicy?.(outlineToCanonicalGroup(props.outline))}
+            >
+              <SlidersHorizontalIcon />
+              <T>Model &amp; policy…</T>
+            </MenuItem>
+          ) : null}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
             <T>Edit group</T>

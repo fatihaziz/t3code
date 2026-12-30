@@ -477,6 +477,8 @@ export function applyServerSettingsPatch(
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    threadGroupPolicies: threadGroupPoliciesPatch,
+    usageCatchResetSettings: usageCatchResetSettingsPatch,
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
     setProjectMcpServer: projectMcpServer,
@@ -762,6 +764,22 @@ export function applyServerSettingsPatch(
             current.usageModelAliases,
             usageModelAliasesPatch,
           ),
+        }
+      : {}),
+    ...(threadGroupPoliciesPatch !== undefined
+      ? {
+          threadGroupPolicies: mergeSettingsEntries(
+            current.threadGroupPolicies,
+            threadGroupPoliciesPatch,
+          ),
+        }
+      : {}),
+    ...(usageCatchResetSettingsPatch !== undefined
+      ? {
+          usageCatchResetSettings: {
+            ...current.usageCatchResetSettings,
+            ...usageCatchResetSettingsPatch,
+          },
         }
       : {}),
     // Each server is replaced whole: deepMerge would mix a stdio and an http

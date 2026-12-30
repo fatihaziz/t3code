@@ -44,6 +44,8 @@ import {
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
+  ThreadGroupId,
+  ThreadGroupName,
   ThreadId,
   NonBlankString,
   TrimmedNonEmptyString,
@@ -606,14 +608,7 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
-const ThreadGroupId = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(64),
-  Schema.isPattern(/^[a-zA-Z0-9_-]+$/),
-);
-const ThreadGroupName = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(80),
-  Schema.isPattern(/^[^\p{Cc}]+$/u),
-);
+export { ThreadGroupId, ThreadGroupName };
 
 export const ThreadGroupRef = Schema.Struct({
   id: ThreadGroupId,

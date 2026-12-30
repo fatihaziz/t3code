@@ -92,6 +92,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { evaluateGroupPolicyForModelSelection } from "./groupPolicyEnforcement.ts";
 import {
   ProviderInteractionMode,
   isRuntimeModeAbove,
@@ -799,6 +800,8 @@ export interface OrchestratorV2Shape {
     threadId?: ThreadId,
     archived?: boolean,
     statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus>,
+    groupId?: string,
+    includeSubgroups?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
   readonly listActiveThreadPage: (
     query: ActiveThreadPageQuery,
@@ -3487,7 +3490,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      let modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      if (projection.thread.group) {
+        const policyCheck = evaluateGroupPolicyForModelSelection({
+          settings,
+          group: projection.thread.group,
+          modelSelection,
+          thread: projection.thread,
+        });
+        if (policyCheck.blockedMessage !== null) {
+          return;
+        }
+        modelSelection = policyCheck.modelSelection;
+      }
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -3524,7 +3540,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun.startedAt === null &&
         failedRun.workspacePreparation?.type === "worktree" &&
         projection.thread.worktreePath === null;
-      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
       const instanceDisabled = instanceDisabledForProject(
         settings,
         projection.thread.projectId,
@@ -5425,9 +5440,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
+    const createSettings =
+      command.group !== undefined ? yield* serverSettings.getSettings.pipe(Effect.orDie) : null;
     const requestedGroup =
-      command.group !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
+      command.group !== undefined && createSettings?.threadGroupsEnabled
         ? command.group
         : undefined;
     if (requestedGroup !== undefined) {
@@ -5447,6 +5463,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     const group = requestedGroup === undefined ? undefined : normalizeThreadGroup(requestedGroup);
+    let initialModelSelection = command.modelSelection;
+    if (group !== undefined && createSettings !== null) {
+      const policyCheck = evaluateGroupPolicyForModelSelection({
+        settings: createSettings,
+        group,
+        modelSelection: command.modelSelection,
+      });
+      if (policyCheck.blockedMessage !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: policyCheck.blockedMessage,
+        });
+      }
+      initialModelSelection = policyCheck.modelSelection;
+    }
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5454,8 +5486,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projectId: command.projectId,
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
-      providerInstanceId: command.modelSelection.instanceId,
-      modelSelection: command.modelSelection,
+      providerInstanceId: initialModelSelection.instanceId,
+      modelSelection: initialModelSelection,
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       branch: command.branch,
@@ -6445,13 +6477,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
+    let effectiveModelSelection: ModelSelection | null = null;
     if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
-      yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+      let requestedModelSelection = command.modelSelection;
+      if (thread.group) {
+        const policyCheck = evaluateGroupPolicyForModelSelection({
+          settings: yield* serverSettings.getSettings.pipe(Effect.orDie),
+          group: thread.group,
+          modelSelection: requestedModelSelection,
+          thread,
+        });
+        if (policyCheck.blockedMessage !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: policyCheck.blockedMessage,
+          });
+        }
+        requestedModelSelection = policyCheck.modelSelection;
+      }
+      effectiveModelSelection = requestedModelSelection;
+      yield* providerAdapters.get(requestedModelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              providerInstanceId: command.modelSelection.instanceId,
+              providerInstanceId: requestedModelSelection.instanceId,
               cause,
             }),
         ),
@@ -6459,7 +6510,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const plan = yield* providerSwitchService
         .plan({
           projection: providerContext!,
-          targetModelSelection: command.modelSelection,
+          targetModelSelection: requestedModelSelection,
         })
         .pipe(mapDispatchError(command));
       if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
@@ -7319,13 +7370,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.interaction-mode.set":
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
-        case "provider.switch":
+        case "provider.switch": {
+          const nextSelection = effectiveModelSelection ?? command.modelSelection;
           return {
             ...thread,
-            providerInstanceId: command.modelSelection.instanceId,
-            modelSelection: command.modelSelection,
+            providerInstanceId: nextSelection.instanceId,
+            modelSelection: nextSelection,
             updatedAt: now,
           };
+        }
       }
     })();
     if (command.type === "thread.pull-request-watch.checks-reopen") {
@@ -9440,7 +9493,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const destination = command.modelSelection ?? projection.thread.modelSelection;
+    let destination = command.modelSelection ?? projection.thread.modelSelection;
+    if (projection.thread.group) {
+      const policyCheck = evaluateGroupPolicyForModelSelection({
+        settings: yield* serverSettings.getSettings.pipe(Effect.orDie),
+        group: projection.thread.group,
+        modelSelection: destination,
+        thread: projection.thread,
+      });
+      if (policyCheck.blockedMessage !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: policyCheck.blockedMessage,
+        });
+      }
+      if (policyCheck.modelSelection !== destination) {
+        destination = policyCheck.modelSelection;
+        command = { ...command, modelSelection: destination };
+      }
+    }
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
     // The client chose this /compact from its own copy of the thread, which can be behind while
@@ -20758,10 +20830,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
-        const nextInstanceId =
+        const nextSelection =
           nextRun === undefined
-            ? projection.thread.providerInstanceId
-            : queuedRunModelSelection(projection, nextRun).instanceId;
+            ? projection.thread.modelSelection
+            : queuedRunModelSelection(projection, nextRun);
+        if (nextRun !== undefined && projection.thread.group) {
+          const policyCheck = evaluateGroupPolicyForModelSelection({
+            settings: yield* serverSettings.getSettings.pipe(Effect.orDie),
+            group: projection.thread.group,
+            modelSelection: nextSelection,
+            thread: projection.thread,
+          });
+          if (policyCheck.blockedMessage !== null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: policyCheck.blockedMessage,
+            });
+          }
+        }
+        const nextInstanceId = nextSelection.instanceId;
         yield* ensureQueueProviderAvailable(command, projection, nextInstanceId);
         // A later run can finish while an older worktree setup still blocks the queue.
         if (
@@ -22983,9 +23071,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(
-      function (projectId, liveCandidatesOnly, threadId, archived, statuses) {
+      function (
+        projectId,
+        liveCandidatesOnly,
+        threadId,
+        archived,
+        statuses,
+        groupId,
+        includeSubgroups,
+      ) {
         return projectionStore
-          .listActiveThreads(projectId, liveCandidatesOnly, threadId, archived, statuses)
+          .listActiveThreads(
+            projectId,
+            liveCandidatesOnly,
+            threadId,
+            archived,
+            statuses,
+            groupId,
+            includeSubgroups,
+          )
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),

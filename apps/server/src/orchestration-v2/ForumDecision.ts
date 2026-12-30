@@ -1,24 +1,16 @@
-import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Ndjson from "effect/encoding/Ndjson";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ServerSettingsService from "../serverSettings.ts";
+import type * as ServerSettingsService from "../serverSettings.ts";
+import { callGeminiDecisionText, GEMINI_DECISION_MCP_SERVER } from "./GeminiDecisionClient.ts";
 
-export const GEMINI_DECISION_MCP_SERVER = "gemini-decision";
+export { GEMINI_DECISION_MCP_SERVER };
 export const FORUM_DECISION_TIMEOUT = Duration.seconds(15);
 
-const MCP_PROTOCOL_VERSION = "2024-11-05";
-const MAX_RESPONSE_LINE_BYTES = 1_048_576;
 const SAFE_MODEL_ID = /^[A-Za-z0-9._:/-]{1,64}$/;
-const INITIALIZE_ID = 1;
-const DECIDE_CALL_ID = 2;
 
 export const FORUM_DECISION_ACTIONS = [
   "continue",
@@ -106,16 +98,6 @@ export class ForumDecisionError extends Schema.TaggedError<ForumDecisionError>()
 
 export const isForumDecisionError = Schema.is(ForumDecisionError);
 
-const McpToolCallResult = Schema.Struct({
-  content: Schema.Array(
-    Schema.Struct({
-      type: Schema.String,
-      text: Schema.optionalKey(Schema.String),
-    }),
-  ),
-  isError: Schema.optionalKey(Schema.Boolean),
-});
-
 const DecideChoiceAnswer = Schema.Struct({
   type: Schema.Literal("choice"),
   choice: ForumDecisionAction,
@@ -131,7 +113,6 @@ const DecideToolPayload = Schema.Struct({
 });
 
 const decodeInput = Schema.decodeUnknownEffect(ForumDecisionInput);
-const decodeToolCallResult = Schema.decodeUnknownEffect(McpToolCallResult);
 const decodeDecidePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(DecideToolPayload));
 
 const DECISION_QUESTION = {
@@ -209,21 +190,6 @@ function formatDecisionReason(
   return `${safeModel} selected "${choice}"${detail} from counters (findings=${input.findings}, challenges=${input.challenges}, replies=${input.replies}, remaining=${input.remaining}, participants=${input.participants}, previous=${input.previous ?? "none"}).`;
 }
 
-const writeFrame = (
-  handle: ChildProcessSpawner.ChildProcessHandle,
-  frame: unknown,
-): Effect.Effect<void, ForumDecisionError> =>
-  Stream.make(frame).pipe(
-    Stream.pipeThroughChannel(Ndjson.encode()),
-    Stream.run(handle.stdin),
-    Effect.mapError((cause) => new ForumDecisionError({ reason: "protocol-error", cause })),
-  );
-
-const failPending = (
-  pending: ReadonlyArray<Deferred.Deferred<unknown, ForumDecisionError>>,
-  error: ForumDecisionError,
-) => Effect.forEach(pending, (deferred) => Deferred.fail(deferred, error), { discard: true });
-
 export const evaluateForumDecision = Effect.fn("ForumDecision.evaluate")(function* (
   input: ForumDecisionInput,
 ): Effect.fn.Return<
@@ -232,146 +198,20 @@ export const evaluateForumDecision = Effect.fn("ForumDecision.evaluate")(functio
   ServerSettingsService.ServerSettingsService | ChildProcessSpawner.ChildProcessSpawner
 > {
   const anonymousInput = yield* validateAnonymousInput(input);
-  const serverSettings = yield* ServerSettingsService.ServerSettingsService;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
-  const settings = yield* serverSettings.getSettings.pipe(
-    Effect.mapError((cause) => new ForumDecisionError({ reason: "settings-unavailable", cause })),
+  const text = yield* callGeminiDecisionText({
+    input: anonymousInput,
+    questions: DECISION_QUESTION,
+    timeout: FORUM_DECISION_TIMEOUT,
+    clientName: "t3-forum-decision",
+  }).pipe(
+    Effect.mapError(
+      (error) =>
+        new ForumDecisionError({
+          reason: error.reason,
+          ...(error.cause !== undefined ? { cause: error.cause } : {}),
+        }),
+    ),
   );
-  const configured = Object.hasOwn(settings.mcpServers, GEMINI_DECISION_MCP_SERVER)
-    ? settings.mcpServers[GEMINI_DECISION_MCP_SERVER]
-    : undefined;
-  if (configured === undefined) {
-    return yield* new ForumDecisionError({ reason: "not-configured" });
-  }
-  if (!configured.enabled) {
-    return yield* new ForumDecisionError({ reason: "disabled" });
-  }
-  if (configured.transport.type !== "stdio") {
-    return yield* new ForumDecisionError({ reason: "unsupported-transport" });
-  }
-  const { command, args, env } = configured.transport;
-
-  const rawResult = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* Effect.acquireRelease(
-        spawner
-          .spawn(
-            ChildProcess.make(command, args, {
-              env: mcpServerVariableRecord(env),
-              extendEnv: true,
-              shell: false,
-              stdin: { stream: "pipe", endOnDone: false },
-              stdout: "pipe",
-              stderr: "ignore",
-              killSignal: "SIGTERM",
-              forceKillAfter: Duration.seconds(2),
-            }),
-          )
-          .pipe(
-            Effect.mapError((cause) => new ForumDecisionError({ reason: "spawn-failed", cause })),
-          ),
-        (child) => child.kill().pipe(Effect.ignore),
-      );
-
-      const initDeferred = yield* Deferred.make<unknown, ForumDecisionError>();
-      const callDeferred = yield* Deferred.make<unknown, ForumDecisionError>();
-      const pending = [initDeferred, callDeferred] as const;
-
-      const handleLine = (value: unknown): Effect.Effect<void, ForumDecisionError> => {
-        if (!Predicate.isObject(value) || Array.isArray(value)) {
-          return failPending(pending, new ForumDecisionError({ reason: "protocol-error" }));
-        }
-        const envelope = value as Record<string, unknown>;
-        if (!Object.hasOwn(envelope, "id") || envelope.id === undefined || envelope.id === null) {
-          return Effect.void;
-        }
-        const target =
-          envelope.id === INITIALIZE_ID
-            ? initDeferred
-            : envelope.id === DECIDE_CALL_ID
-              ? callDeferred
-              : undefined;
-        if (target === undefined) {
-          return failPending(pending, new ForumDecisionError({ reason: "protocol-error" }));
-        }
-        if (envelope.error !== undefined) {
-          return Deferred.fail(target, new ForumDecisionError({ reason: "protocol-error" })).pipe(
-            Effect.asVoid,
-          );
-        }
-        if (!Object.hasOwn(envelope, "result") || envelope.result === undefined) {
-          return Deferred.fail(target, new ForumDecisionError({ reason: "protocol-error" })).pipe(
-            Effect.asVoid,
-          );
-        }
-        return Deferred.succeed(target, envelope.result).pipe(Effect.asVoid);
-      };
-
-      yield* handle.stdout.pipe(
-        Stream.pipeThroughChannel(
-          Ndjson.decode({ ignoreEmptyLines: true, maxLineBytes: MAX_RESPONSE_LINE_BYTES }),
-        ),
-        Stream.runForEach(handleLine),
-        Effect.andThen(failPending(pending, new ForumDecisionError({ reason: "protocol-error" }))),
-        Effect.catch((cause) =>
-          failPending(pending, new ForumDecisionError({ reason: "protocol-error", cause })),
-        ),
-        Effect.forkScoped,
-      );
-
-      yield* writeFrame(handle, {
-        jsonrpc: "2.0",
-        id: INITIALIZE_ID,
-        method: "initialize",
-        params: {
-          protocolVersion: MCP_PROTOCOL_VERSION,
-          capabilities: {},
-          clientInfo: { name: "t3-forum-decision", version: "1.0.0" },
-        },
-      });
-      const initResult = yield* Deferred.await(initDeferred);
-      if (!Predicate.isObject(initResult) || Array.isArray(initResult)) {
-        return yield* new ForumDecisionError({ reason: "protocol-error" });
-      }
-
-      yield* writeFrame(handle, {
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      });
-      yield* writeFrame(handle, {
-        jsonrpc: "2.0",
-        id: DECIDE_CALL_ID,
-        method: "tools/call",
-        params: {
-          name: "decide",
-          arguments: {
-            input: anonymousInput,
-            questions: DECISION_QUESTION,
-          },
-        },
-      });
-      return yield* Deferred.await(callDeferred);
-    }),
-  ).pipe(
-    Effect.timeoutOrElse({
-      duration: FORUM_DECISION_TIMEOUT,
-      orElse: () => Effect.fail(new ForumDecisionError({ reason: "timeout" })),
-    }),
-  );
-
-  const toolResult = yield* decodeToolCallResult(rawResult).pipe(
-    Effect.mapError((cause) => new ForumDecisionError({ reason: "invalid-response", cause })),
-  );
-  if (toolResult.isError === true) {
-    return yield* new ForumDecisionError({ reason: "tool-error" });
-  }
-  const text = toolResult.content.find(
-    (entry) => entry.type === "text" && typeof entry.text === "string",
-  )?.text;
-  if (text === undefined) {
-    return yield* new ForumDecisionError({ reason: "invalid-response" });
-  }
   const payload = yield* decodeDecidePayload(text).pipe(
     Effect.mapError((cause) => new ForumDecisionError({ reason: "invalid-response", cause })),
   );

@@ -13,11 +13,13 @@ import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isMovedThreadId,
+  normalizeThreadGroup,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
+  threadGroupHasCycle,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -25,7 +27,9 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
+import { evaluateGroupPolicyForModelSelection } from "../orchestration-v2/groupPolicyEnforcement.ts";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpFailure,
@@ -268,7 +272,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
   readonly createThreads: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpCreateThreadsInput,
+    input: OrchestratorMcpCreateThreadsInput & { readonly group?: ThreadGroup | undefined },
   ) => Effect.Effect<OrchestratorMcpCreateThreadsResult, OrchestratorMcpFailure>;
   readonly scheduleTask: (
     scope: McpInvocationScope,
@@ -293,7 +297,10 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure>;
   readonly listThreads: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpThreadListInput,
+    input: OrchestratorMcpThreadListInput & {
+      readonly groupId?: string | undefined;
+      readonly includeSubgroups?: boolean | undefined;
+    },
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
   readonly readThread: (
     scope: McpInvocationScope,
@@ -2410,8 +2417,28 @@ const make = Effect.gen(function* () {
       }
       options = [...selections.values()];
     }
+    let modelSelection: ModelSelection = {
+      instanceId,
+      model,
+      ...(options === undefined ? {} : { options }),
+    };
+    if (input.skipProjectEnablementFilter !== true && input.parent.thread.group) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const policyCheck = evaluateGroupPolicyForModelSelection({
+        settings,
+        group: input.parent.thread.group,
+        modelSelection,
+        thread: input.parent.thread,
+      });
+      if (policyCheck.blockedMessage !== null) {
+        return yield* failure("invalid_request", policyCheck.blockedMessage);
+      }
+      modelSelection = policyCheck.modelSelection;
+    }
     return {
-      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+      modelSelection,
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
@@ -4279,6 +4306,11 @@ const make = Effect.gen(function* () {
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
+        if (input.group !== undefined && threadGroupHasCycle(input.group)) {
+          return yield* failure("invalid_request", "Thread group ancestry cannot contain cycles.");
+        }
+        const explicitGroup =
+          input.group === undefined ? undefined : normalizeThreadGroup(input.group);
         const key = yield* requestKey(input.clientRequestId);
         const created = yield* Effect.forEach(
           input.threads,
@@ -4357,6 +4389,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
+                  ...(explicitGroup === undefined ? {} : { group: explicitGroup }),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
@@ -4473,8 +4506,8 @@ const make = Effect.gen(function* () {
                   ),
                 );
               // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
+              // only shows as a replay. Explicit `group` was already written atomically on thread.create.
+              if (!isRetryOfAcceptedCreation && !created.replayed && explicitGroup === undefined)
                 yield* SpawnGroup.groupSpawnedThread(
                   scope,
                   threadManagement,
@@ -4542,6 +4575,8 @@ const make = Effect.gen(function* () {
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const excludeLocalSubagents = input.excludeLocalSubagents === true;
+      const groupId = input.groupId;
+      const includeSubgroups = groupId === undefined ? undefined : (input.includeSubgroups ?? true);
       const canPageFromIndex =
         threadId === undefined &&
         input.includeSubagents !== false &&
@@ -4574,6 +4609,9 @@ const make = Effect.gen(function* () {
             cursor,
             limit,
             excludeLocalSubagents,
+            ...(groupId === undefined
+              ? {}
+              : { groupId, includeSubgroups: includeSubgroups ?? true }),
           });
           return {
             total: listing.total,
@@ -4591,6 +4629,7 @@ const make = Effect.gen(function* () {
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly,
           statuses: statuses === null || liveCandidatesOnly ? undefined : [...statuses],
+          ...(groupId === undefined ? {} : { groupId, includeSubgroups }),
         });
         const titleContains =
           input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);

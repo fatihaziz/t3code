@@ -262,3 +262,85 @@ it("closes the docked picker and returns focus when pressing Enter on the effort
     .toHaveTextContent("low");
   expect(onReturnToComposer).toHaveBeenCalledTimes(2);
 });
+
+it("shows inline soft-warn confirmation bar before selecting a warned model and supports policy cycling", async () => {
+  const onCycle = vi.fn();
+  const onSelect = vi.fn();
+  function PolicyPicker({ editorMode }: { editorMode: boolean }) {
+    const [model, setModel] = useState("original");
+    return (
+      <>
+        <output aria-label="Picked model">{model}</output>
+        <ProviderModelPicker
+          environmentId={null}
+          activeInstanceId={instanceId}
+          model={model}
+          lockedProvider={null}
+          instanceEntries={deriveProviderInstanceEntries([
+            {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated" },
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            },
+          ])}
+          modelOptionsByInstance={
+            new Map([
+              [
+                instanceId,
+                [
+                  { slug: "original", name: "Original model" },
+                  { slug: "warned", name: "Warned model" },
+                ],
+              ],
+            ])
+          }
+          settingLabel="Policy model"
+          getModelPolicyBadge={(_, slug) =>
+            slug === "warned" ? { state: "warn", reason: "High cost model" } : { state: "allow" }
+          }
+          {...(editorMode ? { onCycleModelPolicy: onCycle } : {})}
+          onInstanceModelChange={(_, selected) => {
+            onSelect(selected);
+            setModel(selected);
+          }}
+        />
+      </>
+    );
+  }
+
+  // Normal mode: clicking warned model shows inline confirmation bar.
+  await using normal = await render(<PolicyPicker editorMode={false} />);
+  await page.getByRole("button", { name: "Policy model: Original model" }).click();
+  await page.getByRole("option", { name: /Warned model/ }).click();
+  await expect.element(page.getByText("Soft-warned by group policy")).toBeVisible();
+  expect(onSelect).not.toHaveBeenCalled();
+
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(page.getByText("Soft-warned by group policy")).not.toBeInTheDocument();
+  await expect
+    .element(normal.getByRole("status", { name: "Picked model" }))
+    .toHaveTextContent("original");
+
+  await page.getByRole("option", { name: /Warned model/ }).click();
+  await expect.element(page.getByText("Soft-warned by group policy")).toBeVisible();
+  await page.getByRole("button", { name: "Use anyway" }).click();
+  expect(onSelect).toHaveBeenCalledWith("warned");
+  await expect
+    .element(normal.getByRole("status", { name: "Picked model" }))
+    .toHaveTextContent("warned");
+  await normal[Symbol.asyncDispose]();
+
+  // Editor mode: clicking the policy pill cycles without committing a selection.
+  await using _editor = await render(<PolicyPicker editorMode />);
+  await page.getByRole("button", { name: "Policy model: Original model" }).click();
+  await page.getByRole("button", { name: "Model policy: Warn. Click to cycle." }).click();
+  expect(onCycle).toHaveBeenCalledWith(instanceId, "warned");
+});

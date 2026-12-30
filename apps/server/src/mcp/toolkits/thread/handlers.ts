@@ -33,6 +33,8 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettingsService from "../../../serverSettings.ts";
+import { evaluateGroupPolicyForModelSelection } from "../../../orchestration-v2/groupPolicyEnforcement.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -334,9 +336,33 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? thread.modelSelection.options
               : undefined,
         });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+        const settings =
+          yield* (yield* ServerSettingsService.ServerSettingsService).getSettings.pipe(
+            Effect.mapError(unavailable),
+          );
+        const policyCheck = evaluateGroupPolicyForModelSelection({
+          settings,
+          group: thread.group,
+          modelSelection,
+          thread,
+        });
+        if (policyCheck.blockedMessage !== null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: policyCheck.blockedMessage,
+          });
+        }
+        const type = modelSelectionCommandType(
+          thread.providerInstanceId,
+          policyCheck.modelSelection,
+        );
         const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
+          .dispatch({
+            type,
+            threadId: thread.id,
+            commandId: yield* newCommandId(),
+            modelSelection: policyCheck.modelSelection,
+          })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
       }),
