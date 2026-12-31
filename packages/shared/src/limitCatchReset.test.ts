@@ -8,6 +8,7 @@ import {
   integrateActiveWorkdayMs,
   MINUTE_MS,
   nextLocalMidnightMs,
+  reconcileRoundedPercentages,
 } from "./limitCatchReset.ts";
 
 const DAY_MS = 24 * HOUR_MS;
@@ -310,5 +311,41 @@ describe("computeBurnPieGeometry", () => {
     expect(healthy.tone).toBe("healthy");
     expect(healthy.isDeficit).toBe(false);
     expect(healthy.hasDrainWedge).toBe(false);
+  });
+});
+
+describe("reconcileRoundedPercentages", () => {
+  it("reconciles rounded share lists to sum to 100 using largest remainder", () => {
+    const shares = reconcileRoundedPercentages([84, 7, 6, 2, 2]);
+    expect(shares).toEqual([83, 7, 6, 2, 2]);
+    expect(shares.reduce((sum, value) => sum + value, 0)).toBe(100);
+
+    const thirds = reconcileRoundedPercentages([1, 1, 1]);
+    expect(thirds).toEqual([34, 33, 33]);
+    expect(thirds.reduce((sum, value) => sum + value, 0)).toBe(100);
+  });
+
+  it("handles empty, zero, negative, non-finite, and single-item inputs", () => {
+    expect(reconcileRoundedPercentages([])).toEqual([]);
+    expect(reconcileRoundedPercentages([0, 0, 0])).toEqual([0, 0, 0]);
+    expect(reconcileRoundedPercentages([-5, Number.NaN, Number.POSITIVE_INFINITY])).toEqual([
+      0, 0, 0,
+    ]);
+    expect(reconcileRoundedPercentages([42])).toEqual([100]);
+    expect(reconcileRoundedPercentages([-10, 3, Number.NaN, 1])).toEqual([0, 75, 0, 25]);
+  });
+
+  it("breaks fractional remainder ties by larger raw value then earlier index", () => {
+    const byRaw = reconcileRoundedPercentages([1, 3, 2, 2]);
+    expect(byRaw.reduce((sum, value) => sum + value, 0)).toBe(100);
+    expect(byRaw).toEqual([12, 38, 25, 25]);
+
+    const rawTieBreak = reconcileRoundedPercentages([2, 6, 4]);
+    expect(rawTieBreak).toEqual([17, 50, 33]);
+    expect(rawTieBreak.reduce((sum, value) => sum + value, 0)).toBe(100);
+
+    const unequalRawEqualFrac = reconcileRoundedPercentages([1, 2, 3, 1, 1]);
+    expect(unequalRawEqualFrac).toEqual([13, 25, 38, 12, 12]);
+    expect(unequalRawEqualFrac.reduce((sum, value) => sum + value, 0)).toBe(100);
   });
 });

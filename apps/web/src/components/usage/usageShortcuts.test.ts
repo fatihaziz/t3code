@@ -38,8 +38,9 @@ describe("steppedMetric", () => {
 
   it("steps through the tabs and wraps around both ends", () => {
     expect(steppedMetric(right, "cost", "MacIntel")).toBe("tokens");
-    expect(steppedMetric(right, "limits", "MacIntel")).toBe("cost");
-    expect(steppedMetric(left, "cost", "MacIntel")).toBe("limits");
+    expect(steppedMetric(right, "limits", "MacIntel")).toBe("groups");
+    expect(steppedMetric(right, "groups", "MacIntel")).toBe("cost");
+    expect(steppedMetric(left, "cost", "MacIntel")).toBe("groups");
   });
 
   it("takes only the platform's own modifier", () => {

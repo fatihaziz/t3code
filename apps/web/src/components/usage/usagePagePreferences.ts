@@ -25,7 +25,7 @@ const UsageLimitsViewSchema = Schema.Struct({
 const UsagePagePreferencesSchema = Schema.Struct({
   /** How much Limits shows. Missing is simple. */
   limitsDetail: Schema.optional(Schema.Literals(["simple", "detailed"])),
-  metric: Schema.Literals(["cost", "tokens", "limits"]),
+  metric: Schema.Literals(["cost", "tokens", "limits", "groups"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
   hiddenProviders: Schema.optional(Schema.Array(UsageReportingKind)),
   chartView: Schema.optional(Schema.Literals(["share", "daily"])),

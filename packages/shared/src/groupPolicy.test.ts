@@ -1,13 +1,17 @@
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ThreadGroupPolicy } from "@t3tools/contracts/settings";
+import { type ThreadGroupPolicy, ThreadGroupPolicySchema } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   evaluateModelAgainstGroupPolicy,
+  isGroupPauseActive,
   isThreadSettledForBulkOrAuto,
   resolveEffectiveGroupPolicy,
 } from "./groupPolicy.ts";
+
+const decodeThreadGroupPolicy = Schema.decodeSync(ThreadGroupPolicySchema);
 
 const makePolicy = (overrides: Partial<ThreadGroupPolicy> = {}): ThreadGroupPolicy => ({
   mode: "inherit",
@@ -15,6 +19,8 @@ const makePolicy = (overrides: Partial<ThreadGroupPolicy> = {}): ThreadGroupPoli
   effortCeiling: null,
   autoRoutingDefault: false,
   defaultModelSelection: null,
+  pausedMode: null,
+  pausedUntil: null,
   ...overrides,
 });
 
@@ -199,5 +205,193 @@ describe("isThreadSettledForBulkOrAuto", () => {
       isThreadSettledForBulkOrAuto({ settledOverride: null, archivedAt: null, deletedAt: null }),
     ).toBe(false);
     expect(isThreadSettledForBulkOrAuto({})).toBe(false);
+  });
+});
+
+describe("group pause and throttle policies", () => {
+  const nowMs = Date.parse("2026-05-10T12:00:00.000Z");
+  const futureIso = "2026-05-10T13:00:00.000Z";
+  const pastIso = "2026-05-10T11:00:00.000Z";
+
+  it("evaluates pause activity for manual, timed, expired, invalid, and omitted fields", () => {
+    expect(isGroupPauseActive(null, nowMs)).toBe(false);
+    expect(isGroupPauseActive({}, nowMs)).toBe(false);
+    expect(isGroupPauseActive({ pausedMode: null, pausedUntil: futureIso }, nowMs)).toBe(false);
+    expect(isGroupPauseActive({ pausedMode: "block", pausedUntil: null }, nowMs)).toBe(true);
+    expect(isGroupPauseActive({ pausedMode: "block" }, nowMs)).toBe(true);
+    expect(isGroupPauseActive({ pausedMode: "block", pausedUntil: futureIso }, nowMs)).toBe(true);
+    expect(isGroupPauseActive({ pausedMode: "block", pausedUntil: pastIso }, nowMs)).toBe(false);
+    expect(
+      isGroupPauseActive({ pausedMode: "block", pausedUntil: "2026-05-10T12:00:00.000Z" }, nowMs),
+    ).toBe(false);
+    expect(isGroupPauseActive({ pausedMode: "throttle", pausedUntil: "not-a-date" }, nowMs)).toBe(
+      false,
+    );
+  });
+
+  it("defaults omitted pause fields when decoding legacy settings JSON", () => {
+    const decoded = decodeThreadGroupPolicy({});
+    expect(decoded.pausedMode).toBeNull();
+    expect(decoded.pausedUntil).toBeNull();
+  });
+
+  it("hard-blocks allowed models when manual or active timed block is set", () => {
+    const manualBlock = resolveEffectiveGroupPolicy(
+      { id: "g1", name: "G1" },
+      {
+        g1: makePolicy({
+          modelRules: { "codex:gpt-5": "allow" },
+          pausedMode: "block",
+          pausedUntil: null,
+        }),
+      },
+      nowMs,
+    );
+    expect(manualBlock.pausedMode).toBe("block");
+    expect(manualBlock.pausedUntil).toBeNull();
+    expect(manualBlock.pausedByGroupId).toBe("g1");
+    expect(evaluateModelAgainstGroupPolicy(manualBlock, "codex", "gpt-5", "max", nowMs)).toEqual({
+      decision: "block",
+      reason: "Group is paused.",
+    });
+
+    const timedBlock = resolveEffectiveGroupPolicy(
+      { id: "g1", name: "G1" },
+      {
+        g1: makePolicy({
+          modelRules: { "codex:gpt-5": "allow" },
+          pausedMode: "block",
+          pausedUntil: futureIso,
+        }),
+      },
+      nowMs,
+    );
+    expect(evaluateModelAgainstGroupPolicy(timedBlock, "codex", "gpt-5", "low", nowMs)).toEqual({
+      decision: "block",
+      reason: `Group is paused until ${futureIso}.`,
+    });
+
+    const expiredBlock = resolveEffectiveGroupPolicy(
+      { id: "g1", name: "G1" },
+      {
+        g1: makePolicy({
+          modelRules: { "codex:gpt-5": "allow" },
+          pausedMode: "block",
+          pausedUntil: futureIso,
+        }),
+      },
+      Date.parse(futureIso),
+    );
+    expect(expiredBlock.pausedMode).toBeNull();
+    expect(expiredBlock.pausedUntil).toBeNull();
+    expect(expiredBlock.pausedByGroupId).toBeNull();
+    expect(
+      evaluateModelAgainstGroupPolicy(expiredBlock, "codex", "gpt-5", "max", Date.parse(futureIso)),
+    ).toEqual({
+      decision: "allow",
+    });
+  });
+
+  it("clamps effortCeiling and evaluation effort to low under active manual or timed throttle", () => {
+    const manualThrottle = resolveEffectiveGroupPolicy(
+      { id: "g1", name: "G1" },
+      {
+        g1: makePolicy({
+          effortCeiling: null,
+          pausedMode: "throttle",
+          pausedUntil: null,
+        }),
+      },
+      nowMs,
+    );
+    expect(manualThrottle.effortCeiling).toBe("low");
+    expect(manualThrottle.pausedMode).toBe("throttle");
+    expect(
+      evaluateModelAgainstGroupPolicy(manualThrottle, "codex", "gpt-5", "medium", nowMs),
+    ).toEqual({
+      decision: "allow",
+      effortClamped: "low",
+    });
+    expect(evaluateModelAgainstGroupPolicy(manualThrottle, "codex", "gpt-5", "low", nowMs)).toEqual(
+      {
+        decision: "allow",
+      },
+    );
+
+    const timedThrottle = resolveEffectiveGroupPolicy(
+      { id: "g1", name: "G1" },
+      {
+        g1: makePolicy({
+          effortCeiling: "high",
+          pausedMode: "throttle",
+          pausedUntil: futureIso,
+        }),
+      },
+      nowMs,
+    );
+    expect(timedThrottle.effortCeiling).toBe("low");
+    expect(evaluateModelAgainstGroupPolicy(timedThrottle, "codex", "gpt-5", "max", nowMs)).toEqual({
+      decision: "allow",
+      effortClamped: "low",
+    });
+    expect(
+      evaluateModelAgainstGroupPolicy(
+        { ...timedThrottle, effortCeiling: "high" },
+        "codex",
+        "gpt-5",
+        "medium",
+        nowMs,
+      ),
+    ).toEqual({
+      decision: "allow",
+      effortClamped: "low",
+    });
+  });
+
+  it("inherits ancestor pause unless blocked by 2B Full Override", () => {
+    const inherited = resolveEffectiveGroupPolicy(
+      nestedGroup,
+      {
+        root: makePolicy({
+          pausedMode: "block",
+          pausedUntil: futureIso,
+        }),
+        mid: makePolicy({
+          mode: "inherit",
+        }),
+        leaf: makePolicy({
+          mode: "inherit",
+          pausedMode: "block",
+          pausedUntil: pastIso,
+        }),
+      },
+      nowMs,
+    );
+    expect(inherited.pausedMode).toBe("block");
+    expect(inherited.pausedUntil).toBe(futureIso);
+    expect(inherited.pausedByGroupId).toBe("root");
+
+    const overridden = resolveEffectiveGroupPolicy(
+      nestedGroup,
+      {
+        root: makePolicy({
+          pausedMode: "block",
+          pausedUntil: futureIso,
+        }),
+        mid: makePolicy({
+          mode: "override",
+        }),
+        leaf: makePolicy({
+          mode: "inherit",
+        }),
+      },
+      nowMs,
+    );
+    expect(overridden.pausedMode).toBeNull();
+    expect(overridden.pausedUntil).toBeNull();
+    expect(overridden.pausedByGroupId).toBeNull();
+    expect(evaluateModelAgainstGroupPolicy(overridden, "codex", "gpt-5", "high", nowMs)).toEqual({
+      decision: "allow",
+    });
   });
 });

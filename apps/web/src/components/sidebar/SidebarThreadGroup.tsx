@@ -42,6 +42,8 @@ import {
   CircleCheckIcon,
   EllipsisIcon,
   FolderPlusIcon,
+  GaugeIcon,
+  PauseCircleIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -532,7 +534,7 @@ export function SidebarThreadGroup(props: {
   onNewSubgroup?: (() => void) | undefined;
   onEditPolicy?: ((group: CanonicalThreadGroup) => void) | undefined;
   burnPie?: BurnPieProps | undefined;
-  policyBadge?: "auto" | "policy" | null | undefined;
+  policyBadge?: "paused" | "throttled" | "auto" | "policy" | null | undefined;
   tint: ProjectIconColor | undefined;
 }) {
   const gt = useGT();
@@ -840,14 +842,33 @@ export function SidebarThreadGroup(props: {
               {props.policyBadge ? (
                 <span
                   data-testid="sidebar-group-policy-badge"
+                  data-policy-badge={props.policyBadge}
                   className={cn(
-                    "shrink-0 rounded px-1 py-px text-3xs font-medium uppercase tracking-wide",
-                    props.policyBadge === "auto"
-                      ? "bg-success/15 text-success-foreground"
-                      : "bg-foreground/10 text-secondary-label",
+                    "inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-px text-3xs font-medium uppercase tracking-wide",
+                    props.policyBadge === "paused"
+                      ? "border border-destructive/30 bg-destructive/15 text-destructive-foreground"
+                      : props.policyBadge === "throttled"
+                        ? "border border-warning/30 bg-warning/15 text-warning-foreground"
+                        : props.policyBadge === "auto"
+                          ? "bg-success/15 text-success-foreground"
+                          : "bg-foreground/10 text-secondary-label",
                   )}
                 >
-                  {props.policyBadge === "auto" ? gt`auto` : gt`policy`}
+                  {props.policyBadge === "paused" ? (
+                    <>
+                      <PauseCircleIcon aria-hidden className="size-2.5 shrink-0" />
+                      {gt`paused`}
+                    </>
+                  ) : props.policyBadge === "throttled" ? (
+                    <>
+                      <GaugeIcon aria-hidden className="size-2.5 shrink-0" />
+                      {gt`low`}
+                    </>
+                  ) : props.policyBadge === "auto" ? (
+                    gt`auto`
+                  ) : (
+                    gt`policy`
+                  )}
                 </span>
               ) : null}
               {props.burnPie ? (

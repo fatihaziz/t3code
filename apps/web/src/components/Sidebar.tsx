@@ -76,6 +76,7 @@ import {
   threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import { isGroupPauseActive, resolveEffectiveGroupPolicy } from "@t3tools/shared/groupPolicy";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
@@ -1720,21 +1721,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupOutlines.size > 0
       ? resolveHeadingSummary([...pinnedThreads, ...activeThreads], {}).counts
       : null;
-  const resolveGroupPolicyBadge = (groupId: string): "auto" | "policy" | null => {
+  const policyNowMs = Date.parse(useNowMinute());
+  const resolveGroupPolicyBadge = (
+    group: ThreadGroup,
+  ): "paused" | "throttled" | "auto" | "policy" | null => {
+    let fallback: "throttled" | "auto" | "policy" | null = null;
     for (const config of serverConfigMap.values()) {
-      const policy = config.settings.threadGroupPolicies?.[groupId];
-      if (!policy) continue;
-      if (policy.autoRoutingDefault) return "auto";
-      if (
-        policy.mode === "override" ||
-        policy.effortCeiling !== null ||
-        policy.defaultModelSelection !== null ||
-        Object.keys(policy.modelRules).length > 0
+      const policies = config.settings.threadGroupPolicies;
+      if (!policies) continue;
+      const effective = resolveEffectiveGroupPolicy(group, policies, policyNowMs);
+      if (isGroupPauseActive(effective, policyNowMs)) {
+        if (effective.pausedMode === "block") return "paused";
+        if (effective.pausedMode === "throttle") fallback = "throttled";
+      }
+      if (fallback === "throttled") continue;
+      const directPolicy = policies[group.id];
+      if (!directPolicy) continue;
+      if (directPolicy.autoRoutingDefault) {
+        fallback = "auto";
+      } else if (
+        fallback === null &&
+        (directPolicy.mode === "override" ||
+          directPolicy.effortCeiling !== null ||
+          directPolicy.defaultModelSelection !== null ||
+          Object.keys(directPolicy.modelRules).length > 0)
       ) {
-        return "policy";
+        fallback = "policy";
       }
     }
-    return null;
+    return fallback;
   };
   // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
   // the editor would take focus when the row returns.
@@ -4781,7 +4796,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             key={outline.id}
                             outline={outline}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
-                            policyBadge={resolveGroupPolicyBadge(outline.group.id)}
+                            policyBadge={resolveGroupPolicyBadge(outline.group)}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={

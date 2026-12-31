@@ -8,6 +8,7 @@ import { type ThreadGroup, threadGroupPath } from "@t3tools/contracts/orchestrat
 import type {
   ThreadGroupEffortCeiling,
   ThreadGroupModelPolicyState,
+  ThreadGroupPauseMode,
   ThreadGroupPolicy,
   ThreadGroupPolicyMode,
 } from "@t3tools/contracts/settings";
@@ -25,6 +26,9 @@ export interface EffectiveGroupPolicy {
   readonly effortCeiling: ThreadGroupEffortCeiling | null;
   readonly autoRoutingDefault: boolean;
   readonly defaultModelSelection: ModelSelection | null;
+  readonly pausedMode: ThreadGroupPauseMode | null;
+  readonly pausedUntil: string | null;
+  readonly pausedByGroupId: string | null;
   readonly overriddenByGroupId: string | null;
   readonly appliedChainGroupIds: ReadonlyArray<string>;
 }
@@ -41,6 +45,23 @@ export interface SettledGuardThread {
   readonly deletedAt?: unknown;
 }
 
+export function isGroupPauseActive(
+  policy:
+    | {
+        readonly pausedMode?: ThreadGroupPauseMode | null;
+        readonly pausedUntil?: string | null;
+      }
+    | null
+    | undefined,
+  // oxlint-disable-next-line effecttsgo/global-date -- pure sync policy helper accepts nowMs and falls back to wall clock
+  nowMs: number = Date.now(),
+): boolean {
+  if (!policy?.pausedMode) return false;
+  if (policy.pausedUntil == null) return true;
+  const untilMs = Date.parse(policy.pausedUntil);
+  return Number.isFinite(untilMs) && nowMs < untilMs;
+}
+
 /**
  * Walks `threadGroupPath(group)` from leaf up to root.
  * Stops immediately at the first node whose policy sets `mode === "override"`
@@ -50,6 +71,7 @@ export interface SettledGuardThread {
 export function resolveEffectiveGroupPolicy(
   group: ThreadGroup | null | undefined,
   policiesByGroupId: Readonly<Record<string, ThreadGroupPolicy | undefined>>,
+  nowMs?: number,
 ): EffectiveGroupPolicy {
   if (!group) {
     return {
@@ -58,6 +80,9 @@ export function resolveEffectiveGroupPolicy(
       effortCeiling: null,
       autoRoutingDefault: false,
       defaultModelSelection: null,
+      pausedMode: null,
+      pausedUntil: null,
+      pausedByGroupId: null,
       overriddenByGroupId: null,
       appliedChainGroupIds: [],
     };
@@ -85,6 +110,9 @@ export function resolveEffectiveGroupPolicy(
       effortCeiling: null,
       autoRoutingDefault: false,
       defaultModelSelection: null,
+      pausedMode: null,
+      pausedUntil: null,
+      pausedByGroupId: null,
       overriddenByGroupId: null,
       appliedChainGroupIds: [],
     };
@@ -110,6 +138,22 @@ export function resolveEffectiveGroupPolicy(
     }
   }
 
+  let pausedMode: ThreadGroupPauseMode | null = null;
+  let pausedUntil: string | null = null;
+  let pausedByGroupId: string | null = null;
+  for (const entry of chainLeafFirst) {
+    if (isGroupPauseActive(entry.policy, nowMs)) {
+      pausedMode = entry.policy.pausedMode ?? null;
+      pausedUntil = entry.policy.pausedUntil ?? null;
+      pausedByGroupId = entry.id;
+      break;
+    }
+  }
+
+  if (pausedMode === "throttle") {
+    effortCeiling = "low";
+  }
+
   const closestPolicy = chainLeafFirst[0]!.policy;
   return {
     mode: overriddenByGroupId !== null ? "override" : "inherit",
@@ -117,6 +161,9 @@ export function resolveEffectiveGroupPolicy(
     effortCeiling,
     autoRoutingDefault: closestPolicy.autoRoutingDefault,
     defaultModelSelection,
+    pausedMode,
+    pausedUntil,
+    pausedByGroupId,
     overriddenByGroupId,
     appliedChainGroupIds: chainLeafFirst.map((entry) => entry.id),
   };
@@ -138,7 +185,18 @@ export function evaluateModelAgainstGroupPolicy(
   providerInstanceId: string,
   model: string,
   effort?: ThreadGroupEffortCeiling | null,
+  nowMs?: number,
 ): ModelPolicyEvaluation {
+  const pauseActive = isGroupPauseActive(policy, nowMs);
+  if (pauseActive && policy.pausedMode === "block") {
+    return {
+      decision: "block",
+      reason: policy.pausedUntil
+        ? `Group is paused until ${policy.pausedUntil}.`
+        : "Group is paused.",
+    };
+  }
+
   const qualifiedKey = `${providerInstanceId}:${model}`;
   const matchedKey = Object.hasOwn(policy.modelRules, qualifiedKey)
     ? qualifiedKey
@@ -149,10 +207,11 @@ export function evaluateModelAgainstGroupPolicy(
   const decision: ThreadGroupModelPolicyState =
     matchedKey === null ? "allow" : policy.modelRules[matchedKey]!;
 
+  const effectiveCeiling: ThreadGroupEffortCeiling | null =
+    pauseActive && policy.pausedMode === "throttle" ? "low" : policy.effortCeiling;
+
   const clampedResult =
-    effort !== undefined && effort !== null
-      ? clampEffortToCeiling(effort, policy.effortCeiling)
-      : null;
+    effort !== undefined && effort !== null ? clampEffortToCeiling(effort, effectiveCeiling) : null;
 
   const reason =
     decision === "block"

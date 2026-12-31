@@ -572,3 +572,31 @@ export function computeBurnPieGeometry(input: BurnPieGeometryInput): BurnPieGeom
     tone,
   };
 }
+
+/**
+ * Largest-remainder (Hamilton) integer rounding so share lists sum cleanly to 100.
+ */
+export function reconcileRoundedPercentages(values: readonly number[]): readonly number[] {
+  if (values.length === 0) return [];
+  const sanitized = values.map((value) => (Number.isFinite(value) && value > 0 ? value : 0));
+  const total = sanitized.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return sanitized.map(() => 0);
+
+  const exact = sanitized.map((value) => (value / total) * 100);
+  const rounded = exact.map((value) => Math.floor(value));
+  const remainder = 100 - rounded.reduce((sum, value) => sum + value, 0);
+  if (remainder <= 0) return rounded;
+
+  const order = exact
+    .map((value, index) => ({
+      index,
+      fraction: value - rounded[index]!,
+      raw: sanitized[index]!,
+    }))
+    .sort((a, b) => b.fraction - a.fraction || b.raw - a.raw || a.index - b.index);
+
+  for (let i = 0; i < remainder && i < order.length; i += 1) {
+    rounded[order[i]!.index] = rounded[order[i]!.index]! + 1;
+  }
+  return rounded;
+}

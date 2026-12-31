@@ -3,6 +3,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ServerSettings, ThreadGroupEffortCeiling } from "@t3tools/contracts/settings";
 import {
   evaluateModelAgainstGroupPolicy,
+  isGroupPauseActive,
   isThreadSettledForBulkOrAuto,
   resolveEffectiveGroupPolicy,
   type EffectiveGroupPolicy,
@@ -10,7 +11,7 @@ import {
   type SettledGuardThread,
 } from "@t3tools/shared/groupPolicy";
 
-const EFFORT_OPTION_IDS = new Set(["reasoningEffort", "effort"]);
+const EFFORT_OPTION_IDS = new Set(["reasoningEffort", "effort", "thinkingLevel"]);
 
 function normalizeEffortValue(value: unknown): ThreadGroupEffortCeiling | null {
   if (typeof value !== "string") return null;
@@ -72,6 +73,7 @@ export interface GroupPolicyCheckResult {
   readonly modelSelection: ModelSelection;
   readonly blockedMessage: string | null;
   readonly warningMessage: string | null;
+  readonly throttled: boolean;
 }
 
 /**
@@ -84,6 +86,7 @@ export function evaluateGroupPolicyForModelSelection(input: {
   readonly group: ThreadGroup | null | undefined;
   readonly modelSelection: ModelSelection;
   readonly thread?: SettledGuardThread;
+  readonly nowMs?: number;
 }): GroupPolicyCheckResult {
   const passThrough: GroupPolicyCheckResult = {
     policy: null,
@@ -91,13 +94,16 @@ export function evaluateGroupPolicyForModelSelection(input: {
     modelSelection: input.modelSelection,
     blockedMessage: null,
     warningMessage: null,
+    throttled: false,
   };
   if (!input.settings.threadGroupsEnabled || !input.group) return passThrough;
   if (input.thread && isThreadSettledForBulkOrAuto(input.thread)) return passThrough;
   const policies = input.settings.threadGroupPolicies;
   if (Object.keys(policies).length === 0) return passThrough;
 
-  const policy = resolveEffectiveGroupPolicy(input.group, policies);
+  // oxlint-disable-next-line effecttsgo/global-date -- pure sync policy check accepts nowMs and falls back to wall clock
+  const nowMs = input.nowMs ?? Date.now();
+  const policy = resolveEffectiveGroupPolicy(input.group, policies, nowMs);
   if (policy.appliedChainGroupIds.length === 0) return passThrough;
 
   const effort = extractEffortFromModelSelection(input.modelSelection);
@@ -106,19 +112,29 @@ export function evaluateGroupPolicyForModelSelection(input: {
     input.modelSelection.instanceId,
     input.modelSelection.model,
     effort,
+    nowMs,
   );
+  const pauseActive = isGroupPauseActive(policy, nowMs);
+  const throttled = pauseActive && policy.pausedMode === "throttle";
   const modelSelection =
     evaluation.effortClamped !== undefined
       ? clampSelectionEffort(input.modelSelection, evaluation.effortClamped)
       : input.modelSelection;
 
   if (evaluation.decision === "block") {
+    const blockedMessage =
+      pauseActive && policy.pausedMode === "block"
+        ? policy.pausedUntil
+          ? `Group "${input.group.name}" is paused until ${policy.pausedUntil}. Resume it in Usage -> Groups or Group policy to continue.`
+          : `Group "${input.group.name}" is paused. Resume it in Usage -> Groups or Group policy to continue.`
+        : `Model "${input.modelSelection.model}" on "${input.modelSelection.instanceId}" is blocked by group "${input.group.name}" policy (${evaluation.reason ?? "blocked"}). Choose an allowed model or update the group policy.`;
     return {
       policy,
       evaluation,
       modelSelection,
-      blockedMessage: `Model "${input.modelSelection.model}" on "${input.modelSelection.instanceId}" is blocked by group "${input.group.name}" policy (${evaluation.reason ?? "blocked"}). Choose an allowed model or update the group policy.`,
+      blockedMessage,
       warningMessage: null,
+      throttled,
     };
   }
   return {
@@ -127,5 +143,6 @@ export function evaluateGroupPolicyForModelSelection(input: {
     modelSelection,
     blockedMessage: null,
     warningMessage: evaluation.decision === "warn" ? (evaluation.reason ?? null) : null,
+    throttled,
   };
 }

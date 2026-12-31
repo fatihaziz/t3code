@@ -98,6 +98,9 @@ export type ThreadGroupEffortCeiling = typeof ThreadGroupEffortCeiling.Type;
 export const ThreadGroupPolicyMode = Schema.Literals(["inherit", "override"]);
 export type ThreadGroupPolicyMode = typeof ThreadGroupPolicyMode.Type;
 
+export const ThreadGroupPauseMode = Schema.Literals(["block", "throttle"]);
+export type ThreadGroupPauseMode = typeof ThreadGroupPauseMode.Type;
+
 export const ThreadGroupPolicySchema = Schema.Struct({
   mode: ThreadGroupPolicyMode.pipe(Schema.withDecodingDefault(Effect.succeed("inherit" as const))),
   modelRules: Schema.Record(Schema.String, ThreadGroupModelPolicyState).pipe(
@@ -110,6 +113,10 @@ export const ThreadGroupPolicySchema = Schema.Struct({
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  pausedMode: Schema.NullOr(ThreadGroupPauseMode).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  pausedUntil: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type ThreadGroupPolicy = typeof ThreadGroupPolicySchema.Type;
 

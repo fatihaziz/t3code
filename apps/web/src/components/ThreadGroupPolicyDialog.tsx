@@ -5,6 +5,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ThreadGroupEffortCeiling,
   ThreadGroupModelPolicyState,
+  ThreadGroupPauseMode,
   ThreadGroupPolicy,
   ThreadGroupPolicyMode,
 } from "@t3tools/contracts/settings";
@@ -12,14 +13,25 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { threadGroupBreadcrumb } from "@t3tools/client-runtime/state/thread-groups";
 import {
   clampEffortToCeiling,
+  isGroupPauseActive,
   isThreadSettledForBulkOrAuto,
   resolveEffectiveGroupPolicy,
 } from "@t3tools/shared/groupPolicy";
 import { createModelSelection } from "@t3tools/shared/model";
 import { msg, useGT, useMessages } from "gt-react";
-import { LayersIcon, PlayIcon, RotateCcwIcon, RouteIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  GaugeIcon,
+  LayersIcon,
+  PauseCircleIcon,
+  PlayCircleIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  RouteIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { useState } from "react";
 
+import { useNowMinute } from "../hooks/useNowMinute";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../modelSelection";
 import { providerInstanceEntriesFor } from "../providerInstances";
@@ -104,6 +116,16 @@ function clampSelectionEffort(
   return changed ? { ...selection, options: nextOptions } : selection;
 }
 
+function formatPauseExpiry(epochMs: number): string {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(epochMs);
+}
+
 function emptyPolicy(): ThreadGroupPolicy {
   return {
     mode: "inherit",
@@ -111,6 +133,8 @@ function emptyPolicy(): ThreadGroupPolicy {
     effortCeiling: null,
     autoRoutingDefault: false,
     defaultModelSelection: null,
+    pausedMode: null,
+    pausedUntil: null,
   };
 }
 
@@ -160,8 +184,13 @@ export function ThreadGroupPolicyDialog({
   const [defaultModelSelection, setDefaultModelSelection] = useState<ModelSelection | null>(
     storedPolicy?.defaultModelSelection ?? null,
   );
+  const [pausedMode, setPausedMode] = useState<ThreadGroupPauseMode | null>(
+    storedPolicy?.pausedMode ?? null,
+  );
+  const [pausedUntil, setPausedUntil] = useState<string | null>(storedPolicy?.pausedUntil ?? null);
   const [isSaving, setIsSaving] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
+  const nowMs = Date.parse(useNowMinute());
 
   const openKey = open ? `${environmentId}:${group.id}` : null;
   if (openKey !== lastOpenKey) {
@@ -173,6 +202,8 @@ export function ThreadGroupPolicyDialog({
       setEffortCeiling(current?.effortCeiling ?? null);
       setAutoRoutingDefault(current?.autoRoutingDefault ?? false);
       setDefaultModelSelection(current?.defaultModelSelection ?? null);
+      setPausedMode(current?.pausedMode ?? null);
+      setPausedUntil(current?.pausedUntil ?? null);
     }
   }
 
@@ -197,6 +228,23 @@ export function ThreadGroupPolicyDialog({
     effortCeiling,
     autoRoutingDefault,
     defaultModelSelection,
+    pausedMode,
+    pausedUntil,
+  };
+  const isPauseActive = isGroupPauseActive({ pausedMode, pausedUntil }, nowMs);
+  const activePauseMode: ThreadGroupPauseMode | null = isPauseActive ? pausedMode : null;
+  const pausedUntilMs = pausedUntil ? Date.parse(pausedUntil) : Number.NaN;
+  const hasFuturePauseExpiry =
+    isPauseActive && Number.isFinite(pausedUntilMs) && pausedUntilMs > nowMs;
+
+  const handleSelectPauseMode = (nextMode: ThreadGroupPauseMode | null) => {
+    if (nextMode === null) {
+      setPausedMode(null);
+      setPausedUntil(null);
+      return;
+    }
+    setPausedMode(nextMode);
+    setPausedUntil(hasFuturePauseExpiry ? pausedUntil : null);
   };
   const previewPolicies: Readonly<Record<string, ThreadGroupPolicy | undefined>> = {
     ...storedPolicies,
@@ -301,6 +349,8 @@ export function ThreadGroupPolicyDialog({
       setEffortCeiling(reset.effortCeiling);
       setAutoRoutingDefault(reset.autoRoutingDefault);
       setDefaultModelSelection(reset.defaultModelSelection);
+      setPausedMode(reset.pausedMode);
+      setPausedUntil(reset.pausedUntil);
       toastManager.add({
         type: "success",
         title: gt`Group policy cleared`,
@@ -510,6 +560,90 @@ export function ThreadGroupPolicyDialog({
                 checked={autoRoutingDefault}
                 onCheckedChange={(checked) => setAutoRoutingDefault(Boolean(checked))}
               />
+            </div>
+
+            {/* Quota guard pause / throttle toggle */}
+            <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <Label>{gt`Quota guard`}</Label>
+                  <p className="text-xs text-muted-foreground">
+                    {activePauseMode === "block"
+                      ? hasFuturePauseExpiry
+                        ? gt`New runs are blocked until ${{ time: formatPauseExpiry(pausedUntilMs) }}.`
+                        : gt`New runs are blocked until resumed.`
+                      : activePauseMode === "throttle"
+                        ? hasFuturePauseExpiry
+                          ? gt`Effort is clamped to Low until ${{ time: formatPauseExpiry(pausedUntilMs) }}.`
+                          : gt`Effort is clamped to Low until resumed.`
+                        : gt`Runs follow model rules and effort ceiling.`}
+                  </p>
+                </div>
+                {activePauseMode === "block" ? (
+                  <Badge variant="error" size="sm">
+                    <PauseCircleIcon aria-hidden="true" />
+                    {gt`Paused (blocks new runs)`}
+                  </Badge>
+                ) : activePauseMode === "throttle" ? (
+                  <Badge variant="warning" size="sm">
+                    <GaugeIcon aria-hidden="true" />
+                    {gt`Throttled (Low effort)`}
+                  </Badge>
+                ) : (
+                  <Badge variant="success" size="sm">
+                    <PlayCircleIcon aria-hidden="true" />
+                    {gt`Active`}
+                  </Badge>
+                )}
+              </div>
+              <div
+                role="group"
+                aria-label={gt`Quota guard mode`}
+                className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 p-1"
+              >
+                <button
+                  type="button"
+                  data-testid="group-policy-pause-active"
+                  aria-pressed={activePauseMode === null}
+                  onClick={() => handleSelectPauseMode(null)}
+                  className={
+                    activePauseMode === null
+                      ? "flex cursor-pointer items-center justify-center gap-1.5 rounded bg-background px-2 py-1.5 text-xs font-medium text-foreground shadow-xs ring-1 ring-border/70 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      : "flex cursor-pointer items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  }
+                >
+                  <PlayCircleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{gt`Active`}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="group-policy-pause-throttle"
+                  aria-pressed={activePauseMode === "throttle"}
+                  onClick={() => handleSelectPauseMode("throttle")}
+                  className={
+                    activePauseMode === "throttle"
+                      ? "flex cursor-pointer items-center justify-center gap-1.5 rounded bg-warning/15 px-2 py-1.5 text-xs font-medium text-warning-foreground ring-1 ring-warning/35 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      : "flex cursor-pointer items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  }
+                >
+                  <GaugeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{gt`Soft throttle (Low)`}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="group-policy-pause-block"
+                  aria-pressed={activePauseMode === "block"}
+                  onClick={() => handleSelectPauseMode("block")}
+                  className={
+                    activePauseMode === "block"
+                      ? "flex cursor-pointer items-center justify-center gap-1.5 rounded bg-destructive/15 px-2 py-1.5 text-xs font-medium text-destructive-foreground ring-1 ring-destructive/35 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      : "flex cursor-pointer items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  }
+                >
+                  <PauseCircleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{gt`Pause (Block)`}</span>
+                </button>
+              </div>
             </div>
 
             {/* Safe bulk-apply bar */}

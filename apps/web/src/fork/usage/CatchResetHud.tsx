@@ -3,10 +3,13 @@ import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId, ThreadGroupId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { UsageCatchResetSettings } from "@t3tools/contracts/settings";
 import type { GroupSpendEntry, ThreadSpend } from "@t3tools/contracts/usage";
+import { Link } from "@tanstack/react-router";
+import { isGroupPauseActive } from "@t3tools/shared/groupPolicy";
 import {
   type CatchResetBudget,
   computeBurnPieGeometry,
   computeCatchResetBudget,
+  reconcileRoundedPercentages,
 } from "@t3tools/shared/limitCatchReset";
 import type { LimitForecast, UsageSpan } from "@t3tools/shared/limitForecast";
 import {
@@ -21,7 +24,7 @@ import {
   resolveSubscriptionMonthlyPriceUsd,
 } from "@t3tools/shared/usageQuotaEfficiency";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowUpRightIcon, BarChart3Icon, ChevronDownIcon, RefreshCwIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
@@ -31,9 +34,13 @@ import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { formatRate } from "~/components/usage/UsageLimitChart";
 import { forecastWindow, mainWindow } from "~/components/usage/UsageLimitPool";
 import { useLimitUsage } from "~/components/usage/useLimitUsage";
-import { DEFAULT_LIMITS_VIEW } from "~/components/usage/usagePagePreferences";
+import {
+  DEFAULT_LIMITS_VIEW,
+  readUsagePagePreferences,
+  saveUsagePagePreferences,
+} from "~/components/usage/usagePagePreferences";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { useClientSettings } from "~/hooks/useSettings";
+import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { useLimitHistory } from "~/state/limitHistory";
 import { environmentPresentations } from "~/state/presentation";
@@ -133,7 +140,7 @@ export function buildBurnPieTooltip(summary: CatchResetPoolSummary): string {
   return parts.join(" · ");
 }
 
-function buildCatchResetSnapshot(input: {
+export function buildCatchResetSnapshot(input: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly historyOf: ReturnType<typeof useLimitHistory>;
   readonly now: number;
@@ -231,7 +238,7 @@ function deltaToneClass(budget: CatchResetBudget): string {
   return "text-info-foreground";
 }
 
-function summarizeGroupPeriod(
+export function summarizeGroupPeriod(
   period: ThreadSpend["today"],
   overrides: Readonly<Record<string, number>>,
   usdToIdrRate: number,
@@ -263,7 +270,7 @@ function summarizeGroupPeriod(
   };
 }
 
-function WorkdayFloorBar({
+export function WorkdayFloorBar({
   summary,
   now,
 }: {
@@ -400,38 +407,41 @@ function WorkdayFloorBar({
   );
 }
 
-function GroupSpendSection({
+function GroupSpendContent({
   environmentId,
   groups,
+  now,
 }: {
-  readonly environmentId: EnvironmentId | null;
+  readonly environmentId: EnvironmentId;
   readonly groups: readonly CatchResetGroupRef[];
+  readonly now: number;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [windowKey, setWindowKey] = useState<"sevenDays" | "today">("sevenDays");
   const rate = useClientSettings((s) => s.usageUsdToIdrRate);
   const overrides = useClientSettings((s) => s.usageSubscriptionPricesUsd);
+  const threadGroupPolicies = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.threadGroupPolicies,
+  );
   const allowed = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
 
   const timeZone = resolveLocalTimeZone();
-  const queryInput =
-    environmentId !== null && allowed && groups.length > 0
-      ? serverEnvironment.groupSpend({
-          environmentId,
-          input: {
-            timeZone,
-            groups: groups.map((group) => ({
-              groupId: ThreadGroupId.make(group.groupId),
-              threadIds: group.threadIds,
-            })),
-          },
-        })
-      : null;
+  const queryInput = allowed
+    ? serverEnvironment.groupSpend({
+        environmentId,
+        input: {
+          timeZone,
+          groups: groups.map((group) => ({
+            groupId: ThreadGroupId.make(group.groupId),
+            threadIds: group.threadIds,
+          })),
+        },
+      })
+    : null;
 
   const query = useEnvironmentQuery(queryInput, messages);
-
-  if (groups.length === 0 || environmentId === null) return null;
 
   const nameByGroupId = new Map(groups.map((group) => [group.groupId, group.name] as const));
   const entries: readonly GroupSpendEntry[] = query.data?.entries ?? [];
@@ -447,6 +457,7 @@ function GroupSpendSection({
     .filter((row) => row.percent > 0)
     .sort((a, b) => b.percent - a.percent);
   const totalPct = rows.reduce((sum, row) => sum + row.percent, 0);
+  const roundedShares = reconcileRoundedPercentages(rows.map((row) => row.percent));
 
   return (
     <div className="space-y-2 pt-3">
@@ -491,14 +502,28 @@ function GroupSpendSection({
         </p>
       ) : (
         <ul className="space-y-1.5">
-          {rows.slice(0, 6).map((row) => {
+          {rows.slice(0, 6).map((row, index) => {
             const shareOfTotal = totalPct > 0 ? (row.percent / totalPct) * 100 : 0;
+            const roundedShare = roundedShares[index] ?? 0;
+            const policy = threadGroupPolicies[row.groupId];
+            const pauseMode = isGroupPauseActive(policy, now) ? (policy?.pausedMode ?? null) : null;
             return (
               <li key={row.groupId} className="space-y-0.5 text-2xs tabular-nums">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate font-medium text-foreground">{row.name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-medium text-foreground">{row.name}</span>
+                    {pauseMode === "block" ? (
+                      <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs font-medium text-destructive-foreground">
+                        {gt`Paused`}
+                      </span>
+                    ) : pauseMode === "throttle" ? (
+                      <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs font-medium text-warning-foreground">
+                        {gt`Throttled`}
+                      </span>
+                    ) : null}
+                  </span>
                   <span className="shrink-0 text-muted-foreground">
-                    {Math.round(shareOfTotal)}%
+                    {roundedShare}%
                     {row.idr !== null && row.idr >= 1 ? ` · ≈${RUPIAH.format(row.idr)}` : null}
                     {row.partial ? " *" : null}
                   </span>
@@ -518,16 +543,31 @@ function GroupSpendSection({
   );
 }
 
+function GroupSpendSection({
+  environmentId,
+  groups,
+  now,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly groups: readonly CatchResetGroupRef[];
+  readonly now: number;
+}) {
+  if (groups.length === 0 || environmentId === null) return null;
+  return <GroupSpendContent environmentId={environmentId} groups={groups} now={now} />;
+}
+
 function CatchResetHudPanel({
   environmentId,
   environmentIds,
   groups,
   catchResetSettings,
+  onClose,
 }: {
   readonly environmentId: EnvironmentId | null;
   readonly environmentIds: ReadonlySet<EnvironmentId> | null;
   readonly groups: readonly CatchResetGroupRef[];
   readonly catchResetSettings?: UsageCatchResetSettings | undefined;
+  readonly onClose: () => void;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const historyOf = useLimitHistory();
@@ -605,7 +645,25 @@ function CatchResetHudPanel({
         </ul>
       </div>
 
-      <GroupSpendSection environmentId={environmentId} groups={groups} />
+      <GroupSpendSection environmentId={environmentId} groups={groups} now={now} />
+
+      <div className="mt-3 border-t border-border/60 pt-2.5">
+        <Link
+          to="/usage"
+          data-testid="catch-reset-open-group-analytics"
+          onClick={() => {
+            saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "groups" });
+            onClose();
+          }}
+          className="flex h-7 w-full items-center justify-between gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <BarChart3Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">{gt`Group analytics`}</span>
+          </span>
+          <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </Link>
+      </div>
     </div>
   );
 }
@@ -696,6 +754,7 @@ export function CatchResetHud({
               environmentIds={environmentIds}
               groups={groups}
               catchResetSettings={catchResetSettings}
+              onClose={() => setOpen(false)}
             />
           ) : null}
         </div>

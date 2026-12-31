@@ -18,6 +18,7 @@ import {
   CoinsIcon,
   DollarSignIcon,
   GaugeIcon,
+  LayersIcon,
   ServerIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
@@ -73,6 +74,7 @@ import {
   UsageDeltaBadge,
   type UsageComparePreset,
 } from "~/fork/usage/UsageCompareBar";
+import { UsageGroupsSection } from "~/fork/usage/UsageGroupsSection";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { cn } from "../../lib/utils";
 import {
@@ -169,6 +171,7 @@ const METRIC_ICONS: Record<UsageMetric, typeof DollarSignIcon> = {
   cost: DollarSignIcon,
   tokens: CoinsIcon,
   limits: GaugeIcon,
+  groups: LayersIcon,
 };
 
 const providerLabel = (provider: UsageReportingKind) => REPORTING_PRESENTATION[provider].label;
@@ -376,7 +379,8 @@ export function UsagePage() {
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
-  const hideUsagePeriod = showingLimits;
+  const showingGroups = metric === "groups";
+  const hideUsagePeriod = showingLimits || showingGroups;
   const comparePreset: UsageComparePreset = preferences.comparePreset ?? "off";
   const todayMode: UsageComparisonTodayMode = preferences.compareTodayMode ?? "elapsed";
   const completedDaysOnly = preferences.compareCompletedDaysOnly === true;
@@ -392,6 +396,7 @@ export function UsagePage() {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
+  const [groupsRefreshNonce, setGroupsRefreshNonce] = useState(0);
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [pinned, setPinned] = useState<UsageReportingKind | null>(null);
@@ -611,7 +616,7 @@ export function UsagePage() {
     updatePreferences({ metric: "tokens", comparePreset: "custom" });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
-    if (nextMetric === "limits") {
+    if (nextMetric === "limits" || nextMetric === "groups") {
       setPinned(null);
       setLimitsNow(Date.now());
     }
@@ -699,6 +704,16 @@ export function UsagePage() {
         });
       return;
     }
+    if (showingGroups) {
+      refreshingRef.current = true;
+      setIsRefreshing(true);
+      setGroupsRefreshNonce((nonce) => nonce + 1);
+      void refreshLimits().finally(() => {
+        refreshingRef.current = false;
+        setIsRefreshing(false);
+      });
+      return;
+    }
     if (comparing) {
       const freshNow = Date.now();
       setCompareNowMs(freshNow);
@@ -777,8 +792,8 @@ export function UsagePage() {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
   useEffect(() => {
-    if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
-  }, [showingLimits, connectedLimitsEnvironments]);
+    if ((showingLimits || showingGroups) && connectedLimitsEnvironments) autoRefreshLimits();
+  }, [showingLimits, showingGroups, connectedLimitsEnvironments]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
   const hours =
@@ -846,7 +861,7 @@ export function UsagePage() {
             view={limitsView}
             onViewChange={(limits) => updatePreferences({ limits })}
           />
-        ) : (
+        ) : showingGroups ? null : (
           <UsageDateRangePicker
             presetDays={windowDays}
             window={shownWindow}
@@ -877,7 +892,7 @@ export function UsagePage() {
             selected={limitProvider}
             onSelect={setLimitProvider}
           />
-        ) : (
+        ) : showingGroups ? null : (
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
             onChange={(next) => {
@@ -888,7 +903,13 @@ export function UsagePage() {
         )}
         <Button
           onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
+          aria-label={
+            showingLimits
+              ? gt`Refresh limits`
+              : showingGroups
+                ? gt`Refresh groups`
+                : gt`Refresh usage`
+          }
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!hideUsagePeriod && !canReadDiagnostics)}
           size="icon"
@@ -924,11 +945,21 @@ export function UsagePage() {
                 {environments.length === 0
                   ? showingLimits
                     ? gt`Connect an environment to see limits.`
-                    : gt`Connect an environment to see usage.`
+                    : showingGroups
+                      ? gt`Connect an environment to see groups.`
+                      : gt`Connect an environment to see usage.`
                   : showingLimits
                     ? gt`Select an environment to see limits.`
-                    : gt`Select an environment to see usage.`}
+                    : showingGroups
+                      ? gt`Select an environment to see groups.`
+                      : gt`Select an environment to see usage.`}
               </p>
+            ) : showingGroups ? (
+              <UsageGroupsSection
+                selectedEnvironmentIds={selectedEnvironmentIds}
+                now={limitsNow}
+                refreshNonce={groupsRefreshNonce}
+              />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
