@@ -201,6 +201,37 @@ describe("thread execution presentation", () => {
     expect(
       deriveThreadRuntime({ ...projection, runs: [failed, run("new", 2, "running")] }),
     ).toMatchObject({ status: "running", lastError: null, lastErrorClass: null });
+    const completedFailed = { ...failed, completedAt: now };
+    const permissionFailed = {
+      ...projection,
+      runs: [completedFailed],
+      turnItems: [
+        { ...item, failure: { ...item.failure, class: "permission_error" as const, code: null } },
+      ],
+    };
+    const cancelledRetryBeforeStart = {
+      ...run("retry-cancelled", 2, "cancelled"),
+      startedAt: null,
+      completedAt: DateTime.makeUnsafe("2026-07-28T10:01:00.000Z"),
+    };
+    const restartedDuringRetry = {
+      ...permissionFailed,
+      runs: [completedFailed, cancelledRetryBeforeStart],
+    };
+    const restartedRuntime = deriveThreadRuntime(restartedDuringRetry);
+    expect(restartedRuntime).toMatchObject({ status: "cancelled", lastErrorClass: null });
+    expect(deriveResumableRunId(restartedDuringRetry, restartedRuntime)).toBe(completedFailed.id);
+    const cancelledRetryAfterStart = {
+      ...cancelledRetryBeforeStart,
+      startedAt: DateTime.makeUnsafe("2026-07-28T10:00:30.000Z"),
+    };
+    const startedThenCancelled = {
+      ...permissionFailed,
+      runs: [completedFailed, cancelledRetryAfterStart],
+    };
+    expect(
+      deriveResumableRunId(startedThenCancelled, deriveThreadRuntime(startedThenCancelled)),
+    ).toBeNull();
   });
 
   it.each([

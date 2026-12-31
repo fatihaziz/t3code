@@ -470,10 +470,21 @@ export function deriveResumableRunId(
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
   const failure = latestRootProviderFailure(run, projection.turnItems);
+  const latest = latestUnheldRun(projection.runs);
+  // A newer run cancelled before starting (e.g. server restart during Retry) hides the
+  // failed run's lastErrorClass from runtime even though latestExecutedRun still targets it.
+  const supersededByPreStartCancel =
+    latest !== null &&
+    run !== null &&
+    latest.id !== run.id &&
+    latest.status === "cancelled" &&
+    latest.startedAt === null;
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&
-      ((runtime?.lastErrorClass === failure?.class && supportsManualFailureRetry(failure)) ||
+      (((runtime?.lastErrorClass === failure?.class ||
+        (supersededByPreStartCancel && runtime !== null && runtime.lastErrorClass === null)) &&
+        supportsManualFailureRetry(failure)) ||
         // The provider never saw the message; once the folder is restored or moved, resend it.
         failure?.code === WORKSPACE_MISSING_ERROR_CODE));
   if (!resumable) return null;
