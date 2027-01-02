@@ -1,6 +1,6 @@
 import {
   type collectLimitAccounts,
-  displayLimitWindows,
+  limitPageWindows,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -272,6 +272,7 @@ export function ActiveSegmentPopover({
   actions,
   payload,
   pools,
+  showOtherModels = false,
   presentations,
   now,
 }: {
@@ -279,11 +280,12 @@ export function ActiveSegmentPopover({
   readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
   readonly payload: SegmentPayload;
   readonly pools: readonly LimitPool[];
+  readonly showOtherModels?: boolean;
   readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
   const available = pools.some((pool) =>
-    displayLimitWindows(pool).some((window) =>
+    limitPageWindows(pool, showOtherModels).windows.some((window) =>
       window.members.some(
         (member) =>
           member.account.key === payload.account.key &&

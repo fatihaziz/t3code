@@ -271,6 +271,7 @@ export interface FakeThread {
   readonly attempts?: OrchestrationV2ThreadProjection["attempts"];
   readonly nodes?: OrchestrationV2ThreadProjection["nodes"];
   readonly plans?: OrchestrationV2ThreadProjection["plans"];
+  /** An item of another thread shows as inherited, as in a fork of that thread. */
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
 }
@@ -365,8 +366,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
     (item, position) => ({
       position,
-      visibility: "local",
-      sourceThreadId: thread.id,
+      visibility: item.threadId === thread.id ? "local" : "inherited",
+      sourceThreadId: item.threadId,
       sourceItemId: item.id,
       item,
     }),
@@ -584,6 +585,7 @@ const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
   subscribeServerConfig: subscribeConfig,
   ready: Effect.void,
   probe: Effect.void,
+  socketOpened: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
   closed: Effect.never,

@@ -31,7 +31,6 @@ import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Si
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { threadGroupPath, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -56,7 +55,6 @@ import { BurnPie, type BurnPieProps } from "../../fork/usage/BurnPie";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
-import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
@@ -508,7 +506,7 @@ export function SidebarThreadGroup(props: {
   canPin: boolean;
   /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
   onPin: (outlineId: string) => void;
-  /** Dragging the heading moves the group. */
+  /** Dragging the heading moves the group, or its threads to a captain. */
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
@@ -535,7 +533,6 @@ export function SidebarThreadGroup(props: {
   onEditPolicy?: ((group: CanonicalThreadGroup) => void) | undefined;
   burnPie?: BurnPieProps | undefined;
   policyBadge?: "paused" | "throttled" | "auto" | "policy" | null | undefined;
-  tint: ProjectIconColor | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section, depth, ancestorGroupIds } = props.outline;
@@ -698,13 +695,6 @@ export function SidebarThreadGroup(props: {
       className={cn(
         "group/thread-group relative flex shrink-0 list-none",
         isMissionCard ? "items-stretch pt-1 pb-0.5" : "h-8 items-center",
-        props.tint &&
-          cn(
-            "isolate before:absolute before:inset-x-0 before:bottom-0 before:-z-10",
-            isMissionCard ? "before:top-1 before:bottom-0.5 before:rounded-t-md" : "before:-top-px",
-            collapsed && isMissionCard && "before:rounded-b-md",
-            projectIconTintClassName(props.tint),
-          ),
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
         props.followsGroupDrag && "z-20 bg-sidebar",
       )}

@@ -15,7 +15,7 @@ layer("161_TimelineHistoryReadIndexes", (it) => {
   it.effect(
     "keeps ordinal buckets exact across backfill, inserts, ordinal/thread moves, and deletes",
     () =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 165 });
 
@@ -65,7 +65,7 @@ layer("161_TimelineHistoryReadIndexes", (it) => {
         };
 
         const assertExact = (threadId: string, probes: ReadonlyArray<readonly [number, string]>) =>
-          Effect.gen(function*() {
+          Effect.gen(function* () {
             const [totalRow] = yield* sql<{ readonly count: number }>`
             SELECT COALESCE(SUM(item_count), 0) AS count
             FROM orchestration_v2_projection_turn_item_ordinal_buckets

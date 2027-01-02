@@ -105,6 +105,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import {
   Menu,
   MenuCheckboxItem,
@@ -311,17 +312,24 @@ function UsageModelDialogHost({
   readonly onSetPrice: (model: string) => void;
 }) {
   const selectedKey = useAtomValue(selectedUsageModelKeyAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the shared selected-model atom on unmount
-  useEffect(() => () => selectUsageModel(null), []);
-  if (selectedKey === null) return null;
-  const currentModel = models.find(
-    (candidate) => `${candidate.provider}:${candidate.model}` === selectedKey,
-  );
-  const baselineModel = comparison?.modelsB.find(
-    (candidate) => `${candidate.provider}:${candidate.model}` === selectedKey,
-  );
+  const currentModel =
+    selectedKey === null
+      ? undefined
+      : models.find((candidate) => `${candidate.provider}:${candidate.model}` === selectedKey);
+  const baselineModel =
+    selectedKey === null
+      ? undefined
+      : comparison?.modelsB.find(
+          (candidate) => `${candidate.provider}:${candidate.model}` === selectedKey,
+        );
   const model =
     currentModel ?? (baselineModel !== undefined ? emptyModelTotals(baselineModel) : undefined);
+  const isOpen = model !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the shared selected-model atom on unmount or when the model leaves the results, so its return does not reopen the dialog
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => selectUsageModel(null);
+  }, [isOpen]);
   if (model === undefined) return null;
   return (
     <UsageModelDialog
@@ -554,9 +562,8 @@ export function UsagePage() {
   const limitsView = preferences.limits ?? DEFAULT_LIMITS_VIEW;
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
-    const nextPreferences = { ...preferences, ...patch };
-    setPreferences(nextPreferences);
-    saveUsagePagePreferences(nextPreferences);
+    setPreferences((current) => ({ ...current, ...patch }));
+    saveUsagePagePreferences(patch);
   };
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
@@ -655,6 +662,7 @@ export function UsagePage() {
       return;
 
     const command = resolveUsageShortcut(event, keybindings);
+    if (isLayerOpenAboveAppModal()) return;
     if (pinned !== null && usageEscapeCloses(event)) {
       event.preventDefault();
       event.stopPropagation();
@@ -676,7 +684,7 @@ export function UsagePage() {
       (command !== null || usageShortcutBlocked(event.target)
         ? undefined
         : steppedMetric(event, metric));
-    if (!nextMetric && !periodOption) return;
+    if (!nextMetric && (!periodOption || hideUsagePeriod)) return;
 
     event.preventDefault();
     event.stopPropagation();

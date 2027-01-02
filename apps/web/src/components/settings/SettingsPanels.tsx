@@ -5,6 +5,7 @@ import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { parseEfficientContextLimitInput } from "~/lib/contextRotation";
 
 import { useAtomValue } from "@effect/atom-react";
+import { BoringSidebarRow } from "./BoringSidebarSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -113,6 +114,7 @@ import { Input } from "../ui/input";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { PhoneAlertHoldSetting } from "./PhoneAlertHoldSetting";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -566,6 +568,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.boringSidebarEnabled !== DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled
+      ? [gt`Boring sidebar (group by project)`]
+      : []),
+    ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
+      ? [gt`Two-line folder rows`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -665,7 +673,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`New worktrees start from remote`]
       : []),
     ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
-      ? [gt`Add project base directory`]
+      ? [gt`Projects folder`]
       : []),
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? [gt`Clone into host folders`]
@@ -785,6 +793,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
+      boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1129,6 +1139,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <PhoneAlertHoldSetting />
         <SettingsRow
           {...setting("in-app-notifications")}
           description={
@@ -1253,7 +1264,7 @@ export function GeneralSettingsPanel() {
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
+              the inbox when they need you. The boring sidebar has no Working section.
             </T>
           }
           resetAction={
@@ -1279,6 +1290,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <BoringSidebarRow />
       </SettingsSection>
 
       <SettingsSection {...subsection("confirmations")}>
@@ -2519,12 +2531,12 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["addProjectBaseDirectory"]}
           {...setting("add-project-starts-in")}
-          description={gt`Leave empty to use "~/" when the Add Project browser opens.`}
+          description={gt`New projects and clones go in this folder, and Add project opens it. Choose a folder that exists.`}
           resetAction={
             settings.addProjectBaseDirectory !==
             DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory ? (
               <SettingResetButton
-                ariaLabel={gt`Reset add project base directory to default`}
+                ariaLabel={gt`Reset projects folder to default`}
                 onClick={() =>
                   updateSettings({
                     addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
@@ -2541,9 +2553,9 @@ export function ThreadsSettingsPanel() {
               value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
               onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
               normalizeDraft={resolvePastedPath}
-              placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : "~/"}
+              placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : gt`Default`}
               spellCheck={false}
-              aria-label={gt`Add project base directory`}
+              aria-label={gt`Projects folder`}
             />
           }
         />
@@ -2828,6 +2840,7 @@ export function ThreadsSettingsPanel() {
                             textGenerationModelSelection,
                             instanceId,
                             model,
+                            textGenerationModelInstanceEntries,
                           ),
                         },
                         textGenerationProviders,

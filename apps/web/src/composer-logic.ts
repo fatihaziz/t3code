@@ -37,6 +37,7 @@ export type ComposerSlashCommand =
   | "clear"
   | "fork"
   | ComposerTaskCommand
+  | "captain"
   | "wrapped";
 export type ComposerSubmissionIntent =
   | "foreground"

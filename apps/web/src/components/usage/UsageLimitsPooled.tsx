@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  limitPageWindows,
   type LimitPool,
   type LimitPoolMember,
   type LimitPoolWindow,
@@ -23,6 +24,7 @@ import type {
 } from "@t3tools/contracts/usage";
 import { computeMetricDelta, formatUsageDayInTimeZone } from "@t3tools/shared/usageCompare";
 import { formatDayShort } from "@t3tools/shared/usageFormat";
+import * as Schema from "effect/Schema";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -39,6 +41,7 @@ import {
   AlertTriangleIcon,
   ArrowUpRightIcon,
   ChevronDownIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   HistoryIcon,
   InfoIcon,
@@ -54,6 +57,7 @@ import {
   formatCompactPercent,
 } from "~/fork/usage/UsageQuotaEfficiencyDisplay";
 import { QuotaYieldPanels, type QuotaScopeTarget } from "~/fork/usage/UsageQuotaYield";
+import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
@@ -66,6 +70,7 @@ import { Alert, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AccountChip,
@@ -842,6 +847,13 @@ function QuotaSourceWindowRow({
 }
 
 const NO_USAGE: LimitUsage = new Map();
+const SHOW_OTHER_MODELS_KEY = "t3code:usage-limits:show-other-models";
+
+// A choice storage rejects still applies for this session.
+const saveShowOtherModels = (show: boolean) =>
+  writeLocalStorageValue(SHOW_OTHER_MODELS_KEY, show, false, Schema.Boolean, {
+    keepRejected: true,
+  });
 
 export function UsageLimitsPooled({
   presentations,
@@ -873,6 +885,7 @@ export function UsageLimitsPooled({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
+  const [showOtherModels] = useLocalStorage(SHOW_OTHER_MODELS_KEY, false, Schema.Boolean);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const fallbackHistory = useUsageQuotaHistory(null, {
@@ -939,10 +952,45 @@ export function UsageLimitsPooled({
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );
   const shownPools = pools.filter(({ driver }) => selected === null || driver === selected);
-  const asideOf = (pool: LimitPool) =>
-    externalLinks
-      .filter((link) => link.driver === pool.driver)
-      .map((link) => <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />);
+  const asideOf = (pool: LimitPool, hasOtherModels: boolean) => {
+    const label =
+      (PROVIDER_PRESENTATION as Readonly<Record<string, { readonly label: string }>>)[pool.driver]
+        ?.label ?? String(pool.driver);
+    return (
+      <>
+        {externalLinks
+          .filter((link) => link.driver === pool.driver)
+          .map((link) => (
+            <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
+          ))}
+        {hasOtherModels ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  className="-my-0.5 ms-auto"
+                  aria-label={gt`More actions for ${{ label }}`}
+                />
+              }
+            >
+              <EllipsisIcon className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuCheckboxItem
+                variant="switch"
+                checked={showOtherModels}
+                onCheckedChange={saveShowOtherModels}
+              >
+                {gt`Other models`}
+              </MenuCheckboxItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </>
+    );
+  };
 
   return (
     <div className={cn("flex flex-col", simple ? "gap-6" : "gap-10")}>
@@ -959,46 +1007,54 @@ export function UsageLimitsPooled({
         {simple ? (
           shownPools.length > 0 ? (
             <div className="flex flex-col">
-              {shownPools.map((pool) => (
-                <SimpleLimitPool
-                  key={pool.driver}
-                  pool={pool}
-                  usage={usage.get(pool.driver) ?? []}
-                  now={now}
-                  aside={asideOf(pool)}
-                  footer={
-                    <PoolEfficiencyFooter
-                      pool={pool}
-                      quotaHistoryByEnvironment={resolvedQuotaHistory}
-                      now={now}
-                      onViewTokensForCycle={onViewTokensForCycle}
-                    />
-                  }
-                />
-              ))}
+              {shownPools.map((pool) => {
+                const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
+                const visiblePool = { ...pool, windows };
+                return (
+                  <SimpleLimitPool
+                    key={pool.driver}
+                    pool={visiblePool}
+                    usage={usage.get(pool.driver) ?? []}
+                    now={now}
+                    aside={asideOf(pool, hasOtherModels)}
+                    footer={
+                      <PoolEfficiencyFooter
+                        pool={visiblePool}
+                        quotaHistoryByEnvironment={resolvedQuotaHistory}
+                        now={now}
+                        onViewTokensForCycle={onViewTokensForCycle}
+                      />
+                    }
+                  />
+                );
+              })}
             </div>
           ) : null
         ) : pools.length > 0 ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-8">
-              {shownPools.map((pool) => (
-                <UsageLimitPool
-                  key={pool.driver}
-                  pool={pool}
-                  view={view}
-                  usage={usage.get(pool.driver) ?? []}
-                  now={now}
-                  aside={asideOf(pool)}
-                  footer={
-                    <PoolEfficiencyFooter
-                      pool={pool}
-                      quotaHistoryByEnvironment={resolvedQuotaHistory}
-                      now={now}
-                      onViewTokensForCycle={onViewTokensForCycle}
-                    />
-                  }
-                />
-              ))}
+              {shownPools.map((pool) => {
+                const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
+                const visiblePool = { ...pool, windows };
+                return (
+                  <UsageLimitPool
+                    key={pool.driver}
+                    pool={visiblePool}
+                    view={view}
+                    usage={usage.get(pool.driver) ?? []}
+                    now={now}
+                    aside={asideOf(pool, hasOtherModels)}
+                    footer={
+                      <PoolEfficiencyFooter
+                        pool={visiblePool}
+                        quotaHistoryByEnvironment={resolvedQuotaHistory}
+                        now={now}
+                        onViewTokensForCycle={onViewTokensForCycle}
+                      />
+                    }
+                  />
+                );
+              })}
             </div>
             {isYoung ? (
               <p className="text-xs text-muted-foreground">
@@ -1024,6 +1080,7 @@ export function UsageLimitsPooled({
               actions={segmentPopoverActions}
               payload={payload}
               pools={pools}
+              showOtherModels={showOtherModels}
               presentations={presentations}
               now={now}
             />

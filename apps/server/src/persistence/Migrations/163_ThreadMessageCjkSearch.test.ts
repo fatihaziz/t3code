@@ -9,7 +9,7 @@ const createdAt = "2026-12-01T00:00:00.000Z";
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_ThreadMessageCjkSearch", (it) => {
   it.effect("indexes the CJK pairs of messages stored before it", () =>
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 167 });
       const insertMessage = (messageId: string, text: string, searchText: string | null) => sql`

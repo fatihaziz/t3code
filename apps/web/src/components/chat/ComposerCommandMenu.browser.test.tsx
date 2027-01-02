@@ -5,12 +5,14 @@ import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommandMenu";
+import { createComposerMenuHighlight } from "./composerMenuHighlight";
 
 const UNAVAILABLE = "Pull requests are not available for this project.";
 
 function Composer() {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [open, setOpen] = useState(true);
+  const [highlight] = useState(createComposerMenuHighlight);
   return (
     <div>
       <button type="button">Conversation</button>
@@ -26,8 +28,8 @@ function Composer() {
           isLoading={false}
           triggerKind="pull-request"
           emptyStateText={UNAVAILABLE}
-          activeItemId={null}
-          onHighlightedItemChange={() => {}}
+          highlight={highlight}
+          searchKey="#"
           onSelect={() => {}}
           onDismiss={() => setOpen(false)}
         />
@@ -79,6 +81,7 @@ it("renders and selects top-level and nested thread-group items with breadcrumbs
 
   function GroupMenu() {
     const composerFormRef = useRef<HTMLFormElement>(null);
+    const [highlight] = useState(createComposerMenuHighlight);
     return (
       <div>
         <form ref={composerFormRef}>
@@ -91,8 +94,8 @@ it("renders and selects top-level and nested thread-group items with breadcrumbs
           resolvedTheme="light"
           isLoading={false}
           triggerKind="path"
-          activeItemId={items[1]!.id}
-          onHighlightedItemChange={() => {}}
+          highlight={highlight}
+          searchKey="@work"
           onSelect={onSelect}
           onDismiss={() => {}}
         />

@@ -12,7 +12,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
   "138_RefreshLinkLabelSearchText",
   (it) => {
     it.effect("re-indexes messages stored before link labels decoded every escape", () =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 137 });
         // As the previous release stored them: escapes it did not decode left search_text NULL.
@@ -70,7 +70,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
   "138_RefreshLinkLabelSearchText paging",
   (it) => {
     it.effect("pages through every rowid, including nonpositive ones", () =>
-      Effect.gen(function*() {
+      Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 133 });
         const payload = JSON.stringify({ text: String.raw`See [v1\.2](https://release.dev/n)` });

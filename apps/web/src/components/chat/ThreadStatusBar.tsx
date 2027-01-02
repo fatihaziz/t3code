@@ -88,7 +88,7 @@ export function ThreadStatusBar(
       workflowState?: ThreadWorkflowState | null;
       workflowSummary?: ThreadWorkflowSummary | null;
       draftId?: DraftId;
-      onOpenChanges?: () => void;
+      onOpenChanges?: (() => void) | undefined;
       usage: ThreadDetailsUsageInput;
       allowLocalCodex: boolean;
       taskList: TaskListPlan | null;

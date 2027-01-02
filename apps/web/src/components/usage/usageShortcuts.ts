@@ -3,6 +3,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { isMacPlatform } from "../../lib/utils";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
+import { OPEN_MODAL_DIALOG_SELECTOR } from "../../lib/openModal";
 
 export type UsageMetric = UsageChartMetric | "limits" | "groups";
 export const METRIC_OPTIONS = [
@@ -22,6 +23,25 @@ export const WINDOW_OPTIONS = [
 /** Dialogs, menus and popovers that sit over the page and take their own keys (exempting the host AppRouteModal). */
 const OVERLAY_SELECTOR =
   '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal])';
+
+// Popovers are left out: the page's open on hover and leave the page usable.
+const OPEN_OVERLAY_SELECTOR = [
+  OPEN_MODAL_DIALOG_SELECTOR,
+  '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
+  '[data-slot="select-popup"]:is([data-open],[data-ending-style])',
+  '[data-context-menu="true"]',
+].join(",");
+
+/** Whether an overlay is open above the Usage modal. Focus can be on the body then. */
+function isUsageCovered() {
+  const usageModal = document.querySelector("[data-app-modal]");
+  // Layers of the page behind the modal come before it in the document.
+  return Array.from(document.querySelectorAll(OPEN_OVERLAY_SELECTOR)).some(
+    (overlay) =>
+      usageModal === null ||
+      (usageModal.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+  );
+}
 
 /** Whether a key pressed in this element belongs to it (typing, or a nested menu or dialog). */
 export function usageShortcutBlocked(target: EventTarget | null) {
@@ -99,7 +119,8 @@ export function resolveUsageShortcut(
 ) {
   if (usageShortcutBlocked(event.target)) return null;
 
-  return resolveShortcutCommand(event, keybindings, {
+  const command = resolveShortcutCommand(event, keybindings, {
     context: { usagePageOpen: true },
   });
+  return command !== null && isUsageCovered() ? null : command;
 }

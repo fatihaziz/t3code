@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as CliError from "effect/cli/CliError";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -564,6 +565,9 @@ const upstreamLatestTail = [
     () => import("./Migrations/194_SharedSessionSubagentIndexes.ts"),
   ],
   [195, "LaunchNotices", () => import("./Migrations/195_LaunchNotices.ts")],
+  [196, "SubagentThreadIndex", () => import("./Migrations/196_SubagentThreadIndex.ts")],
+  [197, "RunInstanceExecutionOrder", () => import("./Migrations/197_RunInstanceExecutionOrder.ts")],
+  [198, "FewerTurnItemIndexes", () => import("./Migrations/198_FewerTurnItemIndexes.ts")],
 ] as const;
 const commonTail = [
   [140, "UsageImports", () => import("./Migrations/140_UsageImports.ts")],
@@ -783,6 +787,16 @@ export function checkMigrationHistory(
   return { entries, history, latest, preview: history !== recorded };
 }
 
+/**
+ * Callers check the tag of Effect's error, so this extends it. The message says which build to
+ * start, so the CLI prints it without a stack trace.
+ */
+class UnsupportedMigrationHistoryError extends Migrator.MigrationError {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
@@ -794,7 +808,10 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   `;
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
-    return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
+    return yield* new UnsupportedMigrationHistoryError({
+      kind: "BadState",
+      message: result.reason,
+    });
   }
   const expectedNames = new Map<number, string>(result.entries.map(([id, name]) => [id, name]));
   const divergent = result.history.flatMap(({ id, name }) => {

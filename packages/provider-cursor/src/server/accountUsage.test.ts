@@ -158,8 +158,7 @@ describe("Cursor account history", () => {
             totalUsageEventsCount: 1,
             usageEventsDisplay: [
               {
-                // Separate team events do not share identical timestamps when not mirrored across scopes.
-                timestamp: body.teamId === 8 ? "1780000001000" : "1780000000000",
+                timestamp: "1780000000000",
                 model: "gpt-5",
                 conversationId: "same-conversation",
                 tokenUsage: { cacheReadTokens: team ? 5_000_000 : 10 },
@@ -183,31 +182,86 @@ describe("Cursor account history", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("deduplicates overlapping personal and team billed events (#46198)", () =>
+  it.effect("counts events once when account and team history overlap", () =>
     Effect.gen(function* () {
       const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
+      const event = (conversationId: string) => ({
+        timestamp: "1780000000000",
+        model: "grok-4.7-high",
+        conversationId,
+        tokenUsage: { inputTokens: 10, totalCents: 25 },
+      });
+      const shared = event("shared");
+      const repeated = event("repeated");
+      const eventsByTeam = new Map<number | undefined, unknown[]>([
+        [undefined, [shared, repeated, repeated, event("account-only")]],
+        [7, [shared, repeated, event("team-only")]],
+      ]);
       const result = yield* readAccountUsage(
         { kind: "apiKey", apiKey: accessToken },
         0,
         1781000000000,
-        async () =>
-          Response.json({
-            totalUsageEventsCount: 1,
-            usageEventsDisplay: [
-              {
-                timestamp: "1780000000000",
-                model: "gpt-5",
-                conversationId: "shared-team-conversation",
-                tokenUsage: { cacheReadTokens: 5_000_000, totalCents: 25 },
-              },
-            ],
-          }),
-        { userId: 42, teamIds: [7, 8] },
+        ({ init }) => {
+          const events = eventsByTeam.get(JSON.parse(String(init.body)).teamId) ?? [];
+          return Response.json({
+            totalUsageEventsCount: events.length,
+            usageEventsDisplay: events,
+          });
+        },
+        { userId: 42, teamIds: [7] },
       );
       assert.isNull(result.error);
-      assert.strictEqual(result.records.length, 1);
-      assert.strictEqual(result.records[0]?.totals.cachedInputTokens, 5_000_000);
-      assert.strictEqual(result.records[0]?.reportedCostUsd, 0.25);
+      assert.deepStrictEqual(result.records.map((row) => row.sessionId).sort(), [
+        "account-only",
+        "repeated",
+        "repeated",
+        "shared",
+        "team-only",
+      ]);
+      assert.strictEqual(new Set(result.records.map((row) => row.dedupeKey)).size, 5);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("skips a team that denies its history but not a rejected sign-in", () =>
+    Effect.gen(function* () {
+      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
+      const read = (message: string) =>
+        readAccountUsage(
+          { kind: "apiKey", apiKey: accessToken },
+          0,
+          1781000000000,
+          ({ init }) => {
+            const { teamId } = JSON.parse(String(init.body));
+            return teamId === 8
+              ? Response.json({ code: "unauthenticated", message }, { status: 401 })
+              : Response.json({
+                  totalUsageEventsCount: 1,
+                  usageEventsDisplay: [
+                    {
+                      timestamp: "1780000000000",
+                      model: "grok-4.7-high",
+                      conversationId: `conversation-${teamId ?? "account"}`,
+                      tokenUsage: { inputTokens: 10 },
+                    },
+                  ],
+                });
+          },
+          { userId: 42, teamIds: [7, 8] },
+        );
+      for (const message of [
+        "User is not a member of this team",
+        "User not authorized for this team",
+      ]) {
+        const result = yield* read(message);
+        assert.isNull(result.error);
+        assert.deepStrictEqual(
+          result.records.map((row) => row.sessionId),
+          ["conversation-account", "conversation-7"],
+        );
+      }
+      const rejected = yield* read("Error");
+      assert.isNotNull(rejected.error);
+      assert.deepStrictEqual(rejected.records, []);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -444,10 +498,7 @@ describe("readCursorAccountUsage", () => {
         assert.strictEqual(mostInFlight, 6);
         assert.deepStrictEqual(
           result.records.map((record) => record.timestampMs),
-          Array.from(
-            { length: queued ? 16002 : 8001 },
-            (_, index) => 1780000000000 + (index % 8001),
-          ),
+          Array.from({ length: 8001 }, (_, index) => 1780000000000 + index),
         );
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
