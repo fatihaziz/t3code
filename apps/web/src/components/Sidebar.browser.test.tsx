@@ -2794,6 +2794,11 @@ describe("sidebar nested thread groups", () => {
     expect(countsText).toContain("2 agents");
     expect(countsText).toContain("3 threads");
     expect(subHeading.textContent).toContain("1/2");
+    // Nested subgroup with active threads also renders matching clickable status pills.
+    const subCountsText =
+      subHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent ?? "";
+    expect(subCountsText).toContain("1 working");
+    expect(subCountsText).toContain("2 agents");
 
     // Collapsing the Mission Card must keep live counts visible rather than hiding behind a spinner.
     const rootBtn = rootHeading.querySelector<HTMLButtonElement>(
@@ -2809,5 +2814,249 @@ describe("sidebar nested thread groups", () => {
     expect(collapsedCounts).toContain("1 working");
     expect(collapsedCounts).toContain("2 agents");
     expect(collapsedCounts).toContain("3 threads");
+  });
+
+  it("filters inside a group or subgroup when clicking status pills, shows nested subgroup pills, and highlights unread threads", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    document.documentElement.classList.add("dark");
+    stack.defer(() => {
+      document.documentElement.classList.remove("dark");
+      style.remove();
+    });
+    const proj = project("p-filter");
+    const harnessGroup = { id: "harness", name: "HARNESS IMPROVE" };
+    const coreSubgroup = {
+      id: "core-ui",
+      name: "01 · T3 CODE · Core & UI",
+      parents: [{ id: harnessGroup.id, name: harnessGroup.name }],
+    };
+    const agentsSubgroup = {
+      id: "agents-swarm",
+      name: "02 · AGENTS · Skills & Swarm",
+      parents: [{ id: harnessGroup.id, name: harnessGroup.name }],
+    };
+    const quietSubgroup = {
+      id: "browser-infra",
+      name: "03 · BROWSER · Agent-Web Infra",
+      parents: [{ id: harnessGroup.id, name: harnessGroup.name }],
+    };
+
+    const workingThread = {
+      ...makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("t-working"),
+        projectId: proj.id,
+        title: "Upgrade sidebar filtering",
+        group: coreSubgroup,
+      }),
+      runtime: {
+        status: "running" as const,
+        activeRunId: RunId.make("run-t-working"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-01-01T00:05:00.000Z",
+      },
+    };
+    const unreadThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("t-unread"),
+      projectId: proj.id,
+      title: "Finished unread audit",
+      group: agentsSubgroup,
+      lastVisitedAt: "2026-01-01T00:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-t-unread"),
+        status: "completed",
+        requestedAt: "2026-01-01T00:01:00.000Z",
+        startedAt: "2026-01-01T00:01:00.000Z",
+        completedAt: "2026-01-01T00:02:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const quietThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("t-quiet"),
+      projectId: proj.id,
+      title: "Quiet browser task",
+      group: quietSubgroup,
+    });
+    const looseUnreadThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("t-loose-unread"),
+      projectId: proj.id,
+      title: "Loose unread card",
+      lastVisitedAt: "2026-01-01T00:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-t-loose-unread"),
+        status: "completed",
+        requestedAt: "2026-01-01T00:01:00.000Z",
+        startedAt: "2026-01-01T00:01:00.000Z",
+        completedAt: "2026-01-01T00:03:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      workingThread,
+      unreadThread,
+      quietThread,
+      looseUnreadThread,
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[760px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const harnessHeading = () =>
+      screen.container.querySelector<HTMLLIElement>(
+        'li:not([aria-hidden="true"])[data-group-id="harness"]',
+      )!;
+    const coreHeading = () =>
+      screen.container.querySelector<HTMLLIElement>(
+        'li:not([aria-hidden="true"])[data-group-id="core-ui"]',
+      );
+    const agentsHeading = () =>
+      screen.container.querySelector<HTMLLIElement>(
+        'li:not([aria-hidden="true"])[data-group-id="agents-swarm"]',
+      );
+    const quietHeading = () =>
+      screen.container.querySelector<HTMLLIElement>(
+        'li:not([aria-hidden="true"])[data-group-id="browser-infra"]',
+      );
+    const liveRow = (threadId: string) =>
+      screen.container.querySelector<HTMLElement>(
+        `li:not([aria-hidden="true"]) [data-sidebar-row="${proj.environmentId}:${threadId}"]`,
+      );
+
+    // 1. Nested subgroups show matching pills (working / unread), while quiet subgroups stay compact 1-line.
+    await expect
+      .poll(
+        () =>
+          coreHeading()?.querySelector('[data-testid="sidebar-group-pill-working"]')?.textContent,
+      )
+      .toContain("1 working");
+    expect(
+      agentsHeading()?.querySelector('[data-testid="sidebar-group-pill-unread"]')?.textContent,
+    ).toContain("1 unread");
+    expect(
+      quietHeading()?.querySelector('[data-testid="sidebar-group-mission-counts"]'),
+    ).toBeNull();
+
+    // 2. Unread threads have unmistakable leading dot + Unread badge on both outline and card rows.
+    const outlineUnreadRow = liveRow("t-unread")!;
+    expect(outlineUnreadRow.getAttribute("data-thread-unread")).toBe("true");
+    expect(
+      outlineUnreadRow.querySelector('[data-testid="sidebar-thread-unread-dot"]'),
+    ).not.toBeNull();
+    expect(
+      outlineUnreadRow.querySelector('[data-testid="sidebar-thread-unread-badge"]')?.textContent,
+    ).toContain("Unread");
+
+    const cardUnreadRow = liveRow("t-loose-unread")!;
+    expect(cardUnreadRow.getAttribute("data-thread-unread")).toBe("true");
+    expect(cardUnreadRow.querySelector('[data-testid="sidebar-thread-unread-dot"]')).not.toBeNull();
+    expect(
+      cardUnreadRow.querySelector('[data-testid="sidebar-thread-unread-badge"]')?.textContent,
+    ).toContain("Unread");
+
+    // 3. Collapse core subgroup first, then click "1 working" on parent HARNESS IMPROVE:
+    //    only matching subgroup + working thread stay visible (auto-revealed), non-matching subgroups hide,
+    //    and clicking the pill again restores all subgroups and the prior collapsed state.
+    const coreToggle = coreHeading()!.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="group:active:core-ui"]',
+    )!;
+    await act(async () => {
+      coreToggle.click();
+    });
+    await expect.poll(() => coreToggle.getAttribute("aria-expanded")).toBe("false");
+    await expect.poll(() => liveRow("t-working")).toBeNull();
+
+    const harnessWorkingPill = harnessHeading().querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-group-pill-working"]',
+    )!;
+    await act(async () => {
+      harnessWorkingPill.click();
+    });
+
+    await expect.poll(() => harnessWorkingPill.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      harnessHeading().querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent,
+    ).toContain("1 of 3");
+    await expect.poll(() => coreHeading()).not.toBeNull();
+    await expect.poll(() => agentsHeading()).toBeNull();
+    await expect.poll(() => quietHeading()).toBeNull();
+    await expect.poll(() => liveRow("t-working")).not.toBeNull();
+    await expect.poll(() => liveRow("t-unread")).toBeNull();
+    // Loose thread outside HARNESS IMPROVE stays unaffected by per-group filter.
+    expect(liveRow("t-loose-unread")).not.toBeNull();
+
+    // Clear the per-group working filter -> all subgroups return and core-ui returns to collapsed.
+    await act(async () => {
+      harnessWorkingPill.click();
+    });
+    await expect.poll(() => harnessWorkingPill.getAttribute("aria-pressed")).toBe("false");
+    await expect.poll(() => agentsHeading()).not.toBeNull();
+    await expect.poll(() => quietHeading()).not.toBeNull();
+    expect(
+      coreHeading()!
+        .querySelector<HTMLButtonElement>('button[data-sidebar-row="group:active:core-ui"]')!
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+
+    // 4. Clicking a pill on a collapsed subgroup auto-expands it and filters inside that subgroup without hiding siblings.
+    const coreWorkingPill = coreHeading()!.querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-group-pill-working"]',
+    )!;
+    await act(async () => {
+      coreWorkingPill.click();
+    });
+    await expect.poll(() => coreWorkingPill.getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => liveRow("t-working")).not.toBeNull();
+    expect(agentsHeading()).not.toBeNull();
+    expect(quietHeading()).not.toBeNull();
+    await act(async () => {
+      coreWorkingPill.click();
+    });
+    await expect.poll(() => coreWorkingPill.getAttribute("aria-pressed")).toBe("false");
+
+    // 5. Clicking "2 unread" in top sidebar-workload-summary filters globally across groups & loose cards.
+    const globalUnreadPill = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-workload-pill-unread"]',
+    )!;
+    expect(globalUnreadPill.textContent).toContain("2 unread");
+    await act(async () => {
+      globalUnreadPill.click();
+    });
+    await expect.poll(() => globalUnreadPill.getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => liveRow("t-unread")).not.toBeNull();
+    await expect.poll(() => liveRow("t-loose-unread")).not.toBeNull();
+    await expect.poll(() => liveRow("t-working")).toBeNull();
+    await expect.poll(() => coreHeading()).toBeNull();
+    await expect.poll(() => agentsHeading()).not.toBeNull();
+
+    // Clicking global unread pill again clears the global filter.
+    await act(async () => {
+      globalUnreadPill.click();
+    });
+    await expect.poll(() => globalUnreadPill.getAttribute("aria-pressed")).toBe("false");
+    await expect.poll(() => coreHeading()).not.toBeNull();
   });
 });

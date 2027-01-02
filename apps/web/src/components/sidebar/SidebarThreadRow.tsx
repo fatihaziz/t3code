@@ -866,7 +866,7 @@ export function resolveThreadStatusPresentation(
                       }
                     : input.unread
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
+                          label: gt({ context: "thread status" })`Unread`,
                           icon: "done" as const,
                           className: "text-success-foreground",
                         }
@@ -924,6 +924,16 @@ export function ThreadTopStatusLabel(props: {
       : status === "waiting"
         ? (thread.latestRun?.completedAt ?? null)
         : null);
+  if (topStatus.icon === "done") {
+    return (
+      <span
+        data-testid="sidebar-thread-unread-badge"
+        className="inline-flex items-center rounded-full bg-success/18 px-1.5 py-px text-2xs font-medium text-success-foreground ring-1 ring-inset ring-success/35"
+      >
+        {topStatus.label}
+      </span>
+    );
+  }
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
       <TopStatusIcon icon={topStatus.icon} />
@@ -1267,6 +1277,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       isSelected,
     });
   const isWokeStatus = topStatus?.icon === "woke";
+  const showUnreadDot = isUnread && status === "ready";
+  const isUnreadDone = showUnreadDot && !isWoke;
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1469,9 +1481,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
           ? cn(draftSurfaceClassName, "text-sidebar-foreground")
-          : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+          : showUnreadDot
+            ? "bg-success/[0.06] text-sidebar-foreground hover:bg-success/[0.11]"
+            : shouldRecede
+              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
@@ -1595,7 +1609,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       status === "request"
                     ? "text-foreground"
                     : isUnread
-                      ? "text-muted-foreground"
+                      ? "text-foreground"
                       : "text-secondary-label/70",
               ),
       )}
@@ -1662,6 +1676,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onThreadActivate={onThreadActivate}
     />
   );
+  const unreadDot = showUnreadDot ? (
+    <span
+      aria-hidden
+      data-testid="sidebar-thread-unread-dot"
+      className="size-2 shrink-0 rounded-full bg-success ring-2 ring-success/25"
+    />
+  ) : null;
   const draftIndicator = hasUnsentDraft ? (
     <SharedTooltipTrigger
       render={
@@ -1932,6 +1953,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {variant === "card" ? unreadDot : null}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -2199,6 +2221,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
+              data-thread-unread={showUnreadDot ? "true" : undefined}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
@@ -2251,6 +2274,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
+            {unreadDot}
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
@@ -2302,6 +2326,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       {/* The clock tells a wake time from an age at a glance. */}
                       <AlarmClockIcon aria-hidden className="size-3" />
                       <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
+                    </span>
+                  ) : isUnreadDone && topStatus ? (
+                    <span
+                      data-testid="sidebar-thread-unread-badge"
+                      className="inline-flex items-center rounded-full bg-success/18 px-1.5 py-px text-2xs font-medium text-success-foreground ring-1 ring-inset ring-success/35"
+                    >
+                      {topStatus.label}
                     </span>
                   ) : (inFolder || isWokeStatus) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
@@ -2466,6 +2497,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
+            data-thread-unread={showUnreadDot ? "true" : undefined}
             aria-label={accessibility.label}
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"

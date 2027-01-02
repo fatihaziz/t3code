@@ -328,10 +328,14 @@ import {
 } from "./ThreadGroupDialog";
 import { ThreadGroupPolicyDialog } from "./ThreadGroupPolicyDialog";
 import {
+  buildSidebarWorkloadPills,
+  matchesSidebarWorkloadFilter,
   outlineGroupId,
   outlineSection,
   resolveHeadingSummary,
   SidebarThreadGroup,
+  SidebarWorkloadFilterPill,
+  type SidebarWorkloadFilterKind,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -1146,6 +1150,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     group: ThreadGroup;
     environmentId: EnvironmentId;
   } | null>(null);
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const [globalWorkloadFilter, setGlobalWorkloadFilter] =
+    useState<SidebarWorkloadFilterKind | null>(null);
+  const [groupWorkloadFilters, setGroupWorkloadFilters] = useState<
+    Readonly<Record<string, SidebarWorkloadFilterKind>>
+  >({});
   const excludedEnvironmentIds = new Set(
     useUiStateStore((store) => store.sidebarExcludedEnvironmentIds),
   );
@@ -1767,7 +1777,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const catchResetGroups = [...catchResetGroupMap.values()];
   const sidebarWorkloadCounts =
     groupOutlines.size > 0
-      ? resolveHeadingSummary([...pinnedThreads, ...activeThreads], {}).counts
+      ? resolveHeadingSummary([...pinnedThreads, ...activeThreads], localLastVisitedAtById).counts
+      : null;
+  const sidebarSummaryPills = sidebarWorkloadCounts
+    ? buildSidebarWorkloadPills(gt, sidebarWorkloadCounts, globalWorkloadFilter)
+    : [];
+  const toggleGlobalWorkloadFilter = (kind: SidebarWorkloadFilterKind) => {
+    setGlobalWorkloadFilter((current) => (current === kind ? null : kind));
+  };
+  const toggleGroupWorkloadFilter = (
+    outline: Parameters<typeof SidebarThreadGroup>[0]["outline"],
+    kind: SidebarWorkloadFilterKind,
+  ) => {
+    const isClearing = groupWorkloadFilters[outline.id] === kind;
+    setGroupWorkloadFilters((current) => {
+      if (current[outline.id] === kind) {
+        const next = { ...current };
+        delete next[outline.id];
+        return next;
+      }
+      return { ...current, [outline.id]: kind };
+    });
+    if (!isClearing && outline.collapsed) {
+      expandGroup(outline.section, outline.group.id);
+    }
+  };
+  const hasAnyWorkloadFilter =
+    globalWorkloadFilter !== null || Object.keys(groupWorkloadFilters).length > 0;
+  const globalFilterMatchCount =
+    globalWorkloadFilter !== null
+      ? [...pinnedThreads, ...activeThreads].filter((thread) =>
+          matchesSidebarWorkloadFilter(thread, globalWorkloadFilter, localLastVisitedAtById),
+        ).length
       : null;
   const policyNowMs = Date.parse(useNowMinute());
   const resolveGroupPolicyBadge = (
@@ -2956,25 +2997,92 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
+  const filteredMatchCountByOutlineId = new Map<string, number>();
+  const filterRevealedOutlineIds = new Set<string>();
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
       section: SidebarSection,
     ): SidebarListItem[] => {
+      const hasGlobalFilter =
+        globalWorkloadFilter !== null && (section === "pinned" || section === "active");
+      const threadMatchesByKey = new Map<string, boolean>();
+      for (const thread of list) {
+        const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        const chain = threadAncestorOutlines.get(key);
+        const governingFilters: SidebarWorkloadFilterKind[] = [];
+        if (hasGlobalFilter) governingFilters.push(globalWorkloadFilter);
+        if (chain) {
+          for (const ancestorOutline of chain) {
+            const groupFilter = groupWorkloadFilters[ancestorOutline.id];
+            if (groupFilter !== undefined) governingFilters.push(groupFilter);
+          }
+        }
+        const matched = governingFilters.every((filter) =>
+          matchesSidebarWorkloadFilter(thread, filter, localLastVisitedAtById),
+        );
+        threadMatchesByKey.set(key, matched);
+        if (chain && governingFilters.length > 0) {
+          for (const ancestorOutline of chain) {
+            const prev = filteredMatchCountByOutlineId.get(ancestorOutline.id) ?? 0;
+            filteredMatchCountByOutlineId.set(ancestorOutline.id, prev + (matched ? 1 : 0));
+          }
+        }
+      }
+
       const emittedHeadings = new Set<string>();
       const sectionItems: SidebarListItem[] = [];
       for (const thread of list) {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const chain = threadAncestorOutlines.get(key);
         const captain = thread.captain ? { captain: true as const } : {};
+        const matched = threadMatchesByKey.get(key) ?? true;
         if (!chain || chain.length === 0) {
-          sectionItems.push({ kind: "thread", key, section, ...captain });
+          sectionItems.push({
+            kind: "thread",
+            key,
+            section,
+            ...(hasGlobalFilter && !matched ? { hidden: true as const } : {}),
+            ...captain,
+          });
           continue;
         }
-        for (const ancestorOutline of chain) {
+        const topmostFilterDepth = hasGlobalFilter
+          ? -1
+          : (() => {
+              const idx = chain.findIndex((o) => groupWorkloadFilters[o.id] !== undefined);
+              return idx === -1 ? Number.POSITIVE_INFINITY : idx;
+            })();
+        const hasFilterOnChain = topmostFilterDepth < Number.POSITIVE_INFINITY;
+
+        for (let depthIndex = 0; depthIndex < chain.length; depthIndex += 1) {
+          const ancestorOutline = chain[depthIndex]!;
           if (emittedHeadings.has(ancestorOutline.id)) continue;
           emittedHeadings.add(ancestorOutline.id);
-          const hiddenHeading = ancestorOutline.hiddenByAncestor && !ancestorOutline.active;
+
+          const hasFilterAbove = topmostFilterDepth < depthIndex;
+          const hasOwnFilter = groupWorkloadFilters[ancestorOutline.id] !== undefined;
+          const matchedInSubtree = filteredMatchCountByOutlineId.get(ancestorOutline.id) ?? 0;
+          const filteredOutHeading = hasFilterAbove && !hasOwnFilter && matchedInSubtree === 0;
+
+          let hiddenByCollapsedAncestor = false;
+          for (let ancestorIdx = 0; ancestorIdx < depthIndex; ancestorIdx += 1) {
+            if (chain[ancestorIdx]!.collapsed && ancestorIdx <= topmostFilterDepth) {
+              hiddenByCollapsedAncestor = true;
+              break;
+            }
+          }
+          if (
+            hasFilterAbove &&
+            matchedInSubtree > 0 &&
+            ancestorOutline.collapsed &&
+            !hiddenByCollapsedAncestor
+          ) {
+            filterRevealedOutlineIds.add(ancestorOutline.id);
+          }
+          const hiddenHeading =
+            filteredOutHeading ||
+            (hiddenByCollapsedAncestor && (!hasFilterOnChain ? !ancestorOutline.active : true));
           sectionItems.push({
             kind: "group",
             key: ancestorOutline.id,
@@ -2983,13 +3091,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ...(ancestorOutline.ancestorGroupIds.length > 0
               ? { ancestors: ancestorOutline.ancestorGroupIds }
               : {}),
-            ...(ancestorOutline.collapsed ? { collapsed: true as const } : {}),
+            ...(ancestorOutline.collapsed && !filterRevealedOutlineIds.has(ancestorOutline.id)
+              ? { collapsed: true as const }
+              : {}),
             ...(hiddenHeading ? { hidden: true as const } : {}),
           });
         }
         const outline = chain.at(-1)!;
-        const hiddenThread =
-          (outline.collapsed || outline.hiddenByAncestor) && key !== routeRowThreadKey;
+        let hiddenThread: boolean;
+        if (hasFilterOnChain) {
+          if (!matched) {
+            hiddenThread = true;
+          } else {
+            hiddenThread = false;
+            for (let ancestorIdx = 0; ancestorIdx < chain.length; ancestorIdx += 1) {
+              if (chain[ancestorIdx]!.collapsed && ancestorIdx <= topmostFilterDepth) {
+                hiddenThread = true;
+                break;
+              }
+            }
+          }
+        } else {
+          hiddenThread =
+            (outline.collapsed || outline.hiddenByAncestor) && key !== routeRowThreadKey;
+        }
         sectionItems.push({
           kind: "thread",
           key,
@@ -3103,12 +3228,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
+  const workloadFilterKey = `${globalWorkloadFilter ?? ""}|${Object.entries(groupWorkloadFilters)
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join(",")}`;
   const shelfLayoutKey = [
     attentionShelfExpanded,
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
+    workloadFilterKey,
   ].join(":");
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
@@ -4511,47 +4641,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               catchResetSettings={catchResetSettings}
               snapshot={catchResetSnapshot}
             />
-            {sidebarWorkloadCounts &&
-            (sidebarWorkloadCounts.attention > 0 ||
-              sidebarWorkloadCounts.working > 0 ||
-              sidebarWorkloadCounts.failed > 0 ||
-              sidebarWorkloadCounts.limited > 0 ||
-              sidebarWorkloadCounts.subagents > 0) ? (
+            {sidebarSummaryPills.length > 0 ? (
               <div
                 data-testid="sidebar-workload-summary"
                 className="mt-1 flex flex-wrap items-center gap-1 px-2 text-2xs font-medium tabular-nums"
               >
-                {sidebarWorkloadCounts.attention > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/18 px-2 py-0.5 text-warning-foreground ring-1 ring-inset ring-warning/35">
-                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-                    {gt`${{ count: sidebarWorkloadCounts.attention }} needs you`}
-                  </span>
-                ) : null}
-                {sidebarWorkloadCounts.working > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-info/18 px-2 py-0.5 text-info-foreground ring-1 ring-inset ring-info/35">
-                    <span aria-hidden className="size-1.5 rounded-full bg-info" />
-                    {gt`${{ count: sidebarWorkloadCounts.working }} working`}
-                  </span>
-                ) : null}
-                {sidebarWorkloadCounts.failed > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive/18 px-2 py-0.5 text-destructive-foreground ring-1 ring-inset ring-destructive/35">
-                    <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
-                    {gt`${{ count: sidebarWorkloadCounts.failed }} failed`}
-                  </span>
-                ) : null}
-                {sidebarWorkloadCounts.limited > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning-foreground ring-1 ring-inset ring-warning/30">
-                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-                    {gt`${{ count: sidebarWorkloadCounts.limited }} limited`}
-                  </span>
-                ) : null}
-                {sidebarWorkloadCounts.subagents > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-info/12 px-2 py-0.5 text-info-foreground ring-1 ring-inset ring-info/25">
-                    {sidebarWorkloadCounts.subagents === 1
-                      ? gt`1 agent`
-                      : gt`${{ count: sidebarWorkloadCounts.subagents }} agents`}
-                  </span>
-                ) : null}
+                {sidebarSummaryPills.map((pill) => {
+                  const isActive = globalWorkloadFilter === pill.kind;
+                  return (
+                    <SidebarWorkloadFilterPill
+                      key={pill.kind}
+                      pill={pill}
+                      active={isActive}
+                      size="summary"
+                      testId={`sidebar-workload-pill-${pill.kind}`}
+                      title={
+                        isActive
+                          ? gt`Clear ${{ label: pill.label }} filter`
+                          : gt`Filter sidebar to ${{ label: pill.label }}`
+                      }
+                      onClick={() => toggleGlobalWorkloadFilter(pill.kind)}
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
+            {globalWorkloadFilter !== null && globalFilterMatchCount === 0 ? (
+              <div
+                data-testid="sidebar-workload-filter-empty"
+                className="mt-1 flex items-center justify-between gap-2 px-2.5 text-2xs text-secondary-label"
+              >
+                <span>{gt`No matching threads`}</span>
+                <button
+                  type="button"
+                  onClick={() => setGlobalWorkloadFilter(null)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
+                >
+                  <XIcon aria-hidden className="size-3 shrink-0" />
+                  <T>Show all</T>
+                </button>
               </div>
             ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
@@ -4891,6 +5019,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={rowsAtRest}
                           sortableDisabled={
+                            hasAnyWorkloadFilter ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -5054,11 +5183,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             environmentLabel: (environmentId) =>
                               environmentLabelById.get(environmentId) ?? null,
                           });
+                        const activeGroupFilter = groupWorkloadFilters[outline.id] ?? null;
+                        const outlineMatchedCount = filteredMatchCountByOutlineId.get(outline.id);
+                        const outlineFilterRevealed = filterRevealedOutlineIds.has(outline.id);
                         items.push(
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
                             policyBadge={resolveGroupPolicyBadge(outline.group)}
+                            activeFilter={activeGroupFilter}
+                            filteredMatchCount={
+                              activeGroupFilter !== null ? (outlineMatchedCount ?? 0) : undefined
+                            }
+                            filterRevealed={outlineFilterRevealed}
+                            onToggleFilter={(kind) => toggleGroupWorkloadFilter(outline, kind)}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
@@ -5079,6 +5217,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             ancestorActiveRails={rails.active}
                             // Snoozed and settled groups have no order, so they drag only onto a captain.
                             draggable={
+                              !hasAnyWorkloadFilter &&
                               optimisticDrop === null &&
                               (item.section === "pinned" ||
                                 item.section === "active" ||
@@ -5168,6 +5307,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }}
                           />,
                         );
+                        if (
+                          activeGroupFilter !== null &&
+                          !outline.collapsed &&
+                          (outlineMatchedCount ?? 0) === 0
+                        ) {
+                          items.push(
+                            <li
+                              key={`${outline.id}:filter-empty`}
+                              data-testid="sidebar-group-filter-empty"
+                              style={{
+                                paddingInlineStart: `${24 + Math.min(outline.depth, 6) * 12}px`,
+                              }}
+                              className="flex list-none items-center justify-between gap-2 pe-2.5 py-1 text-2xs text-secondary-label"
+                            >
+                              <span>{gt`No matching threads`}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleGroupWorkloadFilter(outline, activeGroupFilter)
+                                }
+                                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
+                              >
+                                <XIcon aria-hidden className="size-3 shrink-0" />
+                                <T>Show all</T>
+                              </button>
+                            </li>,
+                          );
+                        }
                         continue;
                       }
                       if (item.kind === "thread") {
