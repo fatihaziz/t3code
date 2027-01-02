@@ -7,6 +7,7 @@ import "~/index.css";
 import { resetConfirmDialogForTests } from "../../confirmDialog";
 import { act, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { toastManager } from "../ui/toast";
 import { DesktopReleaseApplyCoordinator } from "./DesktopReleaseApplyCoordinator";
 
 it("shows the Restart T3 Code confirmation modal and reports Cancel vs Confirm", async () => {
@@ -73,5 +74,24 @@ it("shows the Restart T3 Code confirmation modal and reports Cancel vs Confirm",
   await page.getByRole("button", { name: "Confirm" }).click();
   await vi.waitFor(() =>
     expect(respondReleaseApplyPrompt).toHaveBeenCalledWith("req-confirm", true),
+  );
+
+  // Expired confirm path: rejected response surfaces an error toast instead of failing silently.
+  using toastSpy = vi.spyOn(toastManager, "add");
+  respondReleaseApplyPrompt.mockRejectedValueOnce(
+    new Error("Staged release apply prompt expired."),
+  );
+  await act(() => {
+    emitPrompt?.({ id: "req-expired", commit: "a47ee4aa738ea575e68f8320609a96ffd7f68fec" });
+  });
+  await expect.element(dialog).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await vi.waitFor(() =>
+    expect(respondReleaseApplyPrompt).toHaveBeenCalledWith("req-expired", true),
+  );
+  await vi.waitFor(() =>
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Could not restart T3 Code." }),
+    ),
   );
 });

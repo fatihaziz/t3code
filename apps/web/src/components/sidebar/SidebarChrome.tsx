@@ -160,16 +160,20 @@ function RestartAppButton({
 }) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const label = gt`Restart T3 Code`;
   const handleClick = async () => {
-    if (pending) return;
+    if (pending || restarting) return;
     setPending(true);
     try {
       const confirmed = await ensureLocalApi().dialogs.confirm(
         gt`Restart T3 Code? Running local tasks may be interrupted.`,
         { variant: "destructive" },
       );
-      if (confirmed) await restartApp();
+      if (confirmed) {
+        await restartApp();
+        setRestarting(true);
+      }
     } catch {
       toastManager.add(
         stackedThreadToast({ type: "error", title: gt`Could not restart T3 Code.` }),
@@ -187,7 +191,7 @@ function RestartAppButton({
             "[-webkit-app-region:no-drag]",
             onBackdrop && "relative top-auto translate-y-0",
           )}
-          disabled={pending}
+          disabled={pending || restarting}
           onClick={() => void handleClick()}
           size="icon-sm"
           variant={onBackdrop ? "media-navigation" : "ghost"}

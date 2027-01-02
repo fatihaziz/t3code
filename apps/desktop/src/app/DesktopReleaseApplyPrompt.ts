@@ -121,18 +121,23 @@ export function writeReleaseApplyResponse(
   id: string,
   confirmed: boolean,
   options?: { readonly releaseRoot?: string | null },
-): void {
-  if (!REQUEST_ID_PATTERN.test(id)) return;
+): boolean {
+  if (!REQUEST_ID_PATTERN.test(id)) return false;
   const releaseRoot =
     options?.releaseRoot !== undefined ? options.releaseRoot : resolveManagedReleaseRoot();
-  if (!releaseRoot) return;
+  if (!releaseRoot) return false;
+  const current = readRequest(releaseRoot);
+  if (current?.id !== id) {
+    return false;
+  }
   try {
     writeAtomicJson(NodePath.join(releaseRoot, RESPONSE_FILE), { id, confirmed });
-    const current = readRequest(releaseRoot);
-    if (current?.id === id) {
+    const after = readRequest(releaseRoot);
+    if (after?.id === id) {
       NodeFS.unlinkSync(NodePath.join(releaseRoot, REQUEST_FILE));
     }
+    return true;
   } catch {
-    // Ignore transient cleanup errors if the updater already consumed or cancelled the request.
+    return false;
   }
 }

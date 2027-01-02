@@ -755,6 +755,17 @@ export const restartApp = DesktopIpc.makeIpcMethod({
   }),
 });
 
+class ReleaseApplyPromptExpiredError extends Schema.TaggedError<ReleaseApplyPromptExpiredError>()(
+  "ReleaseApplyPromptExpiredError",
+  {
+    id: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Staged release apply prompt "${this.id}" expired.`;
+  }
+}
+
 export const respondReleaseApplyPrompt = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.RELEASE_APPLY_RESPONSE_CHANNEL,
   payload: Schema.Struct({
@@ -763,7 +774,10 @@ export const respondReleaseApplyPrompt = DesktopIpc.makeIpcMethod({
   }),
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.respondReleaseApplyPrompt")(function* ({ id, confirmed }) {
-    yield* Effect.sync(() => writeReleaseApplyResponse(id, confirmed));
+    const written = yield* Effect.sync(() => writeReleaseApplyResponse(id, confirmed));
+    if (confirmed && !written) {
+      return yield* new ReleaseApplyPromptExpiredError({ id });
+    }
   }),
 });
 

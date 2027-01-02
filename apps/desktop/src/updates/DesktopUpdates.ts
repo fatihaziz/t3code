@@ -327,6 +327,10 @@ export function describeUpdateErrorCause(cause: unknown): string {
   }
 }
 
+function isNoPublishedReleasesError(cause: unknown): boolean {
+  return describeUpdateErrorCause(cause).includes("No published versions on GitHub");
+}
+
 function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
   const entries: Record<string, string> = {};
   for (const line of raw.split("\n")) {
@@ -745,6 +749,19 @@ export const make = Effect.gen(function* () {
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
           )(function* (error) {
+            if (isNoPublishedReleasesError(error.cause)) {
+              yield* Ref.set(lastCheckFailedRef, false);
+              const checkedAt = yield* currentIsoTimestamp;
+              yield* updateState((current) =>
+                current.status === "available" || current.status === "manual"
+                  ? { ...current, checkedAt }
+                  : reduceDesktopUpdateStateOnNoUpdate(current, checkedAt),
+              );
+              yield* logUpdaterInfo("no published releases on update feed", {
+                channel: error.channel,
+              });
+              return true;
+            }
             yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
@@ -1508,6 +1525,15 @@ export const make = Effect.gen(function* () {
     cause: unknown,
   ) {
     const activeAction = yield* activeUpdateAction;
+    if (
+      (Option.isNone(activeAction) || activeAction.value === "check") &&
+      isNoPublishedReleasesError(cause)
+    ) {
+      yield* logUpdaterInfo("ignoring empty GitHub release feed error", {
+        cause: describeUpdateErrorCause(cause),
+      });
+      return;
+    }
     const error = new DesktopUpdaterReportedError({
       operation: Option.match(activeAction, {
         onNone: () => "background" as const,

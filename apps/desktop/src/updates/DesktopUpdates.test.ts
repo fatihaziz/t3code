@@ -530,6 +530,29 @@ describe("DesktopUpdates", () => {
     );
   });
 
+  it.effect("treats an empty GitHub release feed as up-to-date instead of error", () => {
+    const cause = Object.assign(new Error("No published versions on GitHub"), {
+      code: "ERR_XML_MISSED_ELEMENT",
+    });
+    const updaterError = new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+      channel: "latest",
+      cause,
+    });
+    const harness = makeHarness({ checkForUpdates: Effect.fail(updaterError) });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        const result = yield* updates.check("manual");
+        assert.isTrue(result.checked);
+        assert.equal(result.state.status, "up-to-date");
+        assert.isNull(result.state.message);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("downloads the newest release published since the last check", () => {
     // electron-updater downloads the release its last checkForUpdates found.
     let published = "1.2.4";

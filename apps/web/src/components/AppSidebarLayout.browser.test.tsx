@@ -58,6 +58,7 @@ it("only restarts the desktop after confirmation", async () => {
   await restart.click();
   await dialog.getByRole("button", { name: "Confirm" }).click();
   await vi.waitFor(() => expect(restartApp).toHaveBeenCalledTimes(1));
+  await expect.element(restart).toBeDisabled();
 });
 
 describe("sidebar toggle shortcut", () => {

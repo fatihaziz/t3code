@@ -81,13 +81,18 @@ describe("DesktopReleaseApplyPrompt", () => {
       expect(ack.id).toBe("req-abc");
       expect(ack.pid).toBe(process.pid);
 
-      writeReleaseApplyResponse("req-abc", false, { releaseRoot: root });
+      expect(writeReleaseApplyResponse("req-abc", false, { releaseRoot: root })).toBe(true);
 
       const response = JSON.parse(
         NodeFS.readFileSync(NodePath.join(root, "pending-apply.response.json"), "utf8"),
       ) as { id: string; confirmed: boolean };
       expect(response).toEqual({ id: "req-abc", confirmed: false });
       expect(NodeFS.existsSync(NodePath.join(root, "pending-apply.json"))).toBe(false);
+
+      // Confirming an already-expired or consumed request must fail cleanly without leaving a stale response.
+      NodeFS.rmSync(NodePath.join(root, "pending-apply.response.json"), { force: true });
+      expect(writeReleaseApplyResponse("req-abc", true, { releaseRoot: root })).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(root, "pending-apply.response.json"))).toBe(false);
     } finally {
       stop();
     }

@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /**
  * Displays T3 Code's standard destructive restart confirmation dialog when the Windows release
@@ -30,7 +31,13 @@ export function DesktopReleaseApplyCoordinator() {
               { variant: "destructive" },
             )) ?? false;
         } finally {
-          await respond(prompt.id, confirmed).catch(() => {});
+          await respond(prompt.id, confirmed).catch(() => {
+            if (confirmed) {
+              toastManager.add(
+                stackedThreadToast({ type: "error", title: gt`Could not restart T3 Code.` }),
+              );
+            }
+          });
         }
       })();
     });
